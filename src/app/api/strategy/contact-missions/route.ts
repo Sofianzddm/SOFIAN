@@ -464,6 +464,8 @@ export async function POST(request: NextRequest) {
       deadlineAt?: string | null;
       /** false = pas de mail « ajouter contacts » (ajout direct par un admin). */
       notifyAdmin?: boolean;
+      /** Bypass cooldown talent/vague — crée la carte quand même. */
+      forceAdd?: boolean | number | string;
     };
 
     const talentId = String(body.talentId || "").trim() || null;

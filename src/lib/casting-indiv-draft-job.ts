@@ -678,6 +678,11 @@ export async function processIndivDraftJobTick(
       };
     }
 
+    const isTransientNet = (msg: string) =>
+      /fetch failed|ECONNRESET|ECONNREFUSED|socket|UND_ERR|timeout|abort|Connect Timeout|Appel interne/i.test(
+        msg
+      );
+
     try {
       const result = await processOneMissionItem(next.id);
       lastBrand = result.brandName;
@@ -697,6 +702,26 @@ export async function processIndivDraftJobTick(
         });
       } else {
         const errMsg = result.error || "Échec";
+        // Blip réseau / self-HTTP Vercel → requeue, ne pas griller la carte.
+        if (isTransientNet(errMsg)) {
+          console.warn(
+            `[indiv-draft-job] ${jobId} / ${result.brandName}: transient « ${errMsg.slice(0, 120)} » → pending`
+          );
+          await prisma.castingIndivDraftItem.update({
+            where: { id: next.id },
+            data: {
+              status: "pending",
+              startedAt: null,
+              finishedAt: null,
+              brandName: result.brandName,
+              error: `retry: ${errMsg.slice(0, 400)}`,
+            },
+          });
+          // Pause courte pour laisser le worker Contabo / le réseau reprendre.
+          await new Promise((r) => setTimeout(r, 2500));
+          processed += 1;
+          break;
+        }
         await noteMissionDraftFailure(next.missionId, errMsg);
         await prisma.castingIndivDraftItem.update({
           where: { id: next.id },
@@ -716,6 +741,20 @@ export async function processIndivDraftJobTick(
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Erreur process";
       console.error(`[indiv-draft-job] ${jobId} / ${next.brandName}:`, e);
+      if (isTransientNet(msg)) {
+        await prisma.castingIndivDraftItem.update({
+          where: { id: next.id },
+          data: {
+            status: "pending",
+            startedAt: null,
+            finishedAt: null,
+            error: `retry: ${msg.slice(0, 400)}`,
+          },
+        });
+        await new Promise((r) => setTimeout(r, 2500));
+        processed += 1;
+        break;
+      }
       await noteMissionDraftFailure(next.missionId, msg);
       await prisma.castingIndivDraftItem.update({
         where: { id: next.id },
