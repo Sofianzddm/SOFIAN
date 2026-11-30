@@ -313,9 +313,12 @@ export class ChatGptDriver {
         "--no-sandbox",
         "--disable-setuid-sandbox",
         "--remote-debugging-port=9222",
+        "--remote-allow-origins=*",
         `--user-data-dir=${profile}`,
         "--no-first-run",
         "--disable-gpu",
+        // Contabo : /dev/shm petit → Chromium crash silencieux sinon.
+        "--disable-dev-shm-usage",
         CHATGPT_URL,
       ],
       {

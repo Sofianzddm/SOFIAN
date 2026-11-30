@@ -34,9 +34,11 @@ nohup "$BIN" \
   --no-sandbox \
   --disable-setuid-sandbox \
   --remote-debugging-port=9222 \
+  --remote-allow-origins='*' \
   --user-data-dir="$PROFILE" \
   --no-first-run \
   --disable-gpu \
+  --disable-dev-shm-usage \
   https://chatgpt.com/ \
   >>/tmp/chrome-carto.log 2>&1 &
 
