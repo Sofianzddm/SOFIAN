@@ -564,6 +564,22 @@ export async function processIndivDraftJobTick(
   status: string;
   currentBrandName: string | null;
 }> {
+  // Filet anti-fetch-failed : sur Vercel, seul le worker Contabo doit tick.
+  // (évite un kick/self-HTTP qui marque la carte en échec en ~200ms.)
+  if (isCastingFitExternalWorker() && process.env.VERCEL) {
+    const job = await prisma.castingIndivDraftJob.findUnique({
+      where: { id: jobId },
+      select: { status: true, currentBrandName: true },
+    });
+    const status = job?.status || "missing";
+    return {
+      processed: 0,
+      done: ["completed", "failed", "cancelled", "missing"].includes(status),
+      status,
+      currentBrandName: job?.currentBrandName || null,
+    };
+  }
+
   const job = await prisma.castingIndivDraftJob.findUnique({
     where: { id: jobId },
   });
