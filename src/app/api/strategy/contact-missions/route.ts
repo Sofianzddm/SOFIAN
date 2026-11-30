@@ -527,7 +527,13 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (talentId) {
+    const forceAdd =
+      body.forceAdd === true ||
+      body.forceAdd === 1 ||
+      body.forceAdd === "1" ||
+      body.forceAdd === "true";
+
+    if (talentId && !forceAdd) {
       const prior = await findTalentBrandLastSend({
         talentId,
         marqueId,
@@ -545,6 +551,7 @@ export async function POST(request: NextRequest) {
               `« ${prior.targetBrand} » a déjà été envoyée pour ce talent le ${sentLabel}. ` +
               `Bloqué encore ${prior.daysLeft} j (fenêtre ${TALENT_BRAND_RECONTACT_DAYS} j).`,
             code: "TALENT_BRAND_RECONTACT",
+            canForce: true,
             prior: {
               targetBrand: prior.targetBrand,
               sentAt: prior.sentAt.toISOString(),
@@ -558,29 +565,31 @@ export async function POST(request: NextRequest) {
     }
 
     // Vague marque indiv (tous talents) — même règle qu'à l'envoi
-    const brandWave = await evaluateIndivBrandSendGuard({
-      id: "__new__",
-      talentId,
-      creatorName,
-      marqueId,
-      targetBrandKey: normalizeMissionBrandKey(targetBrand),
-      targetBrand,
-    });
-    if (!brandWave.allowed) {
-      return NextResponse.json(
-        {
-          error: brandWave.message,
-          code: "INDIV_BRAND_WAVE",
-          canForce: false,
-          prior: {
-            targetBrand: brandWave.prior.targetBrand,
-            sentAt: brandWave.prior.sentAt.toISOString(),
-            creatorName: brandWave.prior.creatorName,
-            nextAllowedAt: brandWave.nextAllowedAt?.toISOString() ?? null,
+    if (!forceAdd) {
+      const brandWave = await evaluateIndivBrandSendGuard({
+        id: "__new__",
+        talentId,
+        creatorName,
+        marqueId,
+        targetBrandKey: normalizeMissionBrandKey(targetBrand),
+        targetBrand,
+      });
+      if (!brandWave.allowed) {
+        return NextResponse.json(
+          {
+            error: brandWave.message,
+            code: "INDIV_BRAND_WAVE",
+            canForce: true,
+            prior: {
+              targetBrand: brandWave.prior.targetBrand,
+              sentAt: brandWave.prior.sentAt.toISOString(),
+              creatorName: brandWave.prior.creatorName,
+              nextAllowedAt: brandWave.nextAllowedAt?.toISOString() ?? null,
+            },
           },
-        },
-        { status: 409 }
-      );
+          { status: 409 }
+        );
+      }
     }
 
     // ≤ 1 contact emailable (ou pas de fiche) → file Enrichissement auto
@@ -622,6 +631,8 @@ export async function POST(request: NextRequest) {
         priority: parseMissionPriority(body.priority),
         // Règle métier: dès que la stratégie est créée, la carte passe immédiatement en "À rédiger".
         stage: "TO_DRAFT",
+        // Ajout forcé malgré cooldown / vague marque → autorise aussi l'envoi plus tard.
+        ...(forceAdd ? { forceSend: true } : {}),
         deadlineAt: body.deadlineAt ? new Date(body.deadlineAt) : null,
         createdById: session.user.id,
         ...(awaitEnrich

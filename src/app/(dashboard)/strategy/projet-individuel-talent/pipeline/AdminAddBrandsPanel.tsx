@@ -199,6 +199,7 @@ export function AdminAddBrandsPanel({
     marqueId: string | null;
     enrich: boolean;
     savingKey: string;
+    forceAdd?: boolean;
   }) {
     setSavingKey(opts.savingKey);
     setError(null);
@@ -214,6 +215,7 @@ export function AdminAddBrandsPanel({
           marqueId: opts.marqueId,
           strategyReason: strategyReason.trim() || "À préciser",
           notifyAdmin: false,
+          ...(opts.forceAdd ? { forceAdd: true } : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -249,7 +251,9 @@ export function AdminAddBrandsPanel({
         setSuccess(
           enriched
             ? `${brand} ajoutée pour ${talentName} et envoyée en Enrichissement (contacts CRM à compléter).`
-            : `${brand} ajoutée pour ${talentName} en « À rédiger ».`
+            : opts.forceAdd
+              ? `${brand} ajoutée quand même pour ${talentName} (bypass cooldown) en « À rédiger ».`
+              : `${brand} ajoutée pour ${talentName} en « À rédiger ».`
         );
       }
       if (opts.savingKey === MANUAL_KEY) setQuery("");
@@ -356,9 +360,33 @@ export function AdminAddBrandsPanel({
                         : "Déjà dans le pipeline"}
                     </span>
                   ) : prior?.blocked ? (
-                    <span className="shrink-0 rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-medium text-red-700">
-                      Bloqué {prior.daysLeft} j
-                    </span>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <span className="rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-medium text-red-700">
+                        Bloqué {prior.daysLeft} j
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void addBrand({
+                            targetBrand: h.nom,
+                            marqueId: h.id,
+                            enrich: noContact,
+                            savingKey: h.id,
+                            forceAdd: true,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 transition hover:bg-red-50 disabled:opacity-60"
+                        title="Ignore le cooldown / vague marque et crée la carte quand même"
+                      >
+                        {savingKey === h.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Plus className="h-3.5 w-3.5" />
+                        )}
+                        Ajouter quand même
+                      </button>
+                    </div>
                   ) : (
                     <button
                       type="button"
@@ -414,10 +442,38 @@ export function AdminAddBrandsPanel({
             <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-600">
               Déjà dans le pipeline
             </span>
+          ) : manualPrior?.blocked ? (
+            <div className="flex shrink-0 flex-col items-end gap-1">
+              <span className="rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-medium text-red-700">
+                Bloqué {manualPrior.daysLeft} j
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void addBrand({
+                    targetBrand: q,
+                    marqueId: null,
+                    enrich: true,
+                    savingKey: MANUAL_KEY,
+                    forceAdd: true,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 transition hover:bg-red-50 disabled:opacity-60"
+                title="Ignore le cooldown / vague marque et crée la carte quand même"
+              >
+                {savingKey === MANUAL_KEY ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5" />
+                )}
+                Ajouter quand même
+              </button>
+            </div>
           ) : (
             <button
               type="button"
-              disabled={busy || Boolean(manualPrior?.blocked)}
+              disabled={busy}
               onClick={() =>
                 void addBrand({
                   targetBrand: q,
