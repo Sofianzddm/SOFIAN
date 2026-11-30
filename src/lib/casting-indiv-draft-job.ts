@@ -79,10 +79,58 @@ export async function getIndivDraftJobForUser(jobId: string, userId: string) {
   });
 }
 
+type BrandResearch = {
+  recentCampaigns?: string;
+  newProducts?: string;
+  availabilityFrEu?: string;
+  brandPositioning?: string;
+  influenceStrategy?: string;
+  error?: string;
+};
+
+async function internalPostLocalBrand(
+  body: Record<string, unknown>
+): Promise<{ ok: boolean; status: number; data: BrandResearch }> {
+  try {
+    const { researchOneBrand } = await import(
+      "@/app/api/casting/brand-research/route"
+    );
+    const brandName = String(body.brandName || "").trim();
+    if (!brandName) {
+      return { ok: false, status: 400, data: { error: "brandName requis" } };
+    }
+    const focusRaw = String(body.availabilityFocus || "FR").toUpperCase();
+    const focus = focusRaw === "BE" || focusRaw === "BENELUX" ? "BE" : "FR";
+    const parsed = await researchOneBrand(brandName, focus, undefined, undefined, {
+      talentProspecting: true,
+      forceRefresh: false,
+    });
+    return { ok: true, status: 200, data: parsed as BrandResearch };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Erreur brand-research locale";
+    return { ok: false, status: 502, data: { error: msg } };
+  }
+}
+
 async function internalPost<T = Record<string, unknown>>(
   path: string,
   body: unknown
 ): Promise<{ ok: boolean; status: number; data: T }> {
+  // Worker Contabo : pas de self-HTTP vers l’app (source des « fetch failed »).
+  // Brand research a un export direct — on l’appelle in-process.
+  if (
+    !process.env.VERCEL &&
+    path === "/api/casting/brand-research" &&
+    body &&
+    typeof body === "object"
+  ) {
+    return internalPostLocalBrand(body as Record<string, unknown>) as Promise<{
+      ok: boolean;
+      status: number;
+      data: T;
+    }>;
+  }
+
   const url = `${appBaseUrl()}${path}`;
   const maxAttempts = 4;
   let lastErr: unknown = null;
@@ -125,15 +173,6 @@ async function internalPost<T = Record<string, unknown>>(
     ? lastErr
     : new Error(`Appel interne ${path} échoué`);
 }
-
-type BrandResearch = {
-  recentCampaigns?: string;
-  newProducts?: string;
-  availabilityFrEu?: string;
-  brandPositioning?: string;
-  influenceStrategy?: string;
-  error?: string;
-};
 
 type TalentResearchItem = {
   talentId: string;

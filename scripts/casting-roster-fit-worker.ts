@@ -121,6 +121,61 @@ async function recoverStuck() {
         `[casting-fit-worker] recovered ${stuckItems.count} stuck indiv item(s)`
       );
     }
+
+    // fetch failed / self-HTTP Vercel → jamais laisser la carte grillée.
+    const fetchFailCutoff = new Date(Date.now() - 30 * 60 * 1000);
+    const softNet = await indivItem.findMany({
+      where: {
+        status: "failed",
+        finishedAt: { gte: fetchFailCutoff },
+        OR: [
+          { error: { contains: "fetch failed", mode: "insensitive" } },
+          { error: { contains: "Appel interne", mode: "insensitive" } },
+          { error: { contains: "ECONNRESET", mode: "insensitive" } },
+          { error: { contains: "UND_ERR", mode: "insensitive" } },
+        ],
+      },
+      select: { id: true, jobId: true, brandName: true },
+      take: 80,
+    });
+    if (softNet.length > 0) {
+      await indivItem.updateMany({
+        where: { id: { in: softNet.map((i: { id: string }) => i.id) } },
+        data: {
+          status: "pending",
+          error: "Reprise auto worker (fetch failed)",
+          finishedAt: null,
+          startedAt: null,
+        },
+      });
+      const jobIds = [...new Set(softNet.map((i: { jobId: string }) => i.jobId))];
+      for (const jobId of jobIds) {
+        const failedLeft = await indivItem.count({
+          where: { jobId, status: "failed" },
+        });
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const indivJob = (prisma as any).castingIndivDraftJob;
+        if (indivJob?.updateMany) {
+          await indivJob.updateMany({
+            where: {
+              id: jobId,
+              status: { in: ["pending", "running", "failed", "completed"] },
+              cancelRequested: false,
+            },
+            data: {
+              failed: failedLeft,
+              status: "running",
+              finishedAt: null,
+            },
+          });
+        }
+      }
+      console.warn(
+        `[casting-fit-worker] soft-requeued ${softNet.length} indiv fetch-failed: ${softNet
+          .map((i: { brandName: string }) => i.brandName)
+          .join(", ")}`
+      );
+    }
   } else {
     console.warn(
       "[casting-fit-worker] castingIndivDraftItem absent du Prisma Client — resync schema + `pnpm exec prisma generate` + restart pm2."
