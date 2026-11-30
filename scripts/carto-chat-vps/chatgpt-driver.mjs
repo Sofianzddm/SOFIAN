@@ -2338,7 +2338,48 @@ export class ChatGptDriver {
     };
   }
 
+  /** Crash CDP mid-run (evaluate/press/click sur page fermée). */
+  isClosedTargetError(err) {
+    const msg = err instanceof Error ? err.message : String(err || "");
+    return /Target page|browser has been closed|context or browser has been closed/i.test(
+      msg
+    );
+  }
+
+  /**
+   * Envoi prompt → réponse. 1 retry auto si Chrome/CDP meurt mid-run
+   * (locator.press / evaluate Target page closed).
+   */
   async ask(prompt, opts = {}) {
+    const maxAttempts = opts._noClosedRetry ? 1 : 2;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        return await this._askOnce(prompt, {
+          ...opts,
+          // Retry : jamais réutiliser un slot dont la page est morte.
+          slot: attempt === 1 ? opts.slot : undefined,
+        });
+      } catch (e) {
+        lastErr = e;
+        if (!this.isClosedTargetError(e) || attempt >= maxAttempts) throw e;
+        console.warn(
+          `[carto-chat-vps] ask: page fermée mid-run → heal+retry (${attempt}/${maxAttempts}):`,
+          e instanceof Error ? e.message : e
+        );
+        await this.ensureBrowserAlive({ force: true }).catch((he) => {
+          console.warn(
+            "[carto-chat-vps] ask heal after closed:",
+            he instanceof Error ? he.message : he
+          );
+        });
+        await delay(1200);
+      }
+    }
+    throw lastErr || new Error("ask failed");
+  }
+
+  async _askOnce(prompt, opts = {}) {
     const timeoutMs = Number(
       opts.timeoutMs || process.env.CARTO_CHAT_TIMEOUT_MS || 240_000
     );
