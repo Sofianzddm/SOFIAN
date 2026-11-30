@@ -6,6 +6,7 @@ import { loadPresentationExcerptFromUrl } from "@/lib/campaign-presentation-text
 import {
   appBaseUrl,
   internalJobHeaders,
+  isCastingFitExternalWorker,
 } from "@/lib/internal-job-auth";
 
 export type CreateProjectDraftItemInput = {
@@ -1192,7 +1193,7 @@ function kickProjectDraftJobHttp(jobId: string): void {
  * Si CASTING_FIT_EXTERNAL_WORKER=1, le VPS pm2 consomme à la place.
  */
 export function kickProjectDraftJobProcess(jobId: string): void {
-  if (process.env.CASTING_FIT_EXTERNAL_WORKER === "1") {
+  if (isCastingFitExternalWorker()) {
     return;
   }
   const fire = () => kickProjectDraftJobHttp(jobId);

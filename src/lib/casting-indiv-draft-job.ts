@@ -4,6 +4,7 @@ import { buildDraftPrepBrief } from "@/lib/draft-prep-brief";
 import {
   appBaseUrl,
   internalJobHeaders,
+  isCastingFitExternalWorker,
 } from "@/lib/internal-job-auth";
 import { isTalentIndividualProspectingBrief } from "@/lib/project-research-brief";
 
@@ -783,7 +784,7 @@ async function runInProcessChain(jobId: string): Promise<void> {
 }
 
 export function kickIndivDraftJobProcess(jobId: string): void {
-  if (process.env.CASTING_FIT_EXTERNAL_WORKER === "1") {
+  if (isCastingFitExternalWorker()) {
     return;
   }
   if (process.env.VERCEL) {

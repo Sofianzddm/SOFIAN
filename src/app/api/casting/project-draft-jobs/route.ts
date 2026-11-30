@@ -4,6 +4,7 @@ import {
   createProjectDraftJob,
   kickProjectDraftJobProcess,
 } from "@/lib/casting-project-draft-job";
+import { isCastingFitExternalWorker } from "@/lib/internal-job-auth";
 import prisma from "@/lib/prisma";
 
 export const maxDuration = 60;
@@ -293,7 +294,7 @@ export async function POST(request: NextRequest) {
       },
     });
 
-    const external = process.env.CASTING_FIT_EXTERNAL_WORKER === "1";
+    const external = isCastingFitExternalWorker();
     return NextResponse.json({
       jobId,
       totalMissions: jobProgress?.totalMissions ?? totalMissions,

@@ -6,6 +6,7 @@ import prisma from "@/lib/prisma";
 import {
   appBaseUrl,
   internalJobHeaders,
+  isCastingFitExternalWorker,
 } from "@/lib/internal-job-auth";
 import {
   hasBrandResearchBrief,
@@ -1400,7 +1401,7 @@ function kickRosterFitJobHttp(jobId: string): void {
 /** Kick non-bloquant du prochain tick (VPS in-process, sinon HTTP). */
 export function kickRosterFitJobProcess(jobId: string): void {
   // Worker VPS externe (pm2) consomme les jobs pending — pas besoin de kick app.
-  if (process.env.CASTING_FIT_EXTERNAL_WORKER === "1") {
+  if (isCastingFitExternalWorker()) {
     return;
   }
   // Vercel : `after()` pour que le re-kick survive à la fin de la réponse.

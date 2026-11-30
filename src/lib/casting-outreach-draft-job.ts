@@ -2,6 +2,7 @@ import prisma from "@/lib/prisma";
 import {
   appBaseUrl,
   internalJobHeaders,
+  isCastingFitExternalWorker,
 } from "@/lib/internal-job-auth";
 import { sanitizePresentationExcerpt } from "@/lib/campaign-presentation-text";
 import { ensureContactFirstnameToken } from "@/lib/outreach-mail-vps/ensure-contact-firstname-token";
@@ -2970,7 +2971,7 @@ async function runInProcessChain(jobId: string): Promise<void> {
 }
 
 export function kickOutreachDraftJobProcess(jobId: string): void {
-  if (process.env.CASTING_FIT_EXTERNAL_WORKER === "1") {
+  if (isCastingFitExternalWorker()) {
     return;
   }
   // Déjà une chaîne locale → ne pas re-kick (sinon 2e claim / Contabo parallèle).

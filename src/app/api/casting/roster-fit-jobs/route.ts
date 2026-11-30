@@ -8,6 +8,7 @@ import {
   type CreateRosterFitJobBrandInput,
 } from "@/lib/casting-roster-fit-job";
 import { normalizeBrandResearch } from "@/lib/casting-roster-fit-core";
+import { isCastingFitExternalWorker } from "@/lib/internal-job-auth";
 import prisma from "@/lib/prisma";
 
 export const maxDuration = 60;
@@ -140,7 +141,7 @@ export async function POST(request: NextRequest) {
     // Kick app (no-op si CASTING_FIT_EXTERNAL_WORKER=1 → le VPS pm2 consomme).
     kickRosterFitJobProcess(jobId);
 
-    const external = process.env.CASTING_FIT_EXTERNAL_WORKER === "1";
+    const external = isCastingFitExternalWorker();
 
     return NextResponse.json({
       jobId,

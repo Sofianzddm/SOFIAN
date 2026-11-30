@@ -15,17 +15,33 @@ export function isInternalJobAuth(request: NextRequest): boolean {
   return false;
 }
 
+/** True quand le worker Contabo consomme les jobs (Vercel ne doit plus /process). */
+export function isCastingFitExternalWorker(): boolean {
+  return String(process.env.CASTING_FIT_EXTERNAL_WORKER || "").trim() === "1";
+}
+
 export function appBaseUrl(): string {
+  const explicit = (
+    process.env.APP_URL ||
+    process.env.NEXTAUTH_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    process.env.NEXT_PUBLIC_BASE_URL ||
+    ""
+  )
+    .trim()
+    .replace(/\/$/, "");
+  // Domaine custom en priorité : self-HTTP vers VERCEL_URL (*.vercel.app)
+  // plante souvent en « fetch failed » depuis une Serverless.
+  if (
+    explicit &&
+    !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(explicit)
+  ) {
+    return explicit;
+  }
   if (process.env.VERCEL_URL?.trim()) {
     return `https://${process.env.VERCEL_URL.replace(/^https?:\/\//, "")}`;
   }
-  return (
-    process.env.APP_URL?.replace(/\/$/, "") ||
-    process.env.NEXTAUTH_URL?.replace(/\/$/, "") ||
-    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
-    process.env.NEXT_PUBLIC_BASE_URL?.replace(/\/$/, "") ||
-    "http://127.0.0.1:3000"
-  );
+  return explicit || "http://127.0.0.1:3000";
 }
 
 export function internalJobHeaders(): Record<string, string> {

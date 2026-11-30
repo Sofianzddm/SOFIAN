@@ -315,30 +315,9 @@ async function loopOnce(): Promise<number> {
     return 0;
   }
 
-  // Fit : 1 seul job / boucle (sinon 2 ticks → 2 marques « running » en parallèle).
-  // Intra-job : déjà 1 marque (gate running + Contabo dans processRosterFitJobTick).
-  const fitResults: number[] = [];
-  for (const j of rosterJobs.slice(0, 1)) {
-    const tick = await processRosterFitJobTick(j.id, 1);
-    console.log(
-      `[casting-fit-worker] roster job=${j.id} processed=${tick.processed} status=${tick.status} current=${tick.currentBrandName || "—"} done=${tick.done}`
-    );
-    fitResults.push(tick.processed);
-  }
-
-  let contaboProcessed = 0;
-  // Outreach Contabo : 1 tick utile / boucle. Si le 1er job ne process rien
-  // (ex. Contabo busy pour un autre job), tente le suivant une fois.
-  for (const j of outreachJobs.slice(0, 2)) {
-    const tick = await processOutreachDraftJobTick(j.id, 1);
-    console.log(
-      `[casting-fit-worker] outreach-draft job=${j.id} processed=${tick.processed} status=${tick.status} current=${tick.currentBrandName || "—"} done=${tick.done}`
-    );
-    contaboProcessed += tick.processed;
-    if (tick.processed > 0) break;
-  }
-
-  const otherResults = await Promise.all([
+  // Indiv / project en parallèle de Contabo : sinon un poll Chat long
+  // bloque toute la rédaction pipeline indiv (fetch failed côté UI).
+  const otherPromise = Promise.all([
     ...indivJobs.map(async (j) => {
       const tick = await processIndivDraftJobTick(j.id, 1);
       console.log(
@@ -355,11 +334,39 @@ async function loopOnce(): Promise<number> {
     }),
   ]);
 
-  return (
-    fitResults.reduce((a, b) => a + b, 0) +
-    contaboProcessed +
-    otherResults.reduce((a, b) => a + b, 0)
-  );
+  const contaboPromise = (async () => {
+    // Fit : 1 seul job / boucle (sinon 2 ticks → 2 marques « running » en parallèle).
+    const fitResults: number[] = [];
+    for (const j of rosterJobs.slice(0, 1)) {
+      const tick = await processRosterFitJobTick(j.id, 1);
+      console.log(
+        `[casting-fit-worker] roster job=${j.id} processed=${tick.processed} status=${tick.status} current=${tick.currentBrandName || "—"} done=${tick.done}`
+      );
+      fitResults.push(tick.processed);
+    }
+
+    let contaboProcessed = 0;
+    // Outreach Contabo : 1 tick utile / boucle. Si le 1er job ne process rien
+    // (ex. Contabo busy pour un autre job), tente le suivant une fois.
+    for (const j of outreachJobs.slice(0, 2)) {
+      const tick = await processOutreachDraftJobTick(j.id, 1);
+      console.log(
+        `[casting-fit-worker] outreach-draft job=${j.id} processed=${tick.processed} status=${tick.status} current=${tick.currentBrandName || "—"} done=${tick.done}`
+      );
+      contaboProcessed += tick.processed;
+      if (tick.processed > 0) break;
+    }
+    return (
+      fitResults.reduce((a, b) => a + b, 0) + contaboProcessed
+    );
+  })();
+
+  const [contaboTotal, otherResults] = await Promise.all([
+    contaboPromise,
+    otherPromise,
+  ]);
+
+  return contaboTotal + otherResults.reduce((a, b) => a + b, 0);
 }
 
 async function main() {

@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAppSession } from "@/lib/getAppSession";
-import { isInternalJobAuth } from "@/lib/internal-job-auth";
+import {
+  isCastingFitExternalWorker,
+  isInternalJobAuth,
+} from "@/lib/internal-job-auth";
 import {
   kickOutreachDraftJobProcess,
   OUTREACH_VPS_PARALLEL_DEFAULT,
@@ -55,8 +58,7 @@ export async function POST(
       }
     }
 
-    const externalWorker =
-      String(process.env.CASTING_FIT_EXTERNAL_WORKER || "").trim() === "1";
+    const externalWorker = isCastingFitExternalWorker();
     // Avec worker externe, /process n’est pas le chemin Contabo (no-op / ignore).
     if (!externalWorker && !process.env.OUTREACH_CHAT_VPS_URL?.trim()) {
       return NextResponse.json(
