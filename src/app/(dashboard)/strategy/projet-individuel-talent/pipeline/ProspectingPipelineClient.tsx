@@ -874,6 +874,7 @@ export function ProspectingPipelineClient() {
 
   // Même fix que Casting Outreach : les jobs VPS mettent à jour la DB hors UI —
   // sans refresh, badges « Rédigé le … » / colonnes restent périmés.
+  // 8s (pas 60s) : une carte rédigée côté Contabo doit basculer vite en « Prêt à envoyer ».
   useEffect(() => {
     const refreshDrafts = () => {
       if (document.visibilityState === "visible") {
@@ -882,7 +883,7 @@ export function ProspectingPipelineClient() {
     };
     window.addEventListener("focus", refreshDrafts);
     document.addEventListener("visibilitychange", refreshDrafts);
-    const id = window.setInterval(refreshDrafts, 60_000);
+    const id = window.setInterval(refreshDrafts, 8_000);
     return () => {
       window.removeEventListener("focus", refreshDrafts);
       document.removeEventListener("visibilitychange", refreshDrafts);

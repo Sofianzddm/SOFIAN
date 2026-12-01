@@ -404,6 +404,8 @@ export function TalentIndivBatchAnalyzeBar({
     current: string;
   } | null>(null);
   const serverPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** MissionIds déjà basculés en « Prêt à envoyer » pendant le poll (évite d’attendre la fin du job). */
+  const serverSeenDoneRef = useRef<Set<string>>(new Set());
 
   const batchAbortRef = useRef<AbortController | null>(null);
   const batchLeynaAbortRef = useRef<AbortController | null>(null);
@@ -1704,43 +1706,64 @@ export function TalentIndivBatchAnalyzeBar({
           items?: Array<{ missionId: string; status: string }>;
         };
         if (!res.ok) return;
+        const completed = Number(data.completed || 0);
+        const failed = Number(data.failed || 0);
         setServerJob({
           id: jobId,
           status: String(data.status || "running"),
-          done: Number(data.completed || 0) + Number(data.failed || 0),
+          done: completed + failed,
           total: Number(data.totalMissions || 0),
-          failed: Number(data.failed || 0),
+          failed,
           current: data.currentBrandName || "",
         });
+
+        const doneIds = (data.items || [])
+          .filter((it) => it.status === "done")
+          .map((it) => it.missionId);
+        // Dès qu’une marque est rédigée → bascule UI tout de suite (pas à la fin du lot).
+        const newlyDone = doneIds.filter((id) => !serverSeenDoneRef.current.has(id));
+        if (newlyDone.length > 0) {
+          for (const id of newlyDone) serverSeenDoneRef.current.add(id);
+          await onChanged();
+          await reloadAllOpenMissions();
+          onFocusMissions?.({
+            missionIds: newlyDone,
+            stage: "DRAFTED_FOR_VALIDATION",
+            label:
+              newlyDone.length === 1
+                ? "Brouillon prêt"
+                : `${newlyDone.length} brouillons prêts`,
+          });
+        }
+
         const terminal = ["completed", "failed", "cancelled"].includes(
           String(data.status || "")
         );
         if (terminal) {
           stopServerPoll();
-          const ok = Number(data.completed || 0);
-          const fail = Number(data.failed || 0);
-          const doneIds = (data.items || [])
-            .filter((it) => it.status === "done")
-            .map((it) => it.missionId);
-          await onChanged();
-          await reloadAllOpenMissions();
-          if (doneIds.length > 0) {
+          // Filet : sync final au cas où un poll a raté un item.
+          if (newlyDone.length === 0) {
+            await onChanged();
+            await reloadAllOpenMissions();
+          }
+          if (doneIds.length > 0 && newlyDone.length === 0) {
             onFocusMissions?.({
               missionIds: doneIds,
               stage: "DRAFTED_FOR_VALIDATION",
-              label: `Job serveur · ${ok} prêt${ok > 1 ? "s" : ""}`,
+              label: `Job serveur · ${completed} prêt${completed > 1 ? "s" : ""}`,
             });
           }
           setSuccess(
             data.status === "cancelled"
-              ? `Job indiv arrêté (${ok} OK${fail ? `, ${fail} échec(s)` : ""}).`
-              : ok > 0
-                ? `Pipeline indiv serveur terminé · ${ok} brouillon${ok > 1 ? "s" : ""}${
-                    fail ? ` · ${fail} échec(s)` : ""
+              ? `Job indiv arrêté (${completed} OK${failed ? `, ${failed} échec(s)` : ""}).`
+              : completed > 0
+                ? `Pipeline indiv serveur terminé · ${completed} brouillon${completed > 1 ? "s" : ""}${
+                    failed ? ` · ${failed} échec(s)` : ""
                   }. Contrôle dans « Prêt à envoyer ».`
                 : "Job indiv échoué — réessaie."
           );
           setServerJob(null);
+          serverSeenDoneRef.current = new Set();
         }
       } catch (e) {
         console.error("[indiv-batch] poll server job:", e);
@@ -1806,10 +1829,11 @@ export function TalentIndivBatchAnalyzeBar({
           `Job serveur lancé (${pool.length}) — tu peux quitter la page.`
       );
       stopServerPoll();
+      serverSeenDoneRef.current = new Set();
       void pollServerJob(data.jobId);
       serverPollRef.current = setInterval(() => {
         void pollServerJob(data.jobId!);
-      }, 3000);
+      }, 1500);
     } catch (e) {
       setServerJob(null);
       setError(e instanceof Error ? e.message : "Lancement job impossible.");
