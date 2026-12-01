@@ -7,6 +7,7 @@ import { talentSlug } from "@/lib/talent-slug";
 export const CUSTOM_KIT_HTML: Record<string, string> = {
   "roy-zamora": "/custom-kits/roy-zamora.html",
   "mae-brun": "/custom-kits/mae-brun.html",
+  "arthur-garcia": "/custom-kits/arthur-garcia.html",
 };
 
 const APP_BASE =
