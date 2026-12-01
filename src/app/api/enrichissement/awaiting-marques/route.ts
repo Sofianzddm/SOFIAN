@@ -277,11 +277,24 @@ export async function GET(request: NextRequest) {
         : "";
       const requestedAt = m.contactsCompletionRequestedAt?.toISOString() ?? null;
       const linkedGifts = marqueId ? giftsByMarque.get(marqueId) || [] : [];
-      const primaryGift = linkedGifts[0] || null;
+      // strategyReason = "Gift GIFT-2026-0195 — contacts…" → ref pour matcher le CRM
+      const giftRefFromReason = (() => {
+        if (kind !== "gift") return null;
+        const head = reason.split("—")[0]?.trim() || "";
+        const match = head.match(/^(?:Gift|Gifting|Demande Gift)\s+(.+)$/i);
+        return match?.[1]?.trim() || null;
+      })();
+      const matchedGift =
+        (giftRefFromReason &&
+          linkedGifts.find((g) => g.reference === giftRefFromReason)) ||
+        null;
       const contextLabel =
         kind === "gift"
-          ? reason.split("—")[0]?.trim() ||
-            (primaryGift ? `Gifting ${primaryGift.reference}` : "Gifting")
+          ? matchedGift
+            ? `Gifting ${matchedGift.reference}`
+            : giftRefFromReason
+              ? `Gifting ${giftRefFromReason}`
+              : "Gifting"
           : kind === "pipeline"
             ? "Pipeline indiv"
             : m.campaign?.title
@@ -289,8 +302,8 @@ export async function GET(request: NextRequest) {
               : "Projet outreach";
       const contextPath =
         kind === "gift"
-          ? primaryGift
-            ? `/gifts/${primaryGift.id}`
+          ? matchedGift
+            ? `/gifts/${matchedGift.id}`
             : "/gifts"
           : kind === "pipeline"
             ? "/strategy/projet-individuel-talent/pipeline"
@@ -339,38 +352,28 @@ export async function GET(request: NextRequest) {
       group.emailableFr = marketCounts.fr;
       group.emailableBe = marketCounts.be;
       group.contactCount = marketCounts.fr + marketCounts.be;
-      group.contexts.push({
-        missionId: m.id,
-        kind,
-        label: contextLabel,
-        path: contextPath,
-        talentName: talentName || m.creatorName,
-        creatorName: m.creatorName,
-        requestedByName: requester || null,
-        requestedAt,
-        talentBelgian,
-        marketNeeded,
-      });
 
-      // Lien gift CRM seulement si la mission courante est déjà gift,
-      // ou si un gift linked a le même talent encore en besoin d'enrichissement.
-      if (kind === "gift" && linkedGifts.length > 0 && !group.sources.includes("gift")) {
-        group.sources.push("gift");
-      }
+      // Un seul contexte gift par référence (évite "Gift …" + "Gifting …" doublon,
+      // et n'affiche pas les autres gifts liés à la même marque).
       if (kind === "gift") {
-        for (const g of linkedGifts) {
-          const giftLabel = `Gifting ${g.reference}`;
-          if (
-            group.contexts.some((c) => c.kind === "gift" && c.label === giftLabel)
-          ) {
-            continue;
-          }
+        const giftRef = matchedGift?.reference || giftRefFromReason;
+        const already =
+          !!giftRef &&
+          group.contexts.some(
+            (c) =>
+              c.kind === "gift" &&
+              (c.label === `Gifting ${giftRef}` ||
+                c.label === `Gift ${giftRef}` ||
+                c.label.endsWith(giftRef))
+          );
+        if (!already) {
           group.contexts.push({
             missionId: m.id,
-            kind: "gift",
-            label: giftLabel,
-            path: `/gifts/${g.id}`,
-            talentName: g.talentName || talentName || m.creatorName,
+            kind,
+            label: contextLabel,
+            path: contextPath,
+            talentName:
+              matchedGift?.talentName || talentName || m.creatorName,
             creatorName: m.creatorName,
             requestedByName: requester || null,
             requestedAt,
@@ -378,6 +381,19 @@ export async function GET(request: NextRequest) {
             marketNeeded,
           });
         }
+      } else {
+        group.contexts.push({
+          missionId: m.id,
+          kind,
+          label: contextLabel,
+          path: contextPath,
+          talentName: talentName || m.creatorName,
+          creatorName: m.creatorName,
+          requestedByName: requester || null,
+          requestedAt,
+          talentBelgian,
+          marketNeeded,
+        });
       }
     }
 
