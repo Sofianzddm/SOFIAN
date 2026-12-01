@@ -1227,8 +1227,11 @@ export default function KitMediaPage() {
       <iframe
         src={customKitSrc}
         title="Kit média"
-        className="fixed inset-0 h-dvh w-dvw border-0 bg-black"
+        className="fixed inset-0 h-dvh w-dvw max-h-dvh border-0 bg-black"
+        style={{ touchAction: "manipulation" }}
         allow="fullscreen"
+        // iOS Safari: évite le zoom/scroll parasite dans le kit deck.
+        scrolling="no"
       />
     );
   }
