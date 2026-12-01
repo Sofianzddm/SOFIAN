@@ -549,7 +549,7 @@ export async function POST(request: NextRequest) {
     }
 
     const label =
-      wantFr && wantBe ? "FR + BE" : wantFr ? "FR" : "BE";
+      wantFr && wantBe ? "🇫🇷🇧🇪 FR+BE" : wantFr ? "🇫🇷 FR" : "🇧🇪 BE";
     const enrollParts: string[] = [];
     if (enrolledFr) enrollParts.push("Outreach FR");
     if (enrolledBe) enrollParts.push("Outreach BE");

@@ -1441,7 +1441,8 @@ export default function EnrichissementPage() {
       // l’effet « FR+BE cliqué → fiche disparaît »).
       const desiredTab = next;
       setMarqueMarketTab(desiredTab);
-      const label = next === "BOTH" ? "FR + BE" : next === "BENELUX" ? "BE" : "FR";
+      const label =
+        next === "BOTH" ? "🇫🇷🇧🇪 FR+BE" : next === "BENELUX" ? "🇧🇪 BE" : "🇫🇷 FR";
       setFlash(
         data.message ||
           `${[p.prenom, p.nom].filter(Boolean).join(" ")} → ${label}`
@@ -1769,7 +1770,7 @@ export default function EnrichissementPage() {
                 : isFwTab
                   ? "Glisse une carto FW · ouvre une maison · note les mails (ou « pas d'email ») · Prêt → Fashion Week"
                   : marqueMarketTab === "BOTH"
-                    ? "FR + BE · un mail saisi une fois · Prêt → Outreach Clients FR et BENELUX"
+                    ? "🇫🇷🇧🇪 FR+BE · un mail saisi une fois · Prêt → Outreach Clients FR et BENELUX"
                     : marqueMarketTab === "BENELUX"
                       ? "Unique BE · Prêt → Outreach BENELUX uniquement"
                       : "Unique FR · Prêt → Outreach Clients FR uniquement"}
@@ -2304,7 +2305,7 @@ export default function EnrichissementPage() {
                   },
                   {
                     id: "BOTH" as const,
-                    label: "FR + BE",
+                    label: "🇫🇷🇧🇪 FR+BE",
                     hint: "→ les deux",
                     count: marqueMarketCounts.BOTH,
                   },
@@ -2356,7 +2357,7 @@ export default function EnrichissementPage() {
             <p className="text-sm text-gray-400 text-center py-8">
               {isMarquesTab
                 ? marqueMarketTab === "BOTH"
-                  ? "Aucune marque FR + BE en file."
+                  ? "Aucune marque 🇫🇷🇧🇪 FR+BE en file."
                   : marqueMarketTab === "BENELUX"
                     ? "Aucune marque unique BE en file."
                     : "Aucune marque unique FR en file."
@@ -2425,7 +2426,7 @@ export default function EnrichissementPage() {
                             return ao > 0 ? ` · dont ${ao} AO` : "";
                           })()}
                         {!isAgencyTab && b.markets.length > 1
-                          ? " · FR + BE, mail saisi une fois"
+                          ? " · 🇫🇷🇧🇪 FR+BE, mail saisi une fois"
                           : ""}
                       </div>
                     </div>
@@ -2604,7 +2605,7 @@ export default function EnrichissementPage() {
                 <p className="text-xs text-gray-500 flex items-center gap-1">
                   <Sparkles className="w-3 h-3" style={{ color: ROSE }} />
                   {livePattern.crossMarket
-                    ? `Motif FR + BE : ${livePattern.kind}@${livePattern.domain}`
+                    ? `Motif 🇫🇷🇧🇪 FR+BE : ${livePattern.kind}@${livePattern.domain}`
                     : `Motif : ${livePattern.kind}@${livePattern.domain}`}
                 </p>
                 {remainingSuggestionCount > 0 && (

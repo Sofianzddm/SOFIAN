@@ -549,7 +549,7 @@ export function ImportCartoModal({
                                       : { backgroundColor: "white", color: "#9CA3AF" }
                                   }
                                 >
-                                  {m === "FR" ? "🇫🇷 FR" : m === "BENELUX" ? "🇧🇪 BE" : "FR+BE"}
+                                  {m === "FR" ? "🇫🇷 FR" : m === "BENELUX" ? "🇧🇪 BE" : "🇫🇷🇧🇪 FR+BE"}
                                 </button>
                               );
                             })}

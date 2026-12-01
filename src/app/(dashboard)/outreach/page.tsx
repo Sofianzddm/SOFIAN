@@ -2612,7 +2612,7 @@ export default function OutreachPage() {
           [
             { id: "FR" as const, label: "🇫🇷 Unique FR" },
             { id: "BENELUX" as const, label: "🇧🇪 Unique BE" },
-            { id: "BOTH" as const, label: "FR + BE" },
+            { id: "BOTH" as const, label: "🇫🇷🇧🇪 FR+BE" },
           ] as const
         ).map((m) => {
           const active = marketView === m.id;
@@ -6115,7 +6115,7 @@ function ImportCartoModal({
                                 : { backgroundColor: "white", color: "#9CA3AF" }
                             }
                           >
-                            {m === "FR" ? "🇫🇷 FR" : m === "BENELUX" ? "🇧🇪 BENELUX" : "FR+BE"}
+                            {m === "FR" ? "🇫🇷 FR" : m === "BENELUX" ? "🇧🇪 BENELUX" : "🇫🇷🇧🇪 FR+BE"}
                           </button>
                         );
                       })}
@@ -6198,7 +6198,7 @@ function ImportCartoModal({
                                     : { backgroundColor: "white", color: "#9CA3AF" }
                                 }
                               >
-                                {m === "FR" ? "🇫🇷 FR" : m === "BENELUX" ? "🇧🇪 BE" : "FR+BE"}
+                                {m === "FR" ? "🇫🇷 FR" : m === "BENELUX" ? "🇧🇪 BE" : "🇫🇷🇧🇪 FR+BE"}
                               </button>
                             );
                           })}

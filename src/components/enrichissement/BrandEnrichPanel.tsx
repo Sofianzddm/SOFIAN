@@ -945,7 +945,11 @@ export function BrandEnrichPanel({
       if (!res.ok) throw new Error(data.error || "Échec de la mise à jour");
       await load({ soft: true });
       const label =
-        next === "BOTH" ? "FR + BE" : next === "BENELUX" ? "BE" : "FR";
+        next === "BOTH"
+          ? "🇫🇷🇧🇪 FR+BE"
+          : next === "BENELUX"
+            ? "🇧🇪 BE"
+            : "🇫🇷 FR";
       setFlash(
         data.message ||
           `${[p.prenom, p.nom].filter(Boolean).join(" ")} → ${label}`

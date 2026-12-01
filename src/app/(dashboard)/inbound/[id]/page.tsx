@@ -1154,7 +1154,7 @@ export default function InboundDetailPage() {
                     <div className="flex flex-wrap gap-1.5">
                       {(
                         [
-                          { id: "BOTH", label: "FR + BE" },
+                          { id: "BOTH", label: "🇫🇷🇧🇪 FR+BE" },
                           { id: "BENELUX", label: "🇧🇪 BE uniquement" },
                         ] as const
                       ).map((opt) => {
