@@ -4,8 +4,8 @@ import { getAppSession } from "@/lib/getAppSession";
 import {
   canManagePresentation,
   canAccessProjetsOutreach,
-  canViewOutreachCampaign,
 } from "@/lib/projets-outreach";
+import { canViewOutreachCampaign } from "@/lib/projets-outreach-access";
 import {
   uploadBufferToS3,
   buildKey,

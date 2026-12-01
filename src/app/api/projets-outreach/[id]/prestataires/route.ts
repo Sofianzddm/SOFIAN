@@ -3,13 +3,13 @@ import { prisma } from "@/lib/prisma";
 import { getAppSession } from "@/lib/getAppSession";
 import {
   canManagePrestatairesOnCampaign,
-  canViewOutreachCampaign,
   needsPrestataires,
   isValidPrestataireCategorie,
   isValidPrestataireStatut,
   isValidPrestataireCanal,
   parseResponsableValue,
 } from "@/lib/projets-outreach";
+import { canViewOutreachCampaign } from "@/lib/projets-outreach-access";
 import { ensurePrestataireCrm } from "@/lib/ensure-prestataire-crm";
 
 type RouteContext = { params: Promise<{ id: string }> };

@@ -6,8 +6,8 @@ import {
   canManageBrands,
   canManagePresentation,
   canSend,
-  canViewOutreachCampaign,
 } from "@/lib/projets-outreach";
+import { canViewOutreachCampaign } from "@/lib/projets-outreach-access";
 import {
   PORTFOLIO_FALLBACK_FROM_EMAIL,
   portfolioDisplayName,

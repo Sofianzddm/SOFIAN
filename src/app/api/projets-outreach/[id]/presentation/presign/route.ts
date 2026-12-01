@@ -2,10 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { v2 as cloudinary } from "cloudinary";
 import { prisma } from "@/lib/prisma";
 import { getAppSession } from "@/lib/getAppSession";
-import {
-  canManagePresentation,
-  canViewOutreachCampaign,
-} from "@/lib/projets-outreach";
+import { canManagePresentation } from "@/lib/projets-outreach";
+import { canViewOutreachCampaign } from "@/lib/projets-outreach-access";
 import {
   buildKey,
   createPresignedUpload,

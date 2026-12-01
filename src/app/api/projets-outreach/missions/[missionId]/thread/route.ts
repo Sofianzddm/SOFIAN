@@ -3,9 +3,9 @@ import { prisma } from "@/lib/prisma";
 import { getAppSession } from "@/lib/getAppSession";
 import {
   canAccessProjetsOutreach,
-  canViewOutreachCampaign,
   isProjetsOutreachRole,
 } from "@/lib/projets-outreach";
+import { canViewOutreachCampaign } from "@/lib/projets-outreach-access";
 import { fetchThreadClientReplies } from "@/lib/gmail";
 
 const LEYNA_FROM = "leyna@glowupagence.fr";

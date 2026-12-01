@@ -1,5 +1,4 @@
 import { PORTFOLIO_FALLBACK_FROM_EMAIL } from "@/lib/marque-portfolio";
-import { getTalentIdsAccessibles } from "@/lib/delegations";
 
 export const PROJETS_OUTREACH_ROLES = [
   "STRATEGY_PLANNER",
@@ -225,42 +224,6 @@ export function campaignTouchesTalentIds(
   const set = talentIds instanceof Set ? talentIds : new Set(talentIds);
   if (set.has(campaign.talentId)) return true;
   return (campaign.campaignTalents ?? []).some((ct) => set.has(ct.talentId));
-}
-
-/**
- * Accès lecture d'une campagne :
- * - rôles core : tout
- * - TM : uniquement projets de ses talents (propres + délégations)
- * - CM / HEAD_OF… : owner, manager, créateur, responsable presta, ou talent accessible
- */
-export async function canViewOutreachCampaign(
-  role: string | undefined | null,
-  userId: string,
-  campaign: {
-    talentId: string;
-    createdById: string;
-    ownerTmId: string | null;
-    talent?: { managerId: string | null } | null;
-    campaignTalents?: Array<{ talentId: string }>;
-    prestataires?: Array<{ responsableId: string | null }>;
-  },
-  accessibleTalentIds?: string[]
-): Promise<boolean> {
-  if (!canAccessProjetsOutreach(role)) return false;
-  if (isProjetsOutreachRole(role)) return true;
-
-  if (role === "TM") {
-    const ids = accessibleTalentIds ?? (await getTalentIdsAccessibles(userId));
-    return campaignTouchesTalentIds(campaign, ids);
-  }
-
-  if (campaign.ownerTmId === userId) return true;
-  if (campaign.talent?.managerId === userId) return true;
-  if (campaign.createdById === userId) return true;
-  if (campaign.prestataires?.some((p) => p.responsableId === userId)) return true;
-
-  const ids = accessibleTalentIds ?? (await getTalentIdsAccessibles(userId));
-  return campaignTouchesTalentIds(campaign, ids);
 }
 
 export function canCreateCampaign(role: string | undefined | null): boolean {
