@@ -31,6 +31,8 @@ export const BD_ALLOWED_PATH_PREFIXES = [
   "/gifts",
   "/factures",
   "/devis",
+  // Placement des champs DocuSeal après « Envoyer pour signature » sur un devis
+  "/documents",
   "/rh",
   "/kit/",
 ] as const;

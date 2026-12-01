@@ -607,9 +607,11 @@ export const config = {
     "/partners/new",
     "/partners/projects",
     "/partners/projects/:path*",
-    // Documents & factures
+    // Documents, devis libres & factures
     "/documents",
     "/documents/:path*",
+    "/devis",
+    "/devis/:path*",
     "/factures",
     "/factures/:path*",
     // Signatures électroniques (DocuSeal — documents entreprise)
