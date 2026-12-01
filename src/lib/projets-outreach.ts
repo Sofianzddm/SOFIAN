@@ -1,4 +1,5 @@
 import { PORTFOLIO_FALLBACK_FROM_EMAIL } from "@/lib/marque-portfolio";
+import { getTalentIdsAccessibles } from "@/lib/delegations";
 
 export const PROJETS_OUTREACH_ROLES = [
   "STRATEGY_PLANNER",
@@ -198,6 +199,68 @@ export function canAccessProjetsOutreach(role: string | undefined | null): boole
 
 export function isValidCampaignStatus(v: string): v is CampaignStatus {
   return (CAMPAIGN_STATUSES as readonly string[]).includes(v);
+}
+
+/**
+ * Filtre Prisma : campagnes liées à ces talents (talent principal + MULTI).
+ * Utilise `__none__` si la liste est vide pour ne rien matcher.
+ */
+export function whereCampaignsForTalentIds(talentIds: string[]) {
+  const ids = talentIds.length > 0 ? talentIds : ["__none__"];
+  return {
+    OR: [
+      { talentId: { in: ids } },
+      { campaignTalents: { some: { talentId: { in: ids } } } },
+    ],
+  };
+}
+
+export function campaignTouchesTalentIds(
+  campaign: {
+    talentId: string;
+    campaignTalents?: Array<{ talentId: string }>;
+  },
+  talentIds: Iterable<string>
+): boolean {
+  const set = talentIds instanceof Set ? talentIds : new Set(talentIds);
+  if (set.has(campaign.talentId)) return true;
+  return (campaign.campaignTalents ?? []).some((ct) => set.has(ct.talentId));
+}
+
+/**
+ * Accès lecture d'une campagne :
+ * - rôles core : tout
+ * - TM : uniquement projets de ses talents (propres + délégations)
+ * - CM / HEAD_OF… : owner, manager, créateur, responsable presta, ou talent accessible
+ */
+export async function canViewOutreachCampaign(
+  role: string | undefined | null,
+  userId: string,
+  campaign: {
+    talentId: string;
+    createdById: string;
+    ownerTmId: string | null;
+    talent?: { managerId: string | null } | null;
+    campaignTalents?: Array<{ talentId: string }>;
+    prestataires?: Array<{ responsableId: string | null }>;
+  },
+  accessibleTalentIds?: string[]
+): Promise<boolean> {
+  if (!canAccessProjetsOutreach(role)) return false;
+  if (isProjetsOutreachRole(role)) return true;
+
+  if (role === "TM") {
+    const ids = accessibleTalentIds ?? (await getTalentIdsAccessibles(userId));
+    return campaignTouchesTalentIds(campaign, ids);
+  }
+
+  if (campaign.ownerTmId === userId) return true;
+  if (campaign.talent?.managerId === userId) return true;
+  if (campaign.createdById === userId) return true;
+  if (campaign.prestataires?.some((p) => p.responsableId === userId)) return true;
+
+  const ids = accessibleTalentIds ?? (await getTalentIdsAccessibles(userId));
+  return campaignTouchesTalentIds(campaign, ids);
 }
 
 export function canCreateCampaign(role: string | undefined | null): boolean {

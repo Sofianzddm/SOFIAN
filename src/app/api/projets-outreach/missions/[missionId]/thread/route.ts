@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAppSession } from "@/lib/getAppSession";
-import { isProjetsOutreachRole } from "@/lib/projets-outreach";
+import {
+  canAccessProjetsOutreach,
+  canViewOutreachCampaign,
+  isProjetsOutreachRole,
+} from "@/lib/projets-outreach";
 import { fetchThreadClientReplies } from "@/lib/gmail";
 
 const LEYNA_FROM = "leyna@glowupagence.fr";
@@ -18,7 +22,7 @@ export async function GET(_request: NextRequest, context: RouteContext) {
     if (!session?.user) {
       return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
     }
-    if (!isProjetsOutreachRole(session.user.role)) {
+    if (!canAccessProjetsOutreach(session.user.role)) {
       return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
     }
 
@@ -35,11 +39,36 @@ export async function GET(_request: NextRequest, context: RouteContext) {
         targetBrand: true,
         sentMessageIds: true,
         replied: true,
-        campaign: { select: { id: true, title: true } },
+        campaign: {
+          select: {
+            id: true,
+            title: true,
+            talentId: true,
+            createdById: true,
+            ownerTmId: true,
+            talent: { select: { managerId: true } },
+            campaignTalents: { select: { talentId: true } },
+            prestataires: { select: { responsableId: true } },
+          },
+        },
       },
     });
     if (!mission) {
       return NextResponse.json({ error: "Mission introuvable." }, { status: 404 });
+    }
+
+    if (!isProjetsOutreachRole(session.user.role)) {
+      if (!mission.campaign) {
+        return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
+      }
+      const allowed = await canViewOutreachCampaign(
+        session.user.role || "",
+        session.user.id,
+        mission.campaign
+      );
+      if (!allowed) {
+        return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
+      }
     }
 
     const byEmail =

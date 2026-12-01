@@ -6,7 +6,7 @@ import {
   canManageBrands,
   canManagePresentation,
   canSend,
-  canAccessProjetsOutreach,
+  canViewOutreachCampaign,
 } from "@/lib/projets-outreach";
 import {
   PORTFOLIO_FALLBACK_FROM_EMAIL,
@@ -99,29 +99,6 @@ async function loadCampaign(id: string) {
       },
     },
   });
-}
-
-function canViewCampaign(
-  role: string,
-  userId: string,
-  campaign: {
-    createdById: string;
-    ownerTmId: string | null;
-    talent: { managerId: string | null };
-    prestataires?: Array<{ responsableId: string | null }>;
-  }
-): boolean {
-  if (!canAccessProjetsOutreach(role)) return false;
-  if (isCoreOutreachRole(role)) return true;
-  if (campaign.ownerTmId === userId) return true;
-  if (campaign.talent.managerId === userId) return true;
-  if (campaign.createdById === userId) return true;
-  if (campaign.prestataires?.some((p) => p.responsableId === userId)) return true;
-  return false;
-}
-
-function isCoreOutreachRole(role: string): boolean {
-  return ["STRATEGY_PLANNER", "CASTING_MANAGER", "HEAD_OF_SALES", "BUSINESS_DEVELOPER", "ADMIN"].includes(role);
 }
 
 function serializeCampaign(c: NonNullable<Awaited<ReturnType<typeof loadCampaign>>>) {
@@ -419,7 +396,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
     const campaign = await loadCampaign(String(id || "").trim());
     if (!campaign) return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
 
-    if (!canViewCampaign(session.user.role || "", session.user.id, campaign)) {
+    if (
+      !(await canViewOutreachCampaign(session.user.role || "", session.user.id, campaign))
+    ) {
       return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
     }
 

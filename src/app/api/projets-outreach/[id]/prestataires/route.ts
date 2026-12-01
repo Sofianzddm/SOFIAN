@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAppSession } from "@/lib/getAppSession";
 import {
-  canAccessProjetsOutreach,
   canManagePrestatairesOnCampaign,
+  canViewOutreachCampaign,
   needsPrestataires,
   isValidPrestataireCategorie,
   isValidPrestataireStatut,
@@ -28,21 +28,6 @@ async function loadCampaignAccess(campaignId: string) {
       prestataires: { select: { responsableId: true } },
     },
   });
-}
-
-function canView(
-  role: string,
-  userId: string,
-  campaign: NonNullable<Awaited<ReturnType<typeof loadCampaignAccess>>>
-) {
-  if (!canAccessProjetsOutreach(role)) return false;
-  if (["STRATEGY_PLANNER", "CASTING_MANAGER", "HEAD_OF_SALES", "BUSINESS_DEVELOPER", "ADMIN"].includes(role)) {
-    return true;
-  }
-  if (campaign.ownerTmId === userId) return true;
-  if (campaign.talent.managerId === userId) return true;
-  if (campaign.createdById === userId) return true;
-  return campaign.prestataires.some((p) => p.responsableId === userId);
 }
 
 function campaignTalentIds(
@@ -115,7 +100,9 @@ export async function GET(request: NextRequest, context: RouteContext) {
     const campaignId = String(id || "").trim();
     const campaign = await loadCampaignAccess(campaignId);
     if (!campaign) return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
-    if (!canView(session.user.role || "", session.user.id, campaign)) {
+    if (
+      !(await canViewOutreachCampaign(session.user.role || "", session.user.id, campaign))
+    ) {
       return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
     }
 

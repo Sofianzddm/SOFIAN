@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { v2 as cloudinary } from "cloudinary";
 import { prisma } from "@/lib/prisma";
 import { getAppSession } from "@/lib/getAppSession";
-import { canManagePresentation } from "@/lib/projets-outreach";
+import {
+  canManagePresentation,
+  canViewOutreachCampaign,
+} from "@/lib/projets-outreach";
 import {
   buildKey,
   createPresignedUpload,
@@ -68,10 +71,23 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const campaignId = String(id || "").trim();
     const existing = await prisma.talentProspectingCampaign.findUnique({
       where: { id: campaignId },
-      select: { id: true },
+      select: {
+        id: true,
+        talentId: true,
+        createdById: true,
+        ownerTmId: true,
+        talent: { select: { managerId: true } },
+        campaignTalents: { select: { talentId: true } },
+        prestataires: { select: { responsableId: true } },
+      },
     });
     if (!existing) {
       return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
+    }
+    if (
+      !(await canViewOutreachCampaign(session.user.role || "", session.user.id, existing))
+    ) {
+      return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
     }
 
     const body = await request.json().catch(() => ({}));

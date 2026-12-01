@@ -9,6 +9,7 @@ import {
   STATUS_LABEL,
   CAMPAIGN_STATUSES,
   canCreateCampaign,
+  isProjetsOutreachRole,
   type CampaignStatus,
 } from "@/lib/projets-outreach";
 import { KpiCard, PoAvatar, StageStepper, StatusBadge } from "./PoUi";
@@ -95,6 +96,7 @@ export function ProjetsOutreachListClient() {
   const role = (session?.user as { role?: string } | undefined)?.role ?? "";
   const canCreate = canCreateCampaign(role);
   const isAdmin = role === "ADMIN";
+  const showWavePanel = isProjetsOutreachRole(role);
 
   const [campaigns, setCampaigns] = useState<CampaignRow[]>([]);
   const [talents, setTalents] = useState<TalentOption[]>([]);
@@ -489,7 +491,7 @@ export function ProjetsOutreachListClient() {
           </div>
         ) : (
           <>
-            <OutreachWavePanel role={role} />
+            {showWavePanel ? <OutreachWavePanel role={role} /> : null}
 
             <div className="po-kpi-grid my-5">
               {kpis.map((k) => (

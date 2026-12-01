@@ -4,6 +4,7 @@ import { getAppSession } from "@/lib/getAppSession";
 import {
   canManagePresentation,
   canAccessProjetsOutreach,
+  canViewOutreachCampaign,
 } from "@/lib/projets-outreach";
 import {
   uploadBufferToS3,
@@ -147,11 +148,22 @@ export async function POST(request: NextRequest, context: RouteContext) {
       select: {
         id: true,
         title: true,
+        talentId: true,
+        createdById: true,
+        ownerTmId: true,
         presentationPdfUrl: true,
+        talent: { select: { managerId: true } },
+        campaignTalents: { select: { talentId: true } },
+        prestataires: { select: { responsableId: true } },
       },
     });
     if (!existing) {
       return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
+    }
+    if (
+      !(await canViewOutreachCampaign(session.user.role || "", session.user.id, existing))
+    ) {
+      return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
     }
 
     const contentType = request.headers.get("content-type") || "";
@@ -274,10 +286,25 @@ export async function DELETE(_request: NextRequest, context: RouteContext) {
     const campaignId = String(id || "").trim();
     const existing = await prisma.talentProspectingCampaign.findUnique({
       where: { id: campaignId },
-      select: { id: true, presentationPdfUrl: true, presentationFileName: true },
+      select: {
+        id: true,
+        talentId: true,
+        createdById: true,
+        ownerTmId: true,
+        presentationPdfUrl: true,
+        presentationFileName: true,
+        talent: { select: { managerId: true } },
+        campaignTalents: { select: { talentId: true } },
+        prestataires: { select: { responsableId: true } },
+      },
     });
     if (!existing) {
       return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
+    }
+    if (
+      !(await canViewOutreachCampaign(session.user.role || "", session.user.id, existing))
+    ) {
+      return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
     }
     if (!existing.presentationPdfUrl) {
       return NextResponse.json(
@@ -334,13 +361,24 @@ export async function GET(request: NextRequest, context: RouteContext) {
     const campaign = await prisma.talentProspectingCampaign.findUnique({
       where: { id: String(id || "").trim() },
       select: {
+        talentId: true,
+        createdById: true,
+        ownerTmId: true,
         presentationPdfUrl: true,
         presentationFileName: true,
         presentationUploadedAt: true,
+        talent: { select: { managerId: true } },
+        campaignTalents: { select: { talentId: true } },
+        prestataires: { select: { responsableId: true } },
       },
     });
     if (!campaign) {
       return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
+    }
+    if (
+      !(await canViewOutreachCampaign(session.user.role || "", session.user.id, campaign))
+    ) {
+      return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
     }
     if (!campaign.presentationPdfUrl) {
       return NextResponse.json(

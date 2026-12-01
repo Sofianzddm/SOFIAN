@@ -5,6 +5,7 @@ import {
   canAccessProjetsOutreach,
   canManagePrestatairesOnCampaign,
 } from "@/lib/projets-outreach";
+import { getTalentIdsAccessibles } from "@/lib/delegations";
 
 /**
  * Inbox prospection presta : lignes assignées à l'utilisateur (responsableId = moi),
@@ -29,12 +30,7 @@ export async function GET(request: NextRequest) {
     const scopeAll =
       String(request.nextUrl.searchParams.get("scope") || "").trim().toLowerCase() === "all";
 
-    const managedTalentIds = (
-      await prisma.talent.findMany({
-        where: { managerId: userId, isArchived: false },
-        select: { id: true },
-      })
-    ).map((t) => t.id);
+    const managedTalentIds = await getTalentIdsAccessibles(userId);
 
     let showAllOnCampaign = false;
     if (campaignIdParam && scopeAll) {

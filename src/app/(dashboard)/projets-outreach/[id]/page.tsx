@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { isProjetsOutreachRole } from "@/lib/projets-outreach";
+import { canAccessProjetsOutreach } from "@/lib/projets-outreach";
 import { ProjetOutreachWorkspace } from "./ProjetOutreachWorkspace";
 
 export default async function ProjetOutreachDetailPage({
@@ -13,7 +13,7 @@ export default async function ProjetOutreachDetailPage({
   if (!session?.user) redirect("/login");
 
   const role = (session.user as { role?: string }).role ?? "";
-  if (!isProjetsOutreachRole(role)) redirect("/dashboard");
+  if (!canAccessProjetsOutreach(role)) redirect("/dashboard");
 
   const { id } = await params;
   return <ProjetOutreachWorkspace campaignId={id} />;

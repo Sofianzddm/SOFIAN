@@ -8,9 +8,11 @@ import {
   DEFAULT_SENDER_EMAIL,
   isProjetsOutreachRole,
   isValidCampaignMode,
+  whereCampaignsForTalentIds,
   type CampaignMode,
   type CampaignStatus,
 } from "@/lib/projets-outreach";
+import { getTalentIdsAccessibles } from "@/lib/delegations";
 import { ownerFirstnameFromEmail } from "@/lib/marque-portfolio";
 
 async function appendEvent(opts: {
@@ -71,12 +73,18 @@ export async function GET(request: NextRequest) {
       where.AND = [{ OR: [{ createdById: userId }, { ownerTmId: userId }] }];
     } else if (myPrestasParam === "1" || myPrestasParam === "true") {
       where.prestataires = { some: { responsableId: userId } };
+    } else if (role === "TM") {
+      // TM lecture seule : uniquement les projets de ses talents (propres + délégations)
+      const talentIds = await getTalentIdsAccessibles(userId);
+      Object.assign(where, whereCampaignsForTalentIds(talentIds));
     } else if (!isCore) {
-      // TM / CM : uniquement projets où ils sont owner, manager talent, ou responsable presta
+      // CM / HEAD_OF : owner, manager talent, responsable presta, ou talent accessible
+      const talentIds = await getTalentIdsAccessibles(userId);
       where.OR = [
         { ownerTmId: userId },
         { talent: { managerId: userId } },
         { prestataires: { some: { responsableId: userId } } },
+        ...whereCampaignsForTalentIds(talentIds).OR,
       ];
     }
 
