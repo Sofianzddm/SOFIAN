@@ -1216,7 +1216,7 @@ export function BrandEnrichPanel({
                                   ? "🇫🇷 FR"
                                   : m === "BENELUX"
                                     ? "🇧🇪 BE"
-                                    : "FR+BE"}
+                                    : "🇫🇷🇧🇪 FR+BE"}
                               </button>
                             );
                           })}

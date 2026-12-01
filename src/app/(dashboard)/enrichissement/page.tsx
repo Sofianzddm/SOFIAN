@@ -2696,7 +2696,7 @@ export default function EnrichissementPage() {
                                     ? "🇫🇷 FR"
                                     : m === "BENELUX"
                                       ? "🇧🇪 BE"
-                                      : "FR+BE"}
+                                      : "🇫🇷🇧🇪 FR+BE"}
                                 </button>
                               );
                             })}
