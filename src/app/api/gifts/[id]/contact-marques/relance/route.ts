@@ -266,17 +266,6 @@ export async function POST(
       },
     });
 
-    await prisma.commentaireGift.create({
-      data: {
-        demandeGiftId: id,
-        auteurId: user.id,
-        contenu: `[Relance marque] ${link.marque.nom} → ${
-          link.contactNom || email
-        } <${email}>\nSujet : ${subject}`,
-        interne: true,
-      },
-    });
-
     return NextResponse.json({
       ok: true,
       messageId: sentMsg.id,

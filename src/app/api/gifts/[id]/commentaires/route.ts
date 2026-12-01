@@ -8,9 +8,37 @@ import type { Role } from "@prisma/client";
 import { Resend } from "resend";
 import { render } from "@react-email/render";
 import { MentionEmail } from "@/lib/emails/MentionEmail";
+import { isS3Url } from "@/lib/s3";
 
 const MENTION_REGEX = /@\[([a-z0-9]+)\]/gi;
 const MESSAGE_PREVIEW_MAX_LEN = 280;
+const MAX_ATTACHMENT_NAME = 200;
+
+function isCloudinaryUrl(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return (
+      u.protocol === "https:" &&
+      (u.hostname === "res.cloudinary.com" ||
+        u.hostname.endsWith(".cloudinary.com"))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedAttachmentUrl(url: string): boolean {
+  return isS3Url(url) || isCloudinaryUrl(url);
+}
+
+function sanitizeAttachmentName(raw: string): string {
+  const cleaned = raw
+    .replace(/[/\\]/g, "-")
+    .replace(/[^\w.\- ()[\]]+/g, "_")
+    .trim()
+    .slice(0, MAX_ATTACHMENT_NAME);
+  return cleaned || "piece-jointe";
+}
 
 // POST /api/gifts/[id]/commentaires - Ajouter un commentaire
 export async function POST(
@@ -27,13 +55,35 @@ export async function POST(
     const user = session.user as { id: string; role: string };
     const body = await req.json();
     const { contenu, interne } = body;
+    const contenuTrim = typeof contenu === "string" ? contenu.trim() : "";
+    const attachmentUrlRaw = String(body.attachmentUrl || "").trim();
+    const hasAttachment = Boolean(attachmentUrlRaw);
 
-    if (!contenu || contenu.trim() === "") {
+    if (!contenuTrim && !hasAttachment) {
       return NextResponse.json(
-        { error: "Le contenu du commentaire est obligatoire" },
+        { error: "Le contenu ou une pièce jointe est obligatoire" },
         { status: 400 }
       );
     }
+
+    let attachmentUrl: string | null = null;
+    let attachmentName: string | null = null;
+    if (hasAttachment) {
+      if (!isAllowedAttachmentUrl(attachmentUrlRaw)) {
+        return NextResponse.json(
+          { error: "URL de pièce jointe invalide" },
+          { status: 400 }
+        );
+      }
+      attachmentUrl = attachmentUrlRaw;
+      attachmentName = sanitizeAttachmentName(
+        String(body.attachmentName || "piece-jointe")
+      );
+    }
+
+    const contenuFinal =
+      contenuTrim ||
+      (attachmentName ? `PJ : ${attachmentName}` : "Pièce jointe");
 
     // Vérifier que la demande existe
     const demande = await prisma.demandeGift.findUnique({
@@ -75,8 +125,10 @@ export async function POST(
       data: {
         demandeGiftId: id,
         auteurId: user.id,
-        contenu,
+        contenu: contenuFinal,
         interne: interne || false,
+        attachmentUrl,
+        attachmentName,
       },
       include: {
         auteur: {
@@ -92,7 +144,7 @@ export async function POST(
 
     const mentionedIds = new Set<string>();
     let match: RegExpExecArray | null;
-    while ((match = MENTION_REGEX.exec(contenu)) !== null) {
+    while ((match = MENTION_REGEX.exec(contenuFinal)) !== null) {
       const mentionedUserId = match[1].trim();
       if (mentionedUserId && mentionedUserId !== user.id) {
         mentionedIds.add(mentionedUserId);
@@ -225,9 +277,9 @@ export async function POST(
           });
 
           const messagePreview =
-            contenu.length > MESSAGE_PREVIEW_MAX_LEN
-              ? contenu.slice(0, MESSAGE_PREVIEW_MAX_LEN) + "…"
-              : contenu;
+            contenuFinal.length > MESSAGE_PREVIEW_MAX_LEN
+              ? contenuFinal.slice(0, MESSAGE_PREVIEW_MAX_LEN) + "…"
+              : contenuFinal;
 
           const resend = new Resend(resendKey);
           for (const mentionedUser of mentionedUsers) {

@@ -161,39 +161,6 @@ export async function PATCH(
       }
     }
 
-    if (data.statutContact === "REFUSEE") {
-      await prisma.commentaireGift.create({
-        data: {
-          demandeGiftId: id,
-          auteurId: user.id,
-          contenu: `[Réponse marque] ${link.marque.nom} : Refusée${
-            data.reponseNote ? `\nNote : ${data.reponseNote}` : ""
-          }`,
-          interne: true,
-        },
-      });
-    } else if (data.statutContact === "ACCEPTEE") {
-      await prisma.commentaireGift.create({
-        data: {
-          demandeGiftId: id,
-          auteurId: user.id,
-          contenu: `[Réponse marque] ${link.marque.nom} : Acceptée${
-            data.reponseNote ? `\nNote : ${data.reponseNote}` : ""
-          }${giftStatut ? "\n→ Statut gift passé à Accepté." : ""}`,
-          interne: true,
-        },
-      });
-    } else if (data.statutContact === "SANS_REPONSE") {
-      await prisma.commentaireGift.create({
-        data: {
-          demandeGiftId: id,
-          auteurId: user.id,
-          contenu: `[Réponse marque] ${link.marque.nom} : Sans réponse`,
-          interne: true,
-        },
-      });
-    }
-
     return NextResponse.json({
       ok: true,
       marque: updated,

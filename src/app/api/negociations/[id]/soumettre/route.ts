@@ -1,8 +1,15 @@
+import React from "react";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { getResponsableTmId } from "@/lib/delegations";
+import { Resend } from "resend";
+import { render } from "@react-email/render";
+import { NewNegociationEmail } from "@/lib/emails/NewNegociationEmail";
+
+/** Destinataire toujours notifié dès qu'une négo est soumise. */
+const NEGO_ALERT_EMAIL = "s.zeddam@glowupagence.fr";
 
 // POST - Soumettre une négociation (BROUILLON → EN_ATTENTE)
 export async function POST(
@@ -23,6 +30,12 @@ export async function POST(
       include: {
         tm: {
           select: { id: true, prenom: true, nom: true },
+        },
+        talent: {
+          select: { prenom: true, nom: true },
+        },
+        marque: {
+          select: { nom: true },
         },
       },
     });
@@ -104,9 +117,89 @@ export async function POST(
       }
     });
 
-    return NextResponse.json({ 
+    // Email immédiat dès soumission (négociation « rentrée »)
+    try {
+      const resendKey = process.env.RESEND_API_KEY?.trim();
+      const fromEmail = process.env.RESEND_FROM_EMAIL?.trim();
+      if (resendKey && fromEmail) {
+        const heads = await prisma.user.findMany({
+          where: {
+            actif: true,
+            role: "HEAD_OF_INFLUENCE",
+          },
+          select: {
+            email: true,
+            prenom: true,
+          },
+        });
+
+        const recipients = new Map<string, string>();
+        recipients.set(NEGO_ALERT_EMAIL.toLowerCase(), "Sofian");
+        for (const head of heads) {
+          const email = head.email?.trim();
+          if (!email) continue;
+          const key = email.toLowerCase();
+          if (!recipients.has(key)) {
+            recipients.set(key, head.prenom?.trim() || "Head of Influence");
+          }
+        }
+
+        const tmName = `${nego.tm.prenom} ${nego.tm.nom}`.trim();
+        const talentName = nego.talent
+          ? `${nego.talent.prenom} ${nego.talent.nom}`.trim()
+          : "—";
+        const marqueName = nego.marque?.nom || nego.nomMarqueSaisi || "—";
+        const brief =
+          (nego.brief && String(nego.brief).trim().slice(0, 280)) ||
+          "Aucun brief renseigné.";
+
+        const rawBase = (
+          process.env.NEXT_PUBLIC_BASE_URL || "https://app.glowupagence.fr"
+        ).trim();
+        const url = `${rawBase.replace(/\/$/, "")}/negociations/${id}`;
+        const subject = `[NÉGO] Nouvelle négociation ${marqueName}`;
+        const resend = new Resend(resendKey);
+        const from = fromEmail.includes("<")
+          ? fromEmail
+          : `Glow Up Agence <${fromEmail}>`;
+
+        for (const [email, headName] of recipients) {
+          try {
+            const html = await render(
+              React.createElement(NewNegociationEmail, {
+                headName,
+                reference: nego.reference,
+                talentName,
+                marqueName,
+                tmName,
+                source: nego.source,
+                brief,
+                url,
+                variant: "created",
+              })
+            );
+            await resend.emails.send({
+              from,
+              to: email,
+              subject,
+              html,
+            });
+          } catch (err) {
+            console.error("Erreur envoi email négo soumise:", email, err);
+          }
+        }
+      } else {
+        console.warn(
+          "[negociations/soumettre] RESEND_API_KEY ou RESEND_FROM_EMAIL manquant — email non envoyé"
+        );
+      }
+    } catch (err) {
+      console.error("Erreur notifications email soumission négo:", err);
+    }
+
+    return NextResponse.json({
       success: true,
-      message: "Négociation soumise pour validation" 
+      message: "Négociation soumise pour validation",
     });
   } catch (error) {
     console.error("Erreur POST soumettre:", error);

@@ -321,19 +321,6 @@ export async function executeGiftRelance(opts: {
     },
   });
 
-  if (senderId) {
-    await prisma.commentaireGift.create({
-      data: {
-        demandeGiftId: opts.demandeGiftId,
-        auteurId: senderId,
-        contenu: `[Relance auto J+${GIFT_RELANCE_BUSINESS_DAYS}] ${marqueNom} → ${
-          link.contactNom || email
-        } <${email}>\nSujet : ${subject}`,
-        interne: true,
-      },
-    });
-  }
-
   return { ...base, ok: true };
 }
 

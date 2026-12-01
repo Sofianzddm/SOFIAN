@@ -615,26 +615,6 @@ export async function POST(
       });
     }
 
-    const destinatairesLabel = sent
-      .map((s) => {
-        const v = validated.find(
-          (x) => x.contactId === s.contactId && x.marqueId === s.marqueId
-        );
-        return `${v?.marqueNom || "Marque"} → ${v?.contactNom || s.email} <${s.email}>`;
-      })
-      .join("\n");
-
-    await prisma.commentaireGift.create({
-      data: {
-        demandeGiftId: id,
-        auteurId: user.id,
-        contenu: `[Contact marques]\nSujet : ${defaultSubject || "(personnalisé par marque)"}\n\n${destinatairesLabel}${
-          errors.length ? `\n\nÉchecs : ${errors.join(" / ")}` : ""
-        }`,
-        interne: true,
-      },
-    });
-
     // Notif TM (même pattern que changement de statut)
     try {
       if (

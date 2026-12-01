@@ -8,6 +8,7 @@ import { render } from "@react-email/render";
 import type { Role } from "@prisma/client";
 import { GiftNouvelleDemandeEmail } from "@/emails/GiftNouvelleDemandeEmail";
 import { logDelegationActivite, resolveTmIdPourGift } from "@/lib/delegations";
+import { filterGiftDiscussionComments } from "@/lib/gifts/gift-discussion-comments";
 
 // GET /api/gifts
 // - Liste des demandes de gifts (mode normal)
@@ -179,7 +180,7 @@ export async function GET(req: NextRequest) {
         },
         commentaires: {
           orderBy: { createdAt: "desc" },
-          take: 1,
+          take: 12,
           select: {
             id: true,
             contenu: true,
@@ -195,6 +196,12 @@ export async function GET(req: NextRequest) {
       },
       orderBy,
     });
+
+    for (const d of demandes as Array<{ commentaires?: unknown[] }>) {
+      d.commentaires = filterGiftDiscussionComments(
+        (d.commentaires || []) as { contenu?: string | null }[]
+      ).slice(0, 1);
+    }
 
     // Tri priorité métier (URGENTE > HAUTE > NORMALE > BASSE) — Prisma trie alphabétiquement
     if (sort === "priorite") {

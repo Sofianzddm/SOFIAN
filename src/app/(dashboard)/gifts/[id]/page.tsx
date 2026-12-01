@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter, useParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
@@ -27,6 +27,8 @@ import {
   ScanSearch,
   Archive,
   ArchiveRestore,
+  Paperclip,
+  ImageIcon,
 } from "lucide-react";
 import {
   MentionTextarea,
@@ -36,6 +38,7 @@ import {
 import { GiftContactWizard } from "@/components/gifts/GiftContactWizard";
 import { businessDaysAfter } from "@/lib/business-days";
 import { GIFT_RELANCE_BUSINESS_DAYS } from "@/lib/gifts/gift-relance-config";
+import { filterGiftDiscussionComments } from "@/lib/gifts/gift-discussion-comments";
 
 function normalize(s: string) {
   return s
@@ -164,6 +167,9 @@ export default function GiftDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [commentaire, setCommentaire] = useState("");
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const attachmentInputRef = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -316,21 +322,102 @@ export default function GiftDetailPage() {
     }
   };
 
+  const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+  const ALLOWED_ATTACHMENT_TYPES = new Set([
+    "application/pdf",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+  ]);
+
+  const clearAttachment = () => {
+    setAttachmentFile(null);
+    setAttachmentError(null);
+    if (attachmentInputRef.current) attachmentInputRef.current.value = "";
+  };
+
+  const onPickAttachment = (file: File | null) => {
+    if (!file) {
+      clearAttachment();
+      return;
+    }
+    const type = file.type === "image/jpg" ? "image/jpeg" : file.type;
+    const lower = file.name.toLowerCase();
+    const okByExt =
+      lower.endsWith(".pdf") ||
+      lower.endsWith(".png") ||
+      lower.endsWith(".jpg") ||
+      lower.endsWith(".jpeg") ||
+      lower.endsWith(".webp");
+    if (!ALLOWED_ATTACHMENT_TYPES.has(type) && !okByExt) {
+      setAttachmentError("Seuls les PDF et images (png, jpg, webp) sont acceptés.");
+      if (attachmentInputRef.current) attachmentInputRef.current.value = "";
+      return;
+    }
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      setAttachmentError("Fichier trop volumineux (max 10 Mo).");
+      if (attachmentInputRef.current) attachmentInputRef.current.value = "";
+      return;
+    }
+    setAttachmentError(null);
+    setAttachmentFile(file);
+  };
+
   const handleSendComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!commentaire.trim()) return;
+    const text = commentaire.trim();
+    if (!text && !attachmentFile) return;
     try {
       setSending(true);
+      setAttachmentError(null);
+
+      let attachmentUrl: string | null = null;
+      let attachmentName: string | null = null;
+
+      if (attachmentFile) {
+        const contentType =
+          attachmentFile.type === "image/jpg"
+            ? "image/jpeg"
+            : attachmentFile.type || "application/octet-stream";
+        const { uploadFileViaPresignedUrl } = await import(
+          "@/lib/s3-upload-client"
+        );
+        attachmentUrl = await uploadFileViaPresignedUrl(
+          `/api/gifts/${params.id}/commentaires/presign`,
+          {
+            fileName: attachmentFile.name || "piece-jointe",
+            size: attachmentFile.size,
+            contentType,
+          },
+          attachmentFile
+        );
+        attachmentName = attachmentFile.name || "piece-jointe";
+      }
+
       const res = await fetch(`/api/gifts/${params.id}/commentaires`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contenu: commentaire, interne: false }),
+        body: JSON.stringify({
+          contenu: text,
+          interne: false,
+          attachmentUrl,
+          attachmentName,
+        }),
       });
-      if (!res.ok) throw new Error("Erreur");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(
+          (data as { error?: string }).error || "Erreur lors de l'envoi"
+        );
+      }
       setCommentaire("");
+      clearAttachment();
       await fetchDemande();
-    } catch {
-      alert("Erreur lors de l'envoi du commentaire");
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Erreur lors de l'envoi du commentaire";
+      setAttachmentError(message);
+      alert(message);
     } finally {
       setSending(false);
     }
@@ -674,7 +761,10 @@ export default function GiftDetailPage() {
       row.partner
   );
   const brandsCount = marquesList.length + partnersList.length;
-  const commentsCount = demande.commentaires?.length || 0;
+  const discussionComments = filterGiftDiscussionComments(
+    demande.commentaires || []
+  );
+  const commentsCount = discussionComments.length;
   const marquesLabel =
     [
       ...marquesList.map((m: { nom: string }) => m.nom),
@@ -1583,8 +1673,8 @@ export default function GiftDetailPage() {
             ) : (
               <>
                 <div className="flex flex-col px-7">
-                  {demande.commentaires && demande.commentaires.length > 0 ? (
-                    demande.commentaires.map((comment: any) => (
+                  {discussionComments.length > 0 ? (
+                    discussionComments.map((comment: any) => (
                       <CommentRow
                         key={comment.id}
                         comment={comment}
@@ -1601,31 +1691,79 @@ export default function GiftDetailPage() {
                 {demande.statut !== "ANNULE" && (
                   <form
                     onSubmit={handleSendComment}
-                    className="relative z-20 flex gap-2 overflow-visible rounded-b-xl border-t border-zinc-100 bg-zinc-50 px-7 py-4"
+                    className="relative z-20 flex flex-col gap-2 overflow-visible rounded-b-xl border-t border-zinc-100 bg-zinc-50 px-7 py-4"
                   >
-                    <div className="relative z-20 min-w-0 flex-1 overflow-visible">
-                      <MentionTextarea
-                        value={commentaire}
-                        onChange={setCommentaire}
-                        placeholder="Écrire un message… (tapez @ pour mentionner)"
-                        rows={2}
-                        mentionableUsers={mentionableUsers}
-                        dropdownPlacement="top"
-                        className="min-h-[38px] w-full border-zinc-300 bg-white focus:border-violet-600 focus:ring-violet-600/15"
-                      />
+                    <input
+                      ref={attachmentInputRef}
+                      type="file"
+                      accept="application/pdf,.pdf,image/png,.png,image/jpeg,.jpg,.jpeg,image/webp,.webp"
+                      className="hidden"
+                      onChange={(e) =>
+                        onPickAttachment(e.target.files?.[0] || null)
+                      }
+                    />
+                    {attachmentFile && (
+                      <div className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-2">
+                        {attachmentFile.type.startsWith("image/") ? (
+                          <ImageIcon className="h-4 w-4 flex-none text-violet-600" />
+                        ) : (
+                          <FileText className="h-4 w-4 flex-none text-violet-600" />
+                        )}
+                        <span className="min-w-0 flex-1 truncate text-sm text-zinc-700">
+                          {attachmentFile.name}
+                        </span>
+                        <span className="flex-none text-xs tabular-nums text-zinc-400">
+                          {(attachmentFile.size / 1024 / 1024).toFixed(1)} Mo
+                        </span>
+                        <button
+                          type="button"
+                          onClick={clearAttachment}
+                          className="rounded p-1 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700"
+                          title="Retirer la pièce jointe"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                    {attachmentError && (
+                      <p className="text-xs text-red-600">{attachmentError}</p>
+                    )}
+                    <div className="flex gap-2 overflow-visible">
+                      <button
+                        type="button"
+                        onClick={() => attachmentInputRef.current?.click()}
+                        disabled={sending}
+                        className="inline-flex h-[38px] flex-none items-center justify-center rounded-lg border border-zinc-300 bg-white px-2.5 text-zinc-600 transition hover:bg-zinc-50 hover:text-violet-700 disabled:opacity-50"
+                        title="Joindre un PDF ou une image"
+                      >
+                        <Paperclip className="h-4 w-4" />
+                      </button>
+                      <div className="relative z-20 min-w-0 flex-1 overflow-visible">
+                        <MentionTextarea
+                          value={commentaire}
+                          onChange={setCommentaire}
+                          placeholder="Écrire un message… (tapez @ pour mentionner)"
+                          rows={2}
+                          mentionableUsers={mentionableUsers}
+                          dropdownPlacement="top"
+                          className="min-h-[38px] w-full border-zinc-300 bg-white focus:border-violet-600 focus:ring-violet-600/15"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={
+                          sending || (!commentaire.trim() && !attachmentFile)
+                        }
+                        className="inline-flex h-[38px] flex-none items-center gap-1.5 self-end rounded-lg bg-violet-700 px-4 text-sm font-medium text-white transition hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {sending ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Send className="h-4 w-4" />
+                        )}
+                        Envoyer
+                      </button>
                     </div>
-                    <button
-                      type="submit"
-                      disabled={sending || !commentaire.trim()}
-                      className="inline-flex h-[38px] flex-none items-center gap-1.5 self-end rounded-lg bg-violet-700 px-4 text-sm font-medium text-white transition hover:bg-violet-800 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {sending ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Send className="h-4 w-4" />
-                      )}
-                      Envoyer
-                    </button>
                   </form>
                 )}
               </>
@@ -2345,6 +2483,11 @@ function brandResponseFromStatutContact(
   return { label: "À contacter", color: "#a16207", bg: "#fef9c3" };
 }
 
+function isImageAttachment(url?: string | null, name?: string | null) {
+  const source = `${url || ""} ${name || ""}`.toLowerCase();
+  return /\.(png|jpe?g|webp)(\?|$)/i.test(source);
+}
+
 function CommentRow({
   comment,
   mentionableUsers,
@@ -2358,6 +2501,14 @@ function CommentRow({
   for (const u of mentionableUsers || []) {
     usersById.set(u.id, { firstName: u.firstName, lastName: u.lastName });
   }
+
+  const attachmentUrl = comment.attachmentUrl as string | null | undefined;
+  const attachmentName = comment.attachmentName as string | null | undefined;
+  const hidePjOnlyBody =
+    Boolean(attachmentUrl) &&
+    typeof comment.contenu === "string" &&
+    comment.contenu.startsWith("PJ : ");
+  const isImage = isImageAttachment(attachmentUrl, attachmentName);
 
   return (
     <div className="flex gap-3.5 border-b border-zinc-100 py-[18px] last:border-0">
@@ -2382,11 +2533,47 @@ function CommentRow({
             {formatDate(comment.createdAt)}
           </span>
         </div>
-        <div className="min-w-0 break-words whitespace-pre-line text-sm leading-relaxed text-zinc-800 [overflow-wrap:anywhere]">
-          {renderCommentWithMentions(comment.contenu, usersById, undefined, {
-            accentColor: "#7c3aed",
-          })}
-        </div>
+        {!hidePjOnlyBody && (
+          <div className="min-w-0 break-words whitespace-pre-line text-sm leading-relaxed text-zinc-800 [overflow-wrap:anywhere]">
+            {renderCommentWithMentions(comment.contenu, usersById, undefined, {
+              accentColor: "#7c3aed",
+            })}
+          </div>
+        )}
+        {attachmentUrl && (
+          <div className="mt-1.5 flex flex-col gap-2">
+            {isImage && (
+              <a
+                href={attachmentUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block max-w-xs overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={attachmentUrl}
+                  alt={attachmentName || "Pièce jointe"}
+                  className="max-h-56 w-full object-contain"
+                />
+              </a>
+            )}
+            <a
+              href={attachmentUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100"
+            >
+              {isImage ? (
+                <ImageIcon className="h-3.5 w-3.5 flex-none text-violet-600" />
+              ) : (
+                <FileText className="h-3.5 w-3.5 flex-none text-violet-600" />
+              )}
+              <span className="truncate">
+                {attachmentName || "Pièce jointe"}
+              </span>
+            </a>
+          </div>
+        )}
       </div>
     </div>
   );
