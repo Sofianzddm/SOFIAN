@@ -763,6 +763,73 @@ export function needsEnrichissementContacts(emailableCount: number): boolean {
 }
 
 /**
+ * Débloque silencieusement les missions awaiting dont le marché talent
+ * a déjà ≥ 2 emails (ex. FR OK mais BE manquant → ne laisse que les BE).
+ * Sans notif Casting — appelé au chargement de /enrichissement.
+ */
+export async function autoResolveStaleAwaitingEnrichissement(): Promise<{
+  marquesTouched: number;
+  missionsResolved: number;
+}> {
+  const awaiting = await prisma.contactMission.findMany({
+    where: {
+      awaitingContactsCompletion: true,
+      status: { not: "CANCELLED" },
+      marqueId: { not: null },
+      OR: [
+        { campaignId: null },
+        { campaign: { status: { not: "CLOSED" } } },
+      ],
+    },
+    select: {
+      id: true,
+      marqueId: true,
+      talent: { select: { pays: true } },
+      campaign: { select: { talent: { select: { pays: true } } } },
+    },
+    take: 800,
+  });
+
+  const marqueIds = Array.from(
+    new Set(
+      awaiting
+        .map((m) => m.marqueId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+
+  const countsByMarque = new Map<string, { fr: number; be: number }>();
+  await Promise.all(
+    marqueIds.map(async (id) => {
+      countsByMarque.set(id, await countEmailableByMarketForMarque(id));
+    })
+  );
+
+  const toResolveIds: string[] = [];
+  for (const m of awaiting) {
+    if (!m.marqueId) continue;
+    const counts = countsByMarque.get(m.marqueId) || { fr: 0, be: 0 };
+    const pays = m.talent?.pays || m.campaign?.talent?.pays;
+    const n = emailableCountForTalentMarket(counts, pays);
+    if (!needsEnrichissementContacts(n)) {
+      toResolveIds.push(m.id);
+    }
+  }
+
+  if (toResolveIds.length > 0) {
+    await prisma.contactMission.updateMany({
+      where: { id: { in: toResolveIds } },
+      data: { awaitingContactsCompletion: false },
+    });
+  }
+
+  return {
+    marquesTouched: marqueIds.length,
+    missionsResolved: toResolveIds.length,
+  };
+}
+
+/**
  * Auto-file « Marques en attente » si ≤ 1 contact emailable (ou pas de fiche).
  * Silencieux (pas d’email) — évite le clic manuel Enrichir.
  * @returns true si le flag vient d’être posé

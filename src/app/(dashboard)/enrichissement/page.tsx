@@ -87,7 +87,10 @@ type AwaitingMarqueItem = {
   brandName: string;
   marqueId: string | null;
   emailableCount: number;
+  emailableFr?: number;
+  emailableBe?: number;
   contactCount: number;
+  marketsNeeded?: Array<"FR" | "BE">;
   requestedAt: string | null;
   sources: AwaitingSourceKind[];
   sourceLabel: string;
@@ -102,8 +105,46 @@ type AwaitingMarqueItem = {
     creatorName: string;
     requestedByName: string | null;
     requestedAt: string | null;
+    talentBelgian?: boolean;
+    marketNeeded?: "FR" | "BE";
   }>;
 };
+
+function awaitingMarketsLabel(item: AwaitingMarqueItem): string {
+  const markets = Array.isArray(item.marketsNeeded) ? item.marketsNeeded : [];
+  const needsBe = markets.includes("BE");
+  const needsFr = markets.includes("FR");
+  if (needsBe && needsFr) return "🇫🇷 FR + 🇧🇪 BE";
+  if (needsBe) return "🇧🇪 BE";
+  if (needsFr) return "🇫🇷 FR";
+  return "";
+}
+
+function awaitingEmailStatusLabel(item: AwaitingMarqueItem): string {
+  const markets = Array.isArray(item.marketsNeeded) ? item.marketsNeeded : [];
+  const onlyBe = markets.length === 1 && markets[0] === "BE";
+  const onlyFr = markets.length === 1 && markets[0] === "FR";
+  const fr = item.emailableFr ?? 0;
+  const be = item.emailableBe ?? 0;
+
+  if (onlyBe) {
+    if (be >= 2) return ` · ${be} email(s) BE en fiche (déblocage auto possible)`;
+    if (be === 1) return " · 1 email BE (il en faut 2) — fiche FR OK";
+    if (fr >= 2) return " · manque emails 🇧🇪 BE (FR déjà OK)";
+    return " · aucun email 🇧🇪 BE";
+  }
+  if (onlyFr) {
+    if (item.emailableCount >= 2)
+      return ` · ${item.emailableCount} email(s) FR en fiche (déblocage auto possible)`;
+    if (item.emailableCount === 1) return " · 1 email FR (il en faut 2)";
+    return " · aucun email 🇫🇷 FR";
+  }
+  if (item.emailableCount >= 2)
+    return ` · ${item.emailableCount} email(s) déjà en fiche (déblocage auto possible)`;
+  if (item.emailableCount === 1)
+    return " · 1 email en fiche (il en faut 2 pour débloquer auto)";
+  return " · aucun email en fiche";
+}
 
 const AWAITING_SOURCE_FILTERS: Array<{
   id: AwaitingSourceFilter;
@@ -1993,6 +2034,22 @@ export default function EnrichissementPage() {
                             <span className="text-base font-semibold" style={{ color: INK }}>
                               {item.brandName}
                             </span>
+                            {awaitingMarketsLabel(item) ? (
+                              <span
+                                className="rounded-md px-2 py-0.5 text-[11px] font-semibold"
+                                style={{
+                                  background: item.marketsNeeded?.includes("BE")
+                                    ? "#eff6ff"
+                                    : "#f8fafc",
+                                  color: item.marketsNeeded?.includes("BE")
+                                    ? "#1d4ed8"
+                                    : "#475569",
+                                  border: "1px solid #e2e8f0",
+                                }}
+                              >
+                                {awaitingMarketsLabel(item)}
+                              </span>
+                            ) : null}
                             <span
                               className="rounded-md px-2 py-0.5 text-[11px] font-semibold"
                               style={
@@ -2010,19 +2067,21 @@ export default function EnrichissementPage() {
                           </div>
                           <p className="text-xs text-gray-500">
                             Demandé depuis : {item.sourceLabel || badge}
-                            {item.emailableCount >= 2
-                              ? ` · ${item.emailableCount} email(s) déjà en fiche (déblocage auto possible)`
-                              : item.emailableCount === 1
-                                ? " · 1 email en fiche (il en faut 2 pour débloquer auto)"
-                                : " · aucun email en fiche"}
+                            {awaitingEmailStatusLabel(item)}
                           </p>
                           <ul className="space-y-0.5">
                             {item.contexts.map((ctx) => (
-                              <li key={ctx.missionId} className="text-[11px] text-gray-500">
+                              <li
+                                key={`${ctx.missionId}-${ctx.kind}-${ctx.label}`}
+                                className="text-[11px] text-gray-500"
+                              >
                                 <Link href={ctx.path} className="font-medium text-slate-700 underline-offset-2 hover:underline">
                                   {ctx.label}
                                 </Link>
                                 {" · "}
+                                {ctx.talentBelgian || ctx.marketNeeded === "BE"
+                                  ? "🇧🇪 "
+                                  : ""}
                                 {ctx.talentName || ctx.creatorName}
                                 {ctx.requestedByName ? ` · par ${ctx.requestedByName}` : ""}
                               </li>

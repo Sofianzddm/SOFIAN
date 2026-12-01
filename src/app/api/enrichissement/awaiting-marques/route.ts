@@ -4,9 +4,14 @@ import { getAppSession } from "@/lib/getAppSession";
 import {
   autoEnsureOpenGiftDemandesNeedingEnrichissement,
   autoPromoteOpenProjetMissionsNeedingEnrichissement,
+  autoResolveStaleAwaitingEnrichissement,
+  countEmailableByMarketForMarque,
+  emailableCountForTalentMarket,
   formatAwaitingSourcesLabel,
   missionReasonLooksLikeGift,
+  needsEnrichissementContacts,
 } from "@/lib/resolve-awaiting-enrichissement";
+import { isBelgianPays } from "@/lib/pays";
 
 /**
  * GET — marques en attente d'enrichissement, groupées par fiche CRM.
@@ -38,10 +43,10 @@ const AWAITING_MISSION_SELECT = {
       id: true,
       title: true,
       status: true,
-      talent: { select: { prenom: true, nom: true } },
+      talent: { select: { prenom: true, nom: true, pays: true } },
     },
   },
-  talent: { select: { prenom: true, nom: true } },
+  talent: { select: { prenom: true, nom: true, pays: true } },
   createdBy: { select: { prenom: true, nom: true } },
 } as const;
 
@@ -68,7 +73,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
     }
 
-    // Remonte auto : projets + gifts (missions ≤ 1 email) + demandes gift ouvertes.
+    // Remonte auto : projets + gifts, puis débloque les missions déjà OK
+    // sur leur marché (FR avec mails → sort ; BE sans mails → reste).
     await Promise.all([
       autoPromoteOpenProjetMissionsNeedingEnrichissement().catch((err) => {
         console.warn("[awaiting-marques] auto-promote soft:", err);
@@ -77,6 +83,9 @@ export async function GET(request: NextRequest) {
         console.warn("[awaiting-marques] auto-ensure-gift soft:", err);
       }),
     ]);
+    await autoResolveStaleAwaitingEnrichissement().catch((err) => {
+      console.warn("[awaiting-marques] auto-resolve-stale soft:", err);
+    });
 
     // Zéro plafond : toute la file awaiting + gifts (merge dédupliqué).
     // Le filtre talent / source se fait côté UI sur la liste complète.
@@ -116,58 +125,43 @@ export async function GET(request: NextRequest) {
     const byId = new Map<string, (typeof recentMissions)[number]>();
     for (const m of recentMissions) byId.set(m.id, m);
     for (const m of giftMissions) byId.set(m.id, m);
-    const missions = Array.from(byId.values());
+    const allAwaiting = Array.from(byId.values());
 
     const marqueIds = Array.from(
       new Set(
-        missions
+        allAwaiting
           .map((m) => m.marqueId || m.marque?.id || null)
           .filter((id): id is string => Boolean(id))
       )
     );
 
-    const contactCountByMarque = new Map<string, number>();
-    const emailableCountByMarque = new Map<string, number>();
+    const marketCountsByMarque = new Map<string, { fr: number; be: number }>();
+    await Promise.all(
+      marqueIds.map(async (id) => {
+        marketCountsByMarque.set(id, await countEmailableByMarketForMarque(id));
+      })
+    );
 
-    if (marqueIds.length > 0) {
-      const [totals, emailables] = await Promise.all([
-        prisma.marqueContact.groupBy({
-          by: ["marqueId"],
-          where: {
-            marqueId: { in: marqueIds },
-            outreachExcluded: false,
-            diffusionOptOut: false,
-          },
-          _count: { _all: true },
-        }),
-        prisma.marqueContact.groupBy({
-          by: ["marqueId"],
-          where: {
-            marqueId: { in: marqueIds },
-            outreachExcluded: false,
-            diffusionOptOut: false,
-            OR: [
-              { email: { contains: "@" } },
-              { emailSuggested: { contains: "@" } },
-            ],
-          },
-          _count: { _all: true },
-        }),
-      ]);
-      for (const row of totals) {
-        contactCountByMarque.set(row.marqueId, row._count._all);
-      }
-      for (const row of emailables) {
-        emailableCountByMarque.set(row.marqueId, row._count._all);
-      }
-    }
+    // Ne garde que les missions qui manquent encore d'emails sur LEUR marché.
+    const missions = allAwaiting.filter((m) => {
+      const marqueId = m.marqueId || m.marque?.id || null;
+      if (!marqueId) return true;
+      const counts = marketCountsByMarque.get(marqueId) || { fr: 0, be: 0 };
+      const pays = m.talent?.pays || m.campaign?.talent?.pays;
+      return needsEnrichissementContacts(
+        emailableCountForTalentMarket(counts, pays)
+      );
+    });
 
     type Group = {
       key: string;
       brandName: string;
       marqueId: string | null;
       emailableCount: number;
+      emailableFr: number;
+      emailableBe: number;
       contactCount: number;
+      marketsNeeded: Array<"FR" | "BE">;
       requestedAt: string | null;
       sources: SourceKind[];
       sourceLabel: string;
@@ -181,6 +175,8 @@ export async function GET(request: NextRequest) {
         creatorName: string;
         requestedByName: string | null;
         requestedAt: string | null;
+        talentBelgian: boolean;
+        marketNeeded: "FR" | "BE";
       }>;
     };
 
@@ -257,6 +253,9 @@ export async function GET(request: NextRequest) {
       const key = marqueId || `mission:${m.id}`;
       const campaignTalent = m.campaign?.talent;
       const soloTalent = m.talent;
+      const talentPays = soloTalent?.pays || campaignTalent?.pays || null;
+      const talentBelgian = isBelgianPays(talentPays);
+      const marketNeeded: "FR" | "BE" = talentBelgian ? "BE" : "FR";
       const talentName = campaignTalent
         ? `${campaignTalent.prenom || ""} ${campaignTalent.nom || ""}`.trim()
         : soloTalent
@@ -286,12 +285,13 @@ export async function GET(request: NextRequest) {
             ? "/strategy/projet-individuel-talent/pipeline"
             : `/projets-outreach/${m.campaignId}`;
 
-      const emailableCount = marqueId
-        ? emailableCountByMarque.get(marqueId) || 0
-        : 0;
-      const contactCount = marqueId
-        ? contactCountByMarque.get(marqueId) || 0
-        : 0;
+      const marketCounts = marqueId
+        ? marketCountsByMarque.get(marqueId) || { fr: 0, be: 0 }
+        : { fr: 0, be: 0 };
+      const emailableForMission = emailableCountForTalentMarket(
+        marketCounts,
+        talentPays
+      );
 
       let group = groups.get(key);
       if (!group) {
@@ -299,8 +299,11 @@ export async function GET(request: NextRequest) {
           key,
           brandName,
           marqueId,
-          emailableCount,
-          contactCount,
+          emailableCount: emailableForMission,
+          emailableFr: marketCounts.fr,
+          emailableBe: marketCounts.be,
+          contactCount: marketCounts.fr + marketCounts.be,
+          marketsNeeded: [],
           requestedAt,
           sources: [],
           sourceLabel: "",
@@ -311,14 +314,20 @@ export async function GET(request: NextRequest) {
       }
 
       if (!group.sources.includes(kind)) group.sources.push(kind);
+      if (!group.marketsNeeded.includes(marketNeeded)) {
+        group.marketsNeeded.push(marketNeeded);
+      }
       if (
         requestedAt &&
         (!group.requestedAt || requestedAt > group.requestedAt)
       ) {
         group.requestedAt = requestedAt;
       }
-      group.emailableCount = Math.max(group.emailableCount, emailableCount);
-      group.contactCount = Math.max(group.contactCount, contactCount);
+      // Compteur affiché = le marché encore manquant (ex. BE à 0 si seul Laura reste).
+      group.emailableCount = Math.min(group.emailableCount, emailableForMission);
+      group.emailableFr = marketCounts.fr;
+      group.emailableBe = marketCounts.be;
+      group.contactCount = marketCounts.fr + marketCounts.be;
       group.contexts.push({
         missionId: m.id,
         kind,
@@ -328,27 +337,36 @@ export async function GET(request: NextRequest) {
         creatorName: m.creatorName,
         requestedByName: requester || null,
         requestedAt,
+        talentBelgian,
+        marketNeeded,
       });
 
-      // Lien gift CRM même si la mission active est projet / pipeline.
-      if (linkedGifts.length > 0 && !group.sources.includes("gift")) {
+      // Lien gift CRM seulement si la mission courante est déjà gift,
+      // ou si un gift linked a le même talent encore en besoin d'enrichissement.
+      if (kind === "gift" && linkedGifts.length > 0 && !group.sources.includes("gift")) {
         group.sources.push("gift");
       }
-      for (const g of linkedGifts) {
-        const giftLabel = `Gifting ${g.reference}`;
-        if (group.contexts.some((c) => c.kind === "gift" && c.label === giftLabel)) {
-          continue;
+      if (kind === "gift") {
+        for (const g of linkedGifts) {
+          const giftLabel = `Gifting ${g.reference}`;
+          if (
+            group.contexts.some((c) => c.kind === "gift" && c.label === giftLabel)
+          ) {
+            continue;
+          }
+          group.contexts.push({
+            missionId: m.id,
+            kind: "gift",
+            label: giftLabel,
+            path: `/gifts/${g.id}`,
+            talentName: g.talentName || talentName || m.creatorName,
+            creatorName: m.creatorName,
+            requestedByName: requester || null,
+            requestedAt,
+            talentBelgian,
+            marketNeeded,
+          });
         }
-        group.contexts.push({
-          missionId: m.id,
-          kind: "gift",
-          label: giftLabel,
-          path: `/gifts/${g.id}`,
-          talentName: g.talentName || talentName || m.creatorName,
-          creatorName: m.creatorName,
-          requestedByName: requester || null,
-          requestedAt,
-        });
       }
     }
 
