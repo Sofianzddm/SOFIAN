@@ -949,7 +949,7 @@ export default function EnrichissementPage() {
         setFlash(
           `${changed} suggestion${changed > 1 ? "s" : ""} appliquée${
             changed > 1 ? "s" : ""
-          }${livePattern?.crossMarket ? " (motif FR + BE)" : ""}.`
+          }${livePattern?.crossMarket ? " (motif 🇫🇷🇧🇪 FR+BE)" : ""}.`
         );
       }
       return next;
@@ -1709,11 +1709,11 @@ export default function EnrichissementPage() {
 
       const destNote =
         touchedFr && touchedBe
-          ? " FR + BE"
+          ? " 🇫🇷🇧🇪 FR+BE"
           : autoCrossMarket
-            ? " FR + BE (auto)"
+            ? " 🇫🇷🇧🇪 FR+BE (auto)"
             : touchedBe
-              ? " BENELUX"
+              ? " 🇧🇪 BENELUX"
               : "";
       const skippedNote =
         totalSkippedTracked > 0
