@@ -49,6 +49,10 @@
       "schedule": "0 10 * * *"
     },
     {
+      "path": "/api/cron/prospection-rappels",
+      "schedule": "0 7 * * *"
+    },
+    {
       "path": "/api/cron/rh-accrual",
       "schedule": "15 6 1 * *"
     },
