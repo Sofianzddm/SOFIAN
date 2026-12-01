@@ -16,6 +16,15 @@ import {
 // un refetch immédiat.
 const POLL_INTERVAL_MS = 30_000;
 
+/**
+ * Kits HTML 100 % custom (fichier dans /public/custom-kits/).
+ * Le lien public reste /kit/[slug] — on iframe le HTML perso.
+ * Stats CRM live via fetch /api/kit/[slug] dans le HTML.
+ */
+const CUSTOM_KIT_HTML: Record<string, string> = {
+  "roy-zamora": "/custom-kits/roy-zamora.html",
+};
+
 // ============================================
 // I18N
 // ============================================
@@ -1217,8 +1226,25 @@ function ClosingPage({ t }: { t: Dictionary }) {
 
 export default function KitMediaPage() {
   const params = useParams<{ slug: string }>();
-  const slug = params?.slug;
+  const slug = typeof params?.slug === "string" ? params.slug : "";
+  const customKitSrc = slug ? CUSTOM_KIT_HTML[slug.toLowerCase()] : undefined;
 
+  // Kit HTML autonome personnalisé : même URL /kit/[slug], design custom.
+  if (customKitSrc) {
+    return (
+      <iframe
+        src={customKitSrc}
+        title="Kit média"
+        className="fixed inset-0 h-dvh w-dvw border-0 bg-black"
+        allow="fullscreen"
+      />
+    );
+  }
+
+  return <StandardKitMediaPage slug={slug} />;
+}
+
+function StandardKitMediaPage({ slug }: { slug: string }) {
   const [talent, setTalent] = useState<KitTalent | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);

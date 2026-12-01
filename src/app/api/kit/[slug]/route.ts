@@ -11,6 +11,9 @@ export const fetchCache = "force-no-store";
 const NO_CACHE_HEADERS = {
   "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
   Pragma: "no-cache",
+  // Kits HTML autonomes (hors app) peuvent fetch cette API publique.
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
 } as const;
 
 const SELECT_STATS = {
