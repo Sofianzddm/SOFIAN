@@ -114,7 +114,15 @@ function awaitingMarketsLabel(item: AwaitingMarqueItem): string {
   const markets = Array.isArray(item.marketsNeeded) ? item.marketsNeeded : [];
   const needsBe = markets.includes("BE");
   const needsFr = markets.includes("FR");
-  if (needsBe && needsFr) return "🇫🇷 FR + 🇧🇪 BE";
+  const fr = item.emailableFr ?? 0;
+  const be = item.emailableBe ?? 0;
+  const frOk = fr >= 2;
+  const beOk = be >= 2;
+
+  // Toujours rendre visible la dualité FR/BE quand l’autre marché est déjà OK.
+  if (needsBe && needsFr) return "🇫🇷 + 🇧🇪 à enrichir";
+  if (needsBe && frOk) return "🇫🇷 OK · 🇧🇪 à enrichir";
+  if (needsFr && beOk) return "🇧🇪 OK · 🇫🇷 à enrichir";
   if (needsBe) return "🇧🇪 BE";
   if (needsFr) return "🇫🇷 FR";
   return "";
@@ -129,14 +137,23 @@ function awaitingEmailStatusLabel(item: AwaitingMarqueItem): string {
 
   if (onlyBe) {
     if (be >= 2) return ` · ${be} email(s) BE en fiche (déblocage auto possible)`;
-    if (be === 1) return " · 1 email BE (il en faut 2) — fiche FR OK";
-    if (fr >= 2) return " · manque emails 🇧🇪 BE (FR déjà OK)";
+    if (be === 1) {
+      return fr >= 2
+        ? " · 1 email BE (il en faut 2) · FR déjà OK"
+        : " · 1 email BE (il en faut 2)";
+    }
+    if (fr >= 2) return ` · FR OK (${fr} mails) · manque emails 🇧🇪 BE`;
     return " · aucun email 🇧🇪 BE";
   }
   if (onlyFr) {
     if (item.emailableCount >= 2)
       return ` · ${item.emailableCount} email(s) FR en fiche (déblocage auto possible)`;
-    if (item.emailableCount === 1) return " · 1 email FR (il en faut 2)";
+    if (item.emailableCount === 1) {
+      return be >= 2
+        ? " · 1 email FR (il en faut 2) · BE déjà OK"
+        : " · 1 email FR (il en faut 2)";
+    }
+    if (be >= 2) return ` · BE OK (${be} mails) · manque emails 🇫🇷 FR`;
     return " · aucun email 🇫🇷 FR";
   }
   if (item.emailableCount >= 2)
