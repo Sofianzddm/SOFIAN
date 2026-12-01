@@ -41,6 +41,10 @@ import {
   scrubIdentityLabels,
   scrubIdentityLabelsDeep,
 } from "@/lib/identity-label-ban";
+import {
+  collectCustomKitTalents,
+  ensureCustomKitLinksInHtml,
+} from "@/lib/custom-kit-media";
 
 export const maxDuration = 180;
 
@@ -1195,12 +1199,48 @@ PDF ATTACHMENT (mandatory): the project presentation PDF will be attached to thi
             ? ` | CRM CONTENT: ${crmContentBits.join(" · ")}`
             : ` | CONTENU CRM: ${crmContentBits.join(" · ")}`
           : "";
+        const kitTalent = collectCustomKitTalents([t])[0];
+        const kitLabel = kitTalent
+          ? language === "en"
+            ? ` | MEDIA KIT LIVE (MANDATORY link): <a href='${kitTalent.kitUrl}'>${kitTalent.kitUrl}</a>`
+            : ` | MEDIA KIT LIVE (lien OBLIGATOIRE): <a href='${kitTalent.kitUrl}'>${kitTalent.kitUrl}</a>`
+          : "";
         if (instagramUrl) {
-          return `- <a href='${instagramUrl}'><strong>${t.name}</strong></a> (${stats} – ${t.niche}${eng})${reachLabel}${crmContentLabel}${momentumLabel}${notesLabel}`;
+          return `- <a href='${instagramUrl}'><strong>${t.name}</strong></a> (${stats} – ${t.niche}${eng})${reachLabel}${crmContentLabel}${momentumLabel}${notesLabel}${kitLabel}`;
         }
-        return `- <strong>${t.name}</strong> (${stats} – ${t.niche}${eng})${reachLabel}${crmContentLabel}${momentumLabel}${notesLabel}`;
+        return `- <strong>${t.name}</strong> (${stats} – ${t.niche}${eng})${reachLabel}${crmContentLabel}${momentumLabel}${notesLabel}${kitLabel}`;
       })
       .join("\n\n");
+
+    const customKitTalents = collectCustomKitTalents(body.talents);
+    const customKitRuleFr =
+      customKitTalents.length > 0 && isProjectMail
+        ? `
+MEDIA KIT CUSTOM IMPORTÉ (OBLIGATOIRE — uniquement pour ces talents) :
+${customKitTalents
+  .map(
+    (t) =>
+      `- ${t.name} : inclure OBLIGATOIREMENT un lien HTML cliquable vers son kit média → <a href="${t.kitUrl}">kit média</a> (URL exacte : ${t.kitUrl}).`
+  )
+  .join("\n")}
+- Intègre le lien dans le paragraphe du talent (ou juste après), de façon naturelle — pas une promesse « je peux envoyer le kit » sans URL.
+- N'invente PAS de kit pour les autres talents : seulement ceux listés ici (kits importés CRM).
+`
+        : "";
+    const customKitRuleEn =
+      customKitTalents.length > 0 && isProjectMail
+        ? `
+IMPORTED CUSTOM MEDIA KIT (MANDATORY — only for these talents):
+${customKitTalents
+  .map(
+    (t) =>
+      `- ${t.name}: you MUST include a clickable HTML link to their media kit → <a href="${t.kitUrl}">media kit</a> (exact URL: ${t.kitUrl}).`
+  )
+  .join("\n")}
+- Place the link in that talent's paragraph (or right after) naturally — never promise "I can send the kit" without the URL.
+- Do NOT invent kits for other talents: only those listed here (CRM-imported kits).
+`
+        : "";
 
     const hasMustReach = body.talents.some(
       (t) => resolveReachForTalent(t)?.priority === "must"
@@ -1791,6 +1831,7 @@ ${exchangeStructureOverrideEn}
 ${groundingBlockEn}
 ${joeyProjectIntroBlockEn}
 ${projectOrCondensationEn}
+${customKitRuleEn}
 ${pdfAttachRuleEn}
 ${
           useDirectRecipient
@@ -1938,6 +1979,7 @@ ${exchangeStructureOverrideFr}
 ${groundingBlockFr}
 ${joeyProjectIntroBlockFr}
 ${projectOrCondensationFr}
+${customKitRuleFr}
 ${pdfAttachRuleFr}
 ${
           useDirectRecipient
@@ -2193,6 +2235,14 @@ Réponds UNIQUEMENT avec un JSON valide et rien d’autre :
           return { prenom, nom, instagram: t.instagram };
         })
       );
+      // Kits custom importés (Roy, Mae, …) : force le lien /kit/[slug] si manquant.
+      if (isProjectMail && customKitTalents.length > 0) {
+        asHtml = ensureCustomKitLinksInHtml(
+          asHtml,
+          customKitTalents,
+          language === "en" ? "en" : "fr"
+        );
+      }
 
       if (useGoldCasting) {
         if (joeyCold) {

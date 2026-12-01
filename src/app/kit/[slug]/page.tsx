@@ -10,21 +10,12 @@ import {
   localizeTalentAttribute,
   localizeTalentAttributeList,
 } from "@/lib/talent-attributes";
+import { CUSTOM_KIT_HTML } from "@/lib/custom-kit-media";
 
 // Intervalle de polling : on rafraîchit le kit toutes les 30s tant
 // que l'onglet est visible. À chaque retour de focus on force aussi
 // un refetch immédiat.
 const POLL_INTERVAL_MS = 30_000;
-
-/**
- * Kits HTML 100 % custom (fichier dans /public/custom-kits/).
- * Le lien public reste /kit/[slug] — on iframe le HTML perso.
- * Stats CRM live via fetch /api/kit/[slug] dans le HTML.
- */
-const CUSTOM_KIT_HTML: Record<string, string> = {
-  "roy-zamora": "/custom-kits/roy-zamora.html",
-  "mae-brun": "/custom-kits/mae-brun.html",
-};
 
 // ============================================
 // I18N
