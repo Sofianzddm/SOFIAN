@@ -55,18 +55,36 @@ export async function countEmailableByMarketForMarque(
 ): Promise<{ fr: number; be: number }> {
   const id = String(marqueId || "").trim();
   if (!id) return { fr: 0, be: 0 };
+  const map = await countEmailableByMarketForMarques([id]);
+  return map.get(id) || { fr: 0, be: 0 };
+}
+
+/**
+ * Comptage bulk FR/BE pour N marques (2 requêtes, pas N).
+ * Utilisé par la file Enrichissement pour ne pas timeout au chargement.
+ */
+export async function countEmailableByMarketForMarques(
+  marqueIds: string[]
+): Promise<Map<string, { fr: number; be: number }>> {
+  const ids = Array.from(
+    new Set(marqueIds.map((id) => String(id || "").trim()).filter(Boolean))
+  );
+  const map = new Map<string, { fr: number; be: number }>();
+  for (const id of ids) map.set(id, { fr: 0, be: 0 });
+  if (ids.length === 0) return map;
 
   const [frContacts, beCompanies] = await Promise.all([
     prisma.marqueContact.findMany({
       where: {
-        marqueId: id,
+        marqueId: { in: ids },
         diffusionOptOut: false,
       },
-      select: { email: true, emailSuggested: true },
+      select: { marqueId: true, email: true, emailSuggested: true },
     }),
     prisma.beneluxCompany.findMany({
-      where: { linkedMarqueId: id },
+      where: { linkedMarqueId: { in: ids } },
       select: {
+        linkedMarqueId: true,
         contacts: {
           select: { email: true, emailSuggested: true },
         },
@@ -74,10 +92,21 @@ export async function countEmailableByMarketForMarque(
     }),
   ]);
 
-  return {
-    fr: countEmailableFromContacts(frContacts),
-    be: countEmailableFromContacts(beCompanies.flatMap((c) => c.contacts)),
-  };
+  for (const c of frContacts) {
+    const email = (c.email || c.emailSuggested || "").trim();
+    if (!email.includes("@")) continue;
+    const row = map.get(c.marqueId);
+    if (row) row.fr += 1;
+  }
+  for (const co of beCompanies) {
+    const mid = co.linkedMarqueId;
+    if (!mid) continue;
+    const row = map.get(mid);
+    if (!row) continue;
+    row.be += countEmailableFromContacts(co.contacts);
+  }
+
+  return map;
 }
 
 /** Total FR+BE (affichage / legacy). Préférer `countEmailableByMarketForMarque`. */
@@ -798,12 +827,7 @@ export async function autoResolveStaleAwaitingEnrichissement(): Promise<{
     )
   );
 
-  const countsByMarque = new Map<string, { fr: number; be: number }>();
-  await Promise.all(
-    marqueIds.map(async (id) => {
-      countsByMarque.set(id, await countEmailableByMarketForMarque(id));
-    })
-  );
+  const countsByMarque = await countEmailableByMarketForMarques(marqueIds);
 
   const toResolveIds: string[] = [];
   for (const m of awaiting) {
@@ -817,10 +841,14 @@ export async function autoResolveStaleAwaitingEnrichissement(): Promise<{
   }
 
   if (toResolveIds.length > 0) {
-    await prisma.contactMission.updateMany({
-      where: { id: { in: toResolveIds } },
-      data: { awaitingContactsCompletion: false },
-    });
+    // Chunk pour éviter des payloads updateMany trop gros.
+    const CHUNK = 200;
+    for (let i = 0; i < toResolveIds.length; i += CHUNK) {
+      await prisma.contactMission.updateMany({
+        where: { id: { in: toResolveIds.slice(i, i + CHUNK) } },
+        data: { awaitingContactsCompletion: false },
+      });
+    }
   }
 
   return {

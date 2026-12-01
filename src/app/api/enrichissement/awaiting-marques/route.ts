@@ -5,7 +5,7 @@ import {
   autoEnsureOpenGiftDemandesNeedingEnrichissement,
   autoPromoteOpenProjetMissionsNeedingEnrichissement,
   autoResolveStaleAwaitingEnrichissement,
-  countEmailableByMarketForMarque,
+  countEmailableByMarketForMarques,
   emailableCountForTalentMarket,
   formatAwaitingSourcesLabel,
   missionReasonLooksLikeGift,
@@ -73,19 +73,19 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
     }
 
-    // Remonte auto : projets + gifts, puis débloque les missions déjà OK
-    // sur leur marché (FR avec mails → sort ; BE sans mails → reste).
-    await Promise.all([
+    // Promote / ensure / resolve en arrière-plan : ne bloquent plus le GET.
+    // Le filtre marché ci-dessous suffit pour l’affichage immédiat.
+    void Promise.all([
       autoPromoteOpenProjetMissionsNeedingEnrichissement().catch((err) => {
         console.warn("[awaiting-marques] auto-promote soft:", err);
       }),
       autoEnsureOpenGiftDemandesNeedingEnrichissement().catch((err) => {
         console.warn("[awaiting-marques] auto-ensure-gift soft:", err);
       }),
+      autoResolveStaleAwaitingEnrichissement().catch((err) => {
+        console.warn("[awaiting-marques] auto-resolve-stale soft:", err);
+      }),
     ]);
-    await autoResolveStaleAwaitingEnrichissement().catch((err) => {
-      console.warn("[awaiting-marques] auto-resolve-stale soft:", err);
-    });
 
     // Zéro plafond : toute la file awaiting + gifts (merge dédupliqué).
     // Le filtre talent / source se fait côté UI sur la liste complète.
@@ -135,23 +135,34 @@ export async function GET(request: NextRequest) {
       )
     );
 
-    const marketCountsByMarque = new Map<string, { fr: number; be: number }>();
-    await Promise.all(
-      marqueIds.map(async (id) => {
-        marketCountsByMarque.set(id, await countEmailableByMarketForMarque(id));
-      })
-    );
+    // 2 requêtes bulk au lieu de N × countEmailableByMarketForMarque.
+    const marketCountsByMarque =
+      await countEmailableByMarketForMarques(marqueIds);
 
     // Ne garde que les missions qui manquent encore d'emails sur LEUR marché.
+    // (et pose en soft le clear des flags déjà OK — sans bloquer l’UI)
+    const staleIds: string[] = [];
     const missions = allAwaiting.filter((m) => {
       const marqueId = m.marqueId || m.marque?.id || null;
       if (!marqueId) return true;
       const counts = marketCountsByMarque.get(marqueId) || { fr: 0, be: 0 };
       const pays = m.talent?.pays || m.campaign?.talent?.pays;
-      return needsEnrichissementContacts(
+      const stillNeeds = needsEnrichissementContacts(
         emailableCountForTalentMarket(counts, pays)
       );
+      if (!stillNeeds) staleIds.push(m.id);
+      return stillNeeds;
     });
+    if (staleIds.length > 0) {
+      void prisma.contactMission
+        .updateMany({
+          where: { id: { in: staleIds } },
+          data: { awaitingContactsCompletion: false },
+        })
+        .catch((err) => {
+          console.warn("[awaiting-marques] clear-stale soft:", err);
+        });
+    }
 
     type Group = {
       key: string;
