@@ -16,6 +16,18 @@ import {
 } from "@/lib/recontact-hold";
 import { brandsLookSame } from "@/lib/brand-match";
 import { isBelgianPays } from "@/lib/pays";
+
+/** Miroir de `missionReasonLooksLikeGift` (évite d’importer le module Prisma côté client). */
+function isGiftPipelineMission(reason: string | null | undefined): boolean {
+  const r = String(reason || "").trim();
+  if (!r) return false;
+  const lower = r.toLowerCase();
+  return (
+    /^gift\b/i.test(r) ||
+    lower.includes("demande gift") ||
+    /\bgift-\d{4}-\d+\b/i.test(r)
+  );
+}
 import {
   cacheIndivBrandResearch,
   cacheIndivLeynaExchange,
@@ -706,7 +718,9 @@ export function ProspectingPipelineClient() {
     const data = await res.json().catch(() => ({}));
     if (gen !== missionsFetchGenRef.current) return;
     if (!res.ok) throw new Error(data.error || "Erreur missions");
-    setMissions(Array.isArray(data.missions) ? (data.missions as Mission[]) : []);
+    const raw = Array.isArray(data.missions) ? (data.missions as Mission[]) : [];
+    // Filet UI : les missions gift (enrichissement CRM) n’appartiennent pas au pipeline indiv.
+    setMissions(raw.filter((m) => !isGiftPipelineMission(m.strategyReason)));
   }
 
   function defaultSelectedEmails(contacts: ReadyContact[]): string[] {
@@ -2055,8 +2069,11 @@ export function ProspectingPipelineClient() {
   }, [missions, sortOrder, selectedTalentId]);
 
   const missionsForSelectedTalent = useMemo(() => {
-    if (selectedTalentId === ALL_TALENTS || !selectedTalentId) return missions;
-    return missions.filter((m) => m.talentId === selectedTalentId);
+    const withoutGifts = missions.filter(
+      (m) => !isGiftPipelineMission(m.strategyReason)
+    );
+    if (selectedTalentId === ALL_TALENTS || !selectedTalentId) return withoutGifts;
+    return withoutGifts.filter((m) => m.talentId === selectedTalentId);
   }, [missions, selectedTalentId]);
 
   const recontactHoldMissions = useMemo(() => {

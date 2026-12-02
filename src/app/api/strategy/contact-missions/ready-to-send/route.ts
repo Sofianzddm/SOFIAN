@@ -18,6 +18,7 @@ import {
 import { brandsLookSame } from "@/lib/brand-match";
 import {
   autoMarkAwaitingContactsBatch,
+  EXCLUDE_GIFT_MISSION_WHERE,
   needsEnrichissementContacts,
 } from "@/lib/resolve-awaiting-enrichissement";
 import {
@@ -134,9 +135,14 @@ export async function GET(request: NextRequest) {
 
     const where: Record<string, unknown> = {
       stage: "DRAFTED_FOR_VALIDATION",
-      OR: [
-        { campaignId: null },
-        { campaign: { events: { none: { type: "CREATED" } } } },
+      AND: [
+        {
+          OR: [
+            { campaignId: null },
+            { campaign: { events: { none: { type: "CREATED" } } } },
+          ],
+        },
+        EXCLUDE_GIFT_MISSION_WHERE,
       ],
     };
     if (talentId) where.talentId = talentId;

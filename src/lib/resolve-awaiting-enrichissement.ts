@@ -933,7 +933,8 @@ export async function autoMarkAwaitingContactsIfEmpty(opts: {
   return updated.count > 0;
 }
 
-const GIFT_STRATEGY_REASON_OR = [
+/** Patterns Prisma pour détecter une mission créée par le flux Gift. */
+export const GIFT_STRATEGY_REASON_OR = [
   { strategyReason: { startsWith: "Gift ", mode: "insensitive" as const } },
   {
     strategyReason: {
@@ -949,6 +950,11 @@ const GIFT_STRATEGY_REASON_OR = [
   },
   { strategyReason: { contains: "GIFT-", mode: "insensitive" as const } },
 ] as const;
+
+/** Clause Prisma : exclure les missions gift (pipeline casting / ready-to-send). */
+export const EXCLUDE_GIFT_MISSION_WHERE = {
+  NOT: { OR: [...GIFT_STRATEGY_REASON_OR] },
+} as const;
 
 /**
  * Remonte automatiquement en file Enrichissement :

@@ -8,6 +8,7 @@ import {
   PIPELINE_CASTING_SCOPE,
   evaluateIndivBrandSendGuard,
 } from "@/lib/contact-cooldown";
+import { EXCLUDE_GIFT_MISSION_WHERE } from "@/lib/resolve-awaiting-enrichissement";
 import {
   findAllMarqueIdsByName,
   findMarqueByName,
@@ -186,7 +187,8 @@ export async function GET(request: NextRequest) {
       const mineOnly = mineParam === "1" || mineParam === "true";
 
       const where: Record<string, unknown> = {};
-      // Pipeline Casting uniquement — exclut Projets outreach talent (event CREATED).
+      // Pipeline Casting uniquement — exclut Projets outreach talent (event CREATED)
+      // et les missions gift (même table, campaignId null, strategyReason Gift…).
       const pipelineScope = PIPELINE_CASTING_SCOPE;
       if (campaignId) {
         // Vue projet explicite : uniquement les missions de cette campagne.
@@ -194,10 +196,11 @@ export async function GET(request: NextRequest) {
       } else if (mineOnly && session.user.role === "STRATEGY_PLANNER") {
         where.AND = [
           pipelineScope,
+          EXCLUDE_GIFT_MISSION_WHERE,
           { campaign: { createdById: session.user.id } },
         ];
       } else {
-        Object.assign(where, pipelineScope);
+        where.AND = [pipelineScope, EXCLUDE_GIFT_MISSION_WHERE];
       }
       // Filtre talent pour les cartes ouvertes — PAS pour la vague marque
       // (sinon on rate les envois pipeline des autres talents).
@@ -240,7 +243,7 @@ export async function GET(request: NextRequest) {
       // Vague marque = pipeline casting, tous talents (ignore filtre talent / mine)
       const brandWaveWhere: Record<string, unknown> = campaignId
         ? { campaignId }
-        : { ...pipelineScope };
+        : { AND: [pipelineScope, EXCLUDE_GIFT_MISSION_WHERE] };
 
       let missions: any[];
       if (isValidStage(stageParam)) {
