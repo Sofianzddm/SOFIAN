@@ -10,7 +10,10 @@ import {
   localizeTalentAttribute,
   localizeTalentAttributeList,
 } from "@/lib/talent-attributes";
-import { CUSTOM_KIT_HTML } from "@/lib/custom-kit-media";
+import {
+  CUSTOM_KIT_HTML,
+  customKitAllowsIframeScroll,
+} from "@/lib/custom-kit-media";
 
 // Intervalle de polling : on rafraîchit le kit toutes les 30s tant
 // que l'onglet est visible. À chaque retour de focus on force aussi
@@ -1221,17 +1224,21 @@ export default function KitMediaPage() {
   const slug = typeof params?.slug === "string" ? params.slug : "";
   const customKitSrc = slug ? CUSTOM_KIT_HTML[slug.toLowerCase()] : undefined;
 
-  // Kit HTML autonome personnalisé : même URL /kit/[slug], design custom.
+  // Fallback : normalement le proxy rewrite /kit/[slug] → /custom-kits/….html
+  // (document top-level). Si on arrive ici, on iframe en dernier recours.
   if (customKitSrc) {
+    const allowScroll = customKitAllowsIframeScroll(slug);
     return (
       <iframe
         src={customKitSrc}
         title="Kit média"
         className="fixed inset-0 h-dvh w-dvw max-h-dvh border-0 bg-black"
-        style={{ touchAction: "manipulation" }}
+        style={{
+          touchAction: "manipulation",
+          overflow: allowScroll ? "auto" : "hidden",
+        }}
         allow="fullscreen"
-        // iOS Safari: évite le zoom/scroll parasite dans le kit deck.
-        scrolling="no"
+        scrolling={allowScroll ? "yes" : "no"}
       />
     );
   }

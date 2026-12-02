@@ -17,6 +17,7 @@ import {
   BD_HOME_PATH,
   isBusinessDeveloperPathAllowed,
 } from "@/lib/business-developer";
+import { CUSTOM_KIT_HTML } from "@/lib/custom-kit-media";
 
 const NOINDEX_HEADER = "noindex, nofollow, noarchive, nosnippet, noimageindex";
 
@@ -98,6 +99,18 @@ export async function proxy(request: NextRequest) {
   ) {
     if (SEARCH_ENGINE_CRAWLER_UA.test(ua)) {
       return new NextResponse("Forbidden", { status: 403 });
+    }
+    // Kits HTML custom : rewrite vers le fichier statique (document top-level).
+    // Évite l’iframe qui bloque le scroll (Roy) / le viewport (decks).
+    if (pathname.startsWith("/kit/")) {
+      const slug = pathname.slice("/kit/".length).split("/")[0]?.toLowerCase();
+      const customSrc = slug ? CUSTOM_KIT_HTML[slug] : undefined;
+      if (customSrc) {
+        const url = request.nextUrl.clone();
+        url.pathname = customSrc;
+        url.search = "";
+        return withNoIndex(NextResponse.rewrite(url));
+      }
     }
     return withNoIndex(NextResponse.next());
   }
