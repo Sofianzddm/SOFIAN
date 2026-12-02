@@ -8,6 +8,7 @@ export const CUSTOM_KIT_HTML: Record<string, string> = {
   "roy-zamora": "/custom-kits/roy-zamora.html",
   "mae-brun": "/custom-kits/mae-brun.html",
   "arthur-garcia": "/custom-kits/arthur-garcia.html",
+  "oceane-andrieu": "/custom-kits/oceane-andrieu.html",
 };
 
 /**
@@ -19,6 +20,7 @@ export const CUSTOM_KIT_DECK_NO_SCROLL = new Set([
   "roy-zamora",
   "mae-brun",
   "arthur-garcia",
+  "oceane-andrieu",
 ]);
 
 export function customKitAllowsIframeScroll(slug: string): boolean {
