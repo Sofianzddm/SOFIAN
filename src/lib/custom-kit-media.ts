@@ -15,7 +15,11 @@ export const CUSTOM_KIT_HTML: Record<string, string> = {
  * Pour ceux-là on force scrolling="no" sur l’iframe (iOS Safari).
  * Les autres (ex. Roy, slides en scroll-snap vertical) DOIVENT pouvoir scroller.
  */
-export const CUSTOM_KIT_DECK_NO_SCROLL = new Set(["mae-brun", "arthur-garcia"]);
+export const CUSTOM_KIT_DECK_NO_SCROLL = new Set([
+  "roy-zamora",
+  "mae-brun",
+  "arthur-garcia",
+]);
 
 export function customKitAllowsIframeScroll(slug: string): boolean {
   return !CUSTOM_KIT_DECK_NO_SCROLL.has(slug.toLowerCase());
