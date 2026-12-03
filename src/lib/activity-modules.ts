@@ -18,6 +18,7 @@ export function inferActivityModule(path: string): string {
   if (p.includes("talent")) return "talent";
   if (p.includes("users") || p.includes("delegat")) return "admin";
   if (p.includes("/ops/")) return "ops";
+  if (p.includes("/bureau")) return "bureau";
   return "app";
 }
 
@@ -35,6 +36,7 @@ export const ACTIVITY_API_SKIP_PREFIXES = [
   "/api/ops/ingest",
   "/api/ops/pulse",
   "/api/ops/ping",
+  "/api/bureau",
   "/api/_s/",
   "/api/health",
   "/api/cron",
@@ -42,6 +44,7 @@ export const ACTIVITY_API_SKIP_PREFIXES = [
   "/api/notifications",
   "/api/inbound/opportunities",
   "/ops/pulse",
+  "/bureau",
   "/_s/",
 ] as const;
 

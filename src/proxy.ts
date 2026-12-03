@@ -138,6 +138,15 @@ export async function proxy(request: NextRequest) {
     return withNoIndex(NextResponse.next());
   }
 
+  // Bureau Patron × Custom GPT Actions : Bearer BUREAU_CHATGPT_TOKEN (pas de session).
+  if (pathname.startsWith("/api/bureau/chatgpt")) {
+    return withNoIndex(NextResponse.next());
+  }
+  // Spec OpenAPI / setup (statique public)
+  if (pathname.startsWith("/pub/bureau/")) {
+    return withNoIndex(NextResponse.next());
+  }
+
   // Essayer les deux noms de cookie (__Secure- / non-secure) : un mismatch
   // NEXTAUTH_URL / https faisait perdre la session à chaque retour.
   const token = await readSessionToken(request);
@@ -574,6 +583,10 @@ export const config = {
     // Page pulse (Sofian) — hors menu
     "/ops/pulse",
     "/ops/pulse/:path*",
+    // Bureau Patron (Sofian) — OS stratégique perso, hors menu
+    "/bureau",
+    "/bureau/:path*",
+    "/api/bureau/:path*",
     // Talents & négos internes
     "/talents",
     "/talents/:path*",

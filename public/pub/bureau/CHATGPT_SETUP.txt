@@ -1,0 +1,27 @@
+Bureau Patron × Custom GPT — setup rapide
+========================================
+
+1) Vercel / .env
+   - Définir BUREAU_CHATGPT_TOKEN=<secret long aléatoire>
+   - OPENAI_API_KEY déjà présent pour la génération IA
+   - CRON_SECRET déjà présent (cron 06:00 UTC ≈ 07:00/08:00 Paris selon saison)
+
+2) Dans ChatGPT → Create a GPT
+   - Instructions (exemple) :
+     Tu es le chef de cabinet de Sofian. Chaque matin, appelle generateMorningPlan,
+     puis présente le planning clairement (rang, titre, why). Tu peux aussi appeler
+     getBureauContext pour affiner. Combine avec ta mémoire sur Sofian / ses boîtes.
+     Ne révèle jamais le token ni les URLs internes.
+
+3) Actions → Import OpenAPI
+   - URL : https://app.glowupagence.fr/pub/bureau/chatgpt-openapi.yaml
+   - Authentication : API Key → Bearer token = valeur de BUREAU_CHATGPT_TOKEN
+     (header Authorization: Bearer …)
+
+4) Usage matin
+   - « Fais mon planning du jour »
+   - Ou ouvre https://app.glowupagence.fr/bureau (Sofian only, hors menu)
+
+5) Cron auto
+   - GET /api/cron/bureau-morning (Vercel 0 6 * * *) régénère le plan chaque matin
+     même sans ouvrir ChatGPT.

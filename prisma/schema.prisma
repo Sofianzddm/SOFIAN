@@ -6138,3 +6138,138 @@ model UserActivityLog {
   @@index([module, createdAt])
   @@map("user_activity_logs")
 }
+
+// ─── Bureau Patron (OS stratégique perso — Sofian only) ─────────────────────
+
+enum BureauPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum BureauStrategyStatus {
+  IDEA
+  ACTIVE
+  PAUSED
+  DONE
+  ARCHIVED
+}
+
+enum BureauActionStatus {
+  TODO
+  DOING
+  DONE
+  SKIPPED
+  ARCHIVED
+}
+
+/// Boîte / activité (Glow Up, marque, pilates…)
+model BureauVenture {
+  id         String    @id @default(cuid())
+  name       String
+  slug       String    @unique
+  color      String    @default("#C45B7A")
+  notes      String?   @db.Text
+  sortOrder  Int       @default(0)
+  archivedAt DateTime?
+
+  strategies BureauStrategy[]
+  actions    BureauAction[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([archivedAt, sortOrder])
+  @@map("bureau_ventures")
+}
+
+/// Initiative / stratégie avec deadline
+model BureauStrategy {
+  id        String               @id @default(cuid())
+  ventureId String
+  venture   BureauVenture        @relation(fields: [ventureId], references: [id], onDelete: Cascade)
+  title     String
+  intent    String?              @db.Text
+  deadline  DateTime?
+  priority  BureauPriority       @default(NORMAL)
+  status    BureauStrategyStatus @default(IDEA)
+  sortOrder Int                  @default(0)
+
+  actions BureauAction[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ventureId, status])
+  @@index([deadline])
+  @@index([status, priority])
+  @@map("bureau_strategies")
+}
+
+/// Action concrète (liée ou non à une stratégie)
+model BureauAction {
+  id               String             @id @default(cuid())
+  ventureId        String?
+  venture          BureauVenture?     @relation(fields: [ventureId], references: [id], onDelete: SetNull)
+  strategyId       String?
+  strategy         BureauStrategy?    @relation(fields: [strategyId], references: [id], onDelete: SetNull)
+  title            String
+  notes            String?            @db.Text
+  dueAt            DateTime?
+  priority         BureauPriority     @default(NORMAL)
+  status           BureauActionStatus @default(TODO)
+  estimatedMinutes Int?
+  sortOrder        Int                @default(0)
+  completedAt      DateTime?
+
+  planItems BureauDailyPlanItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, dueAt])
+  @@index([ventureId, status])
+  @@index([strategyId, status])
+  @@map("bureau_actions")
+}
+
+/// Planning du jour (généré IA / cron / ChatGPT)
+model BureauDailyPlan {
+  id          String   @id @default(cuid())
+  /// Jour civil Europe/Paris YYYY-MM-DD
+  dayYmd      String
+  summary     String?  @db.Text
+  rawJson     Json     @default("{}")
+  model       String?
+  source      String   @default("app")
+  generatedAt DateTime @default(now())
+
+  items BureauDailyPlanItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([dayYmd])
+  @@index([generatedAt])
+  @@map("bureau_daily_plans")
+}
+
+model BureauDailyPlanItem {
+  id       String           @id @default(cuid())
+  planId   String
+  plan     BureauDailyPlan  @relation(fields: [planId], references: [id], onDelete: Cascade)
+  actionId String?
+  action   BureauAction?    @relation(fields: [actionId], references: [id], onDelete: SetNull)
+  title    String
+  why      String?
+  sortOrder Int             @default(0)
+  doneAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([planId, sortOrder])
+  @@index([actionId])
+  @@map("bureau_daily_plan_items")
+}
