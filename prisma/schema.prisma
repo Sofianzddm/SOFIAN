@@ -3531,6 +3531,8 @@ model ContactMission {
   sendError            String?                    @db.Text
   awaitingContactsCompletion Boolean              @default(false)
   contactsCompletionRequestedAt DateTime?
+  /// Validé manuellement en enrichissement (même < 2 emails) — pas de refile auto tant qu’il reste ≥ 1 email marché.
+  enrichissementWaivedAt DateTime?
   /// SOLO projet outreach : marque déjà contactée ailleurs — rédaction/envoi bloqués jusqu’à cette date.
   brandCooldownUntil      DateTime?
   /// Motif court (ex. « Déjà contactée via Tatiana le 29 sept. »).

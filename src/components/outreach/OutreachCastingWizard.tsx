@@ -1081,7 +1081,9 @@ export default function OutreachCastingWizard({
     setCrmSearched(false);
     try {
       const includeBe =
-        mode === "project" || readBothMarkets ? "&includeBenelux=1" : "";
+        mode === "project" || readBothMarkets || market === "BENELUX"
+          ? "&includeBenelux=1"
+          : "";
       const res = await fetch(
         `/api/marques/contacts?brand=${encodeURIComponent(brand)}${includeBe}`,
         { credentials: "include" }
@@ -1096,26 +1098,36 @@ export default function OutreachCastingWizard({
       }
       const rows = Array.isArray(data.contacts) ? data.contacts : [];
       setCrmHits(
-        rows.map(
-          (c: {
-            id?: string;
-            firstname?: string;
-            lastname?: string;
-            email?: string;
-            role?: string;
-            market?: string;
-          }) => ({
-            id: String(c.id || c.email || Math.random()),
-            firstname: String(c.firstname || "").trim(),
-            lastname: String(c.lastname || "").trim(),
-            email: String(c.email || "").trim(),
-            role: String(c.role || "").trim(),
-            market:
-              String(c.market || "").toUpperCase() === "BENELUX"
-                ? ("BENELUX" as const)
-                : ("FR" as const),
-          })
-        )
+        rows
+          .map(
+            (c: {
+              id?: string;
+              firstname?: string;
+              lastname?: string;
+              email?: string;
+              role?: string;
+              market?: string;
+            }) => {
+              const raw = String(c.market || "").toUpperCase();
+              const hitMarket =
+                raw === "BENELUX" || raw === "BOTH"
+                  ? ("BENELUX" as const)
+                  : ("FR" as const);
+              return {
+                id: String(c.id || c.email || Math.random()),
+                firstname: String(c.firstname || "").trim(),
+                lastname: String(c.lastname || "").trim(),
+                email: String(c.email || "").trim(),
+                role: String(c.role || "").trim(),
+                market: hitMarket,
+              };
+            }
+          )
+          .filter((c) =>
+            market === "BENELUX" && !readBothMarkets
+              ? c.market === "BENELUX"
+              : true
+          )
       );
       setCrmSearched(true);
     } catch (e) {
@@ -1128,7 +1140,7 @@ export default function OutreachCastingWizard({
     } finally {
       setCrmSearching(false);
     }
-  }, [current, mode, onFlash, readBothMarkets]);
+  }, [current, market, mode, onFlash, readBothMarkets]);
 
   const saveWizardContact = useCallback(async () => {
     if (!current || !onAddContact) return;

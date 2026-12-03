@@ -57,7 +57,11 @@ export async function POST(
 
     await prisma.contactMission.update({
       where: { id: missionId },
-      data: { awaitingContactsCompletion: false },
+      data: {
+        awaitingContactsCompletion: false,
+        // Validation manuelle : ne pas refiler auto tant qu’il reste ≥ 1 email.
+        enrichissementWaivedAt: new Date(),
+      },
     });
 
     const name = mission.marque?.nom || mission.targetBrand;

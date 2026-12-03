@@ -31,7 +31,7 @@ export type ResolveAwaitingResult = {
   notifiedTo?: string[];
 };
 
-/** Seuil auto-déblocage : au moins 2 emails utilisables sur la fiche marque. */
+/** Seuil auto-déblocage : au moins 2 emails utilisables sur le marché du talent. */
 export const MIN_EMAILABLE_CONTACTS_TO_RESOLVE = 2;
 
 function countEmailableFromContacts(
@@ -542,9 +542,13 @@ export async function resolveAwaitingEnrichissementForMarque(opts: {
     }
 
     const ids = toResolve.map((m) => m.id);
+    // force = validation manuelle (UI) : waive pour ne pas refiler auto à 1 email.
     await prisma.contactMission.updateMany({
       where: { id: { in: ids } },
-      data: { awaitingContactsCompletion: false },
+      data: {
+        awaitingContactsCompletion: false,
+        ...(opts.force ? { enrichissementWaivedAt: new Date() } : {}),
+      },
     });
 
     const linkedGifts = await findGiftsLinkedToMarque(marqueId);
@@ -904,6 +908,7 @@ export async function autoMarkAwaitingContactsIfEmpty(opts: {
     select: {
       id: true,
       awaitingContactsCompletion: true,
+      enrichissementWaivedAt: true,
       marqueId: true,
       targetBrand: true,
       talent: { select: { pays: true } },
@@ -913,6 +918,7 @@ export async function autoMarkAwaitingContactsIfEmpty(opts: {
   if (!mission || mission.awaitingContactsCompletion) return false;
 
   let needsQueue = Boolean(opts.knownEmpty);
+  let emailableForWaiver = 0;
   if (!opts.knownEmpty) {
     if (!mission.marqueId) {
       needsQueue = true;
@@ -947,9 +953,22 @@ export async function autoMarkAwaitingContactsIfEmpty(opts: {
           return email.includes("@");
         }).length;
       }
+      emailableForWaiver = emailable;
       needsQueue = needsEnrichissementContacts(emailable);
     }
   }
+  // Validé manuellement avec 1 email : ne pas refiler tant qu’il reste ≥ 1.
+  if (
+    needsQueue &&
+    mission.enrichissementWaivedAt &&
+    (opts.knownEmpty ? false : emailableForWaiver >= 1)
+  ) {
+    return false;
+  }
+  // 0 email après waiver → on réouvre la file et on retire le waiver.
+  const clearWaiver =
+    Boolean(mission.enrichissementWaivedAt) &&
+    (opts.knownEmpty || emailableForWaiver < 1);
   if (!needsQueue) return false;
 
   const updated = await prisma.contactMission.updateMany({
@@ -957,6 +976,7 @@ export async function autoMarkAwaitingContactsIfEmpty(opts: {
     data: {
       awaitingContactsCompletion: true,
       contactsCompletionRequestedAt: new Date(),
+      ...(clearWaiver ? { enrichissementWaivedAt: null } : {}),
     },
   });
   return updated.count > 0;
@@ -1019,6 +1039,7 @@ export async function autoPromoteOpenProjetMissionsNeedingEnrichissement(
       select: {
         id: true,
         marqueId: true,
+        enrichissementWaivedAt: true,
         talent: { select: { pays: true } },
       },
       orderBy: { updatedAt: "desc" },
@@ -1086,9 +1107,11 @@ export async function autoPromoteOpenProjetMissionsNeedingEnrichissement(
           fr: frByMarque.get(m.marqueId) || 0,
           be: beByMarque.get(m.marqueId) || 0,
         };
-        return needsEnrichissementContacts(
-          emailableCountForTalentMarket(counts, m.talent?.pays)
-        );
+        const n = emailableCountForTalentMarket(counts, m.talent?.pays);
+        if (!needsEnrichissementContacts(n)) return false;
+        // Waiver manuel + encore ≥ 1 email → ne pas refiler.
+        if (m.enrichissementWaivedAt && n >= 1) return false;
+        return true;
       })
       .map((m) => m.id);
 
@@ -1174,9 +1197,57 @@ export async function autoMarkAwaitingContactsBatch(
     new Set(missionIds.map((id) => String(id || "").trim()).filter(Boolean))
   );
   if (ids.length === 0) return 0;
+
+  const rows = await prisma.contactMission.findMany({
+    where: { id: { in: ids }, awaitingContactsCompletion: false },
+    select: {
+      id: true,
+      marqueId: true,
+      enrichissementWaivedAt: true,
+      talent: { select: { pays: true } },
+    },
+  });
+  if (rows.length === 0) return 0;
+
+  const waivedIds = rows
+    .filter((r) => r.enrichissementWaivedAt && r.marqueId)
+    .map((r) => r.marqueId!) as string[];
+  const counts = await countEmailableByMarketForMarques(
+    Array.from(new Set(waivedIds))
+  );
+
+  const toMark: string[] = [];
+  const clearWaiver: string[] = [];
+  for (const r of rows) {
+    if (!r.enrichissementWaivedAt) {
+      toMark.push(r.id);
+      continue;
+    }
+    if (!r.marqueId) {
+      clearWaiver.push(r.id);
+      toMark.push(r.id);
+      continue;
+    }
+    const n = emailableCountForTalentMarket(
+      counts.get(r.marqueId) || { fr: 0, be: 0 },
+      r.talent?.pays
+    );
+    if (n >= 1) continue; // validé manuellement + encore 1 email → skip
+    clearWaiver.push(r.id);
+    toMark.push(r.id);
+  }
+
+  if (clearWaiver.length > 0) {
+    await prisma.contactMission.updateMany({
+      where: { id: { in: clearWaiver } },
+      data: { enrichissementWaivedAt: null },
+    });
+  }
+  if (toMark.length === 0) return 0;
+
   const updated = await prisma.contactMission.updateMany({
     where: {
-      id: { in: ids },
+      id: { in: toMark },
       awaitingContactsCompletion: false,
     },
     data: {

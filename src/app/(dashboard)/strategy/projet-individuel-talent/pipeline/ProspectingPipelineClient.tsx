@@ -1265,11 +1265,14 @@ export function ProspectingPipelineClient() {
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Recherche impossible.");
+      const wantBe = missionTalentIsBelgian(m);
       const results: SearchedContact[] = (Array.isArray(data.contacts) ? data.contacts : [])
         .map((c: Record<string, unknown>) => {
           const marketRaw = String(c.market || "").toUpperCase();
           const market =
-            marketRaw === "BENELUX" ? ("BENELUX" as const) : ("FR" as const);
+            marketRaw === "BENELUX" || marketRaw === "BOTH"
+              ? ("BENELUX" as const)
+              : ("FR" as const);
           return {
             id: String(c.id || ""),
             firstname: String(c.firstname || "").trim(),
@@ -1280,7 +1283,9 @@ export function ProspectingPipelineClient() {
             source: "app" as const,
             market,
           };
-        });
+        })
+        // Talent belge → BE/BOTH seulement (aligné ready-to-send / envoi).
+        .filter((c) => (wantBe ? c.market === "BENELUX" : c.market === "FR"));
       setContactSearchByMission((prev) => ({
         ...prev,
         [m.id]: { loading: false, results, searched: true },

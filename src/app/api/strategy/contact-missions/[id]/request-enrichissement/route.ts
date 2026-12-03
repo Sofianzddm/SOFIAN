@@ -72,6 +72,8 @@ export async function POST(
       data: {
         awaitingContactsCompletion: true,
         contactsCompletionRequestedAt: new Date(),
+        // Nouveau clic Enrichir → on retire le waiver manuel.
+        enrichissementWaivedAt: null,
       },
     });
 

@@ -144,7 +144,7 @@ async function searchAppContactsFrOnly(brand: string): Promise<{
         !isForbiddenCastingRecipient(
           { email: c.email, firstname: c.firstname, lastname: c.lastname },
           blocklist,
-          { brand }
+          { brand, market: "FR" }
         )
     );
 
@@ -195,15 +195,20 @@ export async function GET(request: NextRequest) {
         // Garder aussi sans email pour complétion manuelle (comportement historique FR).
         requireEmail: false,
       });
+      // loadBrandContactsFrAndBe a déjà filtré avec le bon market ;
+      // on re-applique le garde-fou en passant FR / BENELUX / BOTH
+      // (BOTH → exemption Benelux pour ne pas rebloquer @loreal.com).
       const blocklist = await loadCastingRecipientBlocklist();
       const byKey = new Map<string, SearchedContact>();
       for (const raw of merged) {
         const c = mapMerged(raw);
+        const guardMarket =
+          c.market === "BENELUX" || c.market === "BOTH" ? "BENELUX" : "FR";
         if (
           isForbiddenCastingRecipient(
             { email: c.email, firstname: c.firstname, lastname: c.lastname },
             blocklist,
-            { brand }
+            { brand: c.companyName || brand, market: guardMarket }
           )
         ) {
           continue;
@@ -229,7 +234,7 @@ export async function GET(request: NextRequest) {
         isForbiddenCastingRecipient(
           { email, firstname: c.firstname, lastname: c.lastname },
           blocklist,
-          { brand }
+          { brand, market: "FR" }
         )
       ) {
         continue;

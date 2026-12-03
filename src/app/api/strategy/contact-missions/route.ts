@@ -474,13 +474,15 @@ export async function POST(request: NextRequest) {
     const talentId = String(body.talentId || "").trim() || null;
     const campaignId = String(body.campaignId || "").trim() || null;
     let creatorName = String(body.creatorName || "").trim();
+    let talentPays: string | null = null;
     if (talentId) {
       const talent = await prisma.talent.findUnique({
         where: { id: talentId },
-        select: { prenom: true, nom: true },
+        select: { prenom: true, nom: true, pays: true },
       });
       if (!talent) return NextResponse.json({ error: "Talent introuvable." }, { status: 404 });
       creatorName = `${talent.prenom} ${talent.nom}`.trim();
+      talentPays = talent.pays || null;
     }
 
     const requestedMarqueId = String(body.marqueId || "").trim() || null;
@@ -597,25 +599,17 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // ≤ 1 contact emailable (ou pas de fiche) → file Enrichissement auto
-    const { MIN_EMAILABLE_CONTACTS_TO_RESOLVE } = await import(
-      "@/lib/resolve-awaiting-enrichissement"
-    );
+    // ≤ 1 contact emailable sur LE marché du talent → file Enrichissement auto
+    // (FR → fiche FR ; BE → contacts Benelux liés — pas le total FR+BE).
+    const {
+      MIN_EMAILABLE_CONTACTS_TO_RESOLVE,
+      countEmailableByMarketForMarque,
+      emailableCountForTalentMarket,
+    } = await import("@/lib/resolve-awaiting-enrichissement");
     let awaitEnrich = !marqueId;
     if (marqueId) {
-      const crmContacts = await prisma.marqueContact.findMany({
-        where: {
-          marqueId,
-          outreachExcluded: false,
-          diffusionOptOut: false,
-        },
-        select: { email: true, emailSuggested: true },
-        take: 50,
-      });
-      const emailable = crmContacts.filter((c) => {
-        const email = (c.email || c.emailSuggested || "").trim();
-        return email.includes("@");
-      }).length;
+      const marketCounts = await countEmailableByMarketForMarque(marqueId);
+      const emailable = emailableCountForTalentMarket(marketCounts, talentPays);
       awaitEnrich = emailable < MIN_EMAILABLE_CONTACTS_TO_RESOLVE;
     }
 
