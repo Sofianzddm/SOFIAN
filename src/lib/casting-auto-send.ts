@@ -788,14 +788,104 @@ async function loadCampaignPresentationAttachment(
   }
 }
 
+/** Préfixe `sendError` pendant l’envoi initial — anti course client×cron. */
+const CASTING_SEND_CLAIM = "__sending_cast__:";
+const CASTING_SEND_CLAIM_TTL_MS = 10 * 60 * 1000;
+
+function parseCastingSendClaimTs(error: string | null | undefined): number | null {
+  if (!error?.startsWith(CASTING_SEND_CLAIM)) return null;
+  const ts = Number(error.slice(CASTING_SEND_CLAIM.length));
+  return Number.isFinite(ts) ? ts : null;
+}
+
+/**
+ * Verrou atomique anti course (timer UI + cron toutes les 5 min).
+ * Sans ça : même contact ×2–×4 à 3–5 s d’écart (Peugeot/Benjamin, Cabaia, Guerlain).
+ */
+async function claimCastingSendSlot(
+  missionId: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const contactMissionModel = (prisma as unknown as { contactMission: any })
+    .contactMission;
+  const touch = await contactMissionModel.findUnique({
+    where: { id: missionId },
+    select: { sendError: true },
+  });
+  if (!touch) return { ok: false, error: "Mission introuvable" };
+
+  const claimTs = parseCastingSendClaimTs(touch.sendError);
+  if (claimTs != null && Date.now() - claimTs < CASTING_SEND_CLAIM_TTL_MS) {
+    return { ok: false, error: "Envoi déjà en cours." };
+  }
+  if (claimTs != null && Date.now() - claimTs >= CASTING_SEND_CLAIM_TTL_MS) {
+    await contactMissionModel.update({
+      where: { id: missionId },
+      data: { sendError: null },
+    });
+  }
+
+  const claimToken = `${CASTING_SEND_CLAIM}${Date.now()}`;
+  const claimed = await contactMissionModel.updateMany({
+    where: {
+      id: missionId,
+      OR: [
+        { sendError: null },
+        { NOT: { sendError: { startsWith: CASTING_SEND_CLAIM } } },
+      ],
+    },
+    data: { sendError: claimToken },
+  });
+  if (claimed.count === 0) {
+    return { ok: false, error: "Envoi déjà en cours." };
+  }
+  return { ok: true };
+}
+
+/** Libère le claim seulement s’il est encore posé (sinon on garde sendError réel). */
+async function releaseCastingSendClaim(missionId: string): Promise<void> {
+  const contactMissionModel = (prisma as unknown as { contactMission: any })
+    .contactMission;
+  await contactMissionModel
+    .updateMany({
+      where: {
+        id: missionId,
+        sendError: { startsWith: CASTING_SEND_CLAIM },
+      },
+      data: { sendError: null },
+    })
+    .catch((e: unknown) =>
+      console.warn(`[executeCastingSend] release claim ${missionId}:`, e)
+    );
+}
+
 /**
  * Envoi reel : pour chaque contact recevable (non bloque par cooldown ni
  * deja contacte avec succes sur cette mission), remplace les variables,
  * injecte le tracking, envoie via Gmail. Si la mission est deja SENT et
  * qu'on ajoute un nouveau contact, seuls les nouveaux contacts recoivent
  * le mail. Les anciennes lignes de `sentMessageIds` sont preservees.
+ *
+ * Anti-doublon : claim atomique (même bug que relances Pinko — timer UI × cron).
  */
 export async function executeCastingSend(missionId: string): Promise<SendOutcome> {
+  const claim = await claimCastingSendSlot(missionId);
+  if (!claim.ok) {
+    return {
+      attempted: 0,
+      succeeded: 0,
+      failed: 0,
+      errors: [claim.error],
+      byEmail: {},
+    };
+  }
+  try {
+    return await executeCastingSendAfterClaim(missionId);
+  } finally {
+    await releaseCastingSendClaim(missionId);
+  }
+}
+
+async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutcome> {
   const contactMissionModel = (prisma as unknown as { contactMission: any }).contactMission;
   const mission = await contactMissionModel.findUnique({ where: { id: missionId } });
   if (!mission) {
@@ -1079,6 +1169,24 @@ export async function executeCastingSend(missionId: string): Promise<SendOutcome
         threadId: messageId,
         fromEmail,
       };
+      // Persist immédiat : si crash / timeout après Gmail, le prochain claim
+      // voit alreadySent et ne renvoie pas (évite ×2 après TTL).
+      const { pendingSendAt: _p, error: _e, ...kept } =
+        previousMessages[email] || {};
+      previousMessages[email] = {
+        ...kept,
+        messageId,
+        threadId: messageId,
+        fromEmail,
+      };
+      await contactMissionModel
+        .update({
+          where: { id: missionId },
+          data: { sentMessageIds: { ...previousMessages } },
+        })
+        .catch((e: unknown) =>
+          console.warn(`[executeCastingSend] early persist ${email}:`, e)
+        );
     } catch (error) {
       outcome.failed += 1;
       const msg = error instanceof Error ? error.message : "Erreur Gmail inconnue";

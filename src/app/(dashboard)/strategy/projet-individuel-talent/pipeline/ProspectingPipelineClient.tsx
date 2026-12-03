@@ -2051,7 +2051,8 @@ export function ProspectingPipelineClient() {
         ? missions
         : missions.filter((m) => m.talentId === selectedTalentId);
     for (const m of filteredMissions) {
-      if (m.awaitingContactsCompletion) continue;
+      // Les cartes en file Enrichissement restent rédigeables (À rédiger, etc.).
+      // L’onglet Enrichissement les liste aussi pour compléter les contacts CRM.
       if (isRecontactHoldActive(m.recontactHoldUntil)) continue;
       map[m.stage].push(m);
     }
@@ -2772,7 +2773,7 @@ export function ProspectingPipelineClient() {
                   className="text-sm"
                   style={{ color: isCastingManager ? OLD_ROSE : "#64748b" }}
                 >
-                  Contacts CRM à compléter — hors parcours jusqu&apos;à validation
+                  Contacts CRM à compléter — toujours visibles / rédigeables dans À rédiger
                 </p>
               </div>
             </div>

@@ -958,8 +958,10 @@ export const EXCLUDE_GIFT_MISSION_WHERE = {
 
 /**
  * Remonte automatiquement en file Enrichissement :
- * - missions projet outreach ouvertes (≤ 1 email)
+ * - missions **projet outreach** ouvertes (event CREATED, ≤ 1 email)
  * - missions gift (campaignId null + reason gift) encore non flaggées
+ * Ne touche PAS au Pipeline Casting (campagnes sans event CREATED) —
+ * sinon les cartes débloquées pour rédaction sont reflaggées au chargement.
  * Best-effort — appelé au chargement de /enrichissement.
  */
 export async function autoPromoteOpenProjetMissionsNeedingEnrichissement(
@@ -973,7 +975,11 @@ export async function autoPromoteOpenProjetMissionsNeedingEnrichissement(
         OR: [
           {
             campaignId: { not: null },
-            campaign: { status: { not: "CLOSED" } },
+            campaign: {
+              status: { not: "CLOSED" },
+              // Projets outreach uniquement — pas les campagnes Pipeline Casting.
+              events: { some: { type: "CREATED" } },
+            },
           },
           {
             campaignId: null,
