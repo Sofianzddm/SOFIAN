@@ -1,6 +1,7 @@
 /**
  * Batch carto ChatGPT Contabo — pool ~5, save brouillon DB, triage humaine.
  */
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   appBaseUrl,
@@ -10,6 +11,10 @@ import {
   buildCartoChatResearchPrompt,
   type CartoChatMarket,
 } from "@/lib/carto-chat-vps/chat-prompt";
+import {
+  answerBelongsToCompany,
+  isCartoPromptEcho,
+} from "@/lib/carto-chat-vps/answer-match";
 import {
   buildUserChatPrompt,
   runChatPaste,
@@ -60,9 +65,13 @@ export function isCartoChatBatchOpsPause(
 /** Cap import file enrichissement (analyses Chat). */
 export const CARTO_CHAT_BATCH_AWAITING_CAP = 200;
 
-/** Évite N ticks parallèles. TTL : un lock mort (requête abort) ne bloque pas forever. */
+/**
+ * Évite N ticks parallèles.
+ * TTL long : la structure (classement) dure souvent 1–3 min — un TTL 45s
+ * laissait un 2e tick démarrer → done Contabo jamais promu en « à trier ».
+ */
 const batchTickInFlight = new Map<string, number>();
-const BATCH_TICK_LOCK_TTL_MS = 45_000;
+const BATCH_TICK_LOCK_TTL_MS = 280_000;
 
 /** Cache /health : Contabo est lent (10–25s) — ne pas le marteler. */
 let cartoHealthCache: { at: number; value: CartoChatVpsHealth } | null = null;
@@ -466,12 +475,142 @@ type HealthSnapshot = Awaited<ReturnType<typeof cartoChatVpsHealth>>;
 
 const MIN_CHAT_ANSWER_FOR_TRIAGE = 8000;
 
+/** Cancel Contabo AVANT d’effacer le marker — sinon job orphelin = slots bloqués. */
+async function cancelContaboMarker(
+  endMarker: string | null | undefined,
+  opts?: { force?: boolean }
+) {
+  const m = String(endMarker || "").trim();
+  if (!m) return;
+  // Ne jamais tuer une réponse déjà capturée (≥8k) — le tick la harvest
+  if (!opts?.force) {
+    try {
+      const health = await getCartoHealthForBatch();
+      const job = (health.jobs || []).find((j) => j.endMarker === m);
+      const chars = Number(job?.answerChars || 0);
+      if (chars >= MIN_CHAT_ANSWER_FOR_TRIAGE) {
+        console.warn(
+          "[carto-chat-batch] skip cancel — réponse récupérable",
+          m.slice(-8),
+          `chars=${chars}`
+        );
+        return;
+      }
+    } catch {
+      /* health KO → cancel quand même pour libérer le slot */
+    }
+  }
+  try {
+    await cartoChatVpsCancel({ endMarker: m, kind: "carto" });
+  } catch (e) {
+    console.warn(
+      "[carto-chat-batch] cancel Contabo failed",
+      m.slice(-8),
+      e instanceof Error ? e.message : e
+    );
+  }
+}
+
+/**
+ * Remet en file + tue le job Contabo lié.
+ * Sans cancel → orphelins (Abercrombie×4, Rayban×2…) qui saturent les slots.
+ * Si Contabo a déjà ≥8k chars → on NE reset PAS (harvest au prochain tick),
+ * SAUF forceCancel (autre marque / prompt echo — sinon stuck forever).
+ */
+async function resetItemToPending(opts: {
+  id: string;
+  error: string;
+  clearAnswer?: boolean;
+  /** true = cancel même si chars ≥ 8k (mauvaise marque / prompt collé) */
+  forceCancel?: boolean;
+}): Promise<void> {
+  const cur = await prisma.cartoChatBatchItem.findUnique({
+    where: { id: opts.id },
+    select: { endMarker: true },
+  });
+  const marker = String(cur?.endMarker || "").trim();
+  const force =
+    Boolean(opts.forceCancel) ||
+    /autre marque|prompt collé|prompt \(pas la réponse\)|titrée|contamin|Capture écran/i.test(
+      opts.error
+    );
+  if (marker && !force) {
+    try {
+      const health = await getCartoHealthForBatch();
+      const job = (health.jobs || []).find((j) => j.endMarker === marker);
+      if (Number(job?.answerChars || 0) >= MIN_CHAT_ANSWER_FOR_TRIAGE) {
+        console.warn(
+          "[carto-chat-batch] skip reset — harvest Contabo",
+          marker.slice(-8)
+        );
+        return;
+      }
+    } catch {
+      /* continue reset */
+    }
+  }
+  await cancelContaboMarker(marker, { force: true });
+  await prisma.cartoChatBatchItem.update({
+    where: { id: opts.id },
+    data: {
+      status: "pending",
+      endMarker: null,
+      startedAt: null,
+      finishedAt: null,
+      ...(opts.clearAnswer !== false
+        ? {
+            chatAnswer: null,
+            structuredContacts: Prisma.JsonNull,
+            agencies: Prisma.JsonNull,
+          }
+        : {}),
+      error: opts.error.slice(0, 800),
+    },
+  });
+}
+
+async function quarantineWrongBrandItem(opts: {
+  id: string;
+  reason: string;
+}): Promise<"failed"> {
+  await resetItemToPending({
+    id: opts.id,
+    error: `retry: ${opts.reason}`,
+    clearAnswer: true,
+    forceCancel: true,
+  });
+  return "failed";
+}
+
+/** Dernière barrière : jamais promouvoir une prose d’une autre marque. */
 async function promoteItemToAwaitingTriage(opts: {
   id: string;
+  company: string;
+  jobId: string;
   chatAnswer: string | null;
   contacts: CartoAiContactCandidate[];
   agencies?: unknown;
-}): Promise<"awaiting_triage"> {
+}): Promise<"awaiting_triage" | "failed"> {
+  const answer = String(opts.chatAnswer || "");
+  if (!answer || !opts.contacts.length) {
+    return quarantineWrongBrandItem({
+      id: opts.id,
+      reason: "promotion refusée (réponse/contacts vides)",
+    });
+  }
+  const siblings = await prisma.cartoChatBatchItem.findMany({
+    where: { jobId: opts.jobId },
+    select: { company: true },
+    distinct: ["company"],
+    take: 250,
+  });
+  const belong = answerBelongsToCompany(answer, opts.company, {
+    siblingBrands: siblings.map((s) => s.company),
+  });
+  if (!belong.ok) {
+    return quarantineWrongBrandItem({ id: opts.id, reason: belong.reason });
+  }
+
   await prisma.cartoChatBatchItem.update({
     where: { id: opts.id },
     data: {
@@ -492,6 +631,7 @@ async function promoteItemToAwaitingTriage(opts: {
  */
 async function structureItemToTriage(opts: {
   id: string;
+  jobId: string;
   company: string;
   domain: string | null;
   language: string;
@@ -500,7 +640,36 @@ async function structureItemToTriage(opts: {
   chatAnswer: string;
   ageMs: number;
 }): Promise<"awaiting_triage" | "failed" | "still_running"> {
-  // Persiste la prose AVANT structure — fil Contabo peut disparaître ensuite
+  // Prompt capturé à la place de la réponse Chat → remis en file (pas « Classification… »)
+  if (isCartoPromptEcho(opts.chatAnswer)) {
+    await resetItemToPending({
+      id: opts.id,
+      error: "retry: Contabo a capturé le prompt (pas la réponse) — relance",
+      forceCancel: true,
+    });
+    return "failed";
+  }
+
+  // TITRE d’abord — JAMAIS écrire une prose Première Vision sur Rayban
+  const siblings = await prisma.cartoChatBatchItem.findMany({
+    where: { jobId: opts.jobId },
+    select: { company: true },
+    distinct: ["company"],
+    take: 250,
+  });
+  const belong = answerBelongsToCompany(opts.chatAnswer, opts.company, {
+    siblingBrands: siblings.map((s) => s.company),
+  });
+  if (!belong.ok) {
+    await resetItemToPending({
+      id: opts.id,
+      error: `retry: ${belong.reason}`,
+      forceCancel: true,
+    });
+    return "failed";
+  }
+
+  // Persiste SEULEMENT si le titre matche — fil Contabo peut disparaître ensuite
   if (opts.chatAnswer.length >= 40) {
     await prisma.cartoChatBatchItem.update({
       where: { id: opts.id },
@@ -531,12 +700,22 @@ async function structureItemToTriage(opts: {
     }
     return promoteItemToAwaitingTriage({
       id: opts.id,
+      company: opts.company,
+      jobId: opts.jobId,
       chatAnswer: result.chatAnswer || opts.chatAnswer,
       contacts: result.contacts,
       agencies: result.agencies || [],
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    if (/autre marque|contamin|titrée|prompt/i.test(msg)) {
+      await resetItemToPending({
+        id: opts.id,
+        error: `retry: ${msg.slice(0, 400)}`,
+        forceCancel: true,
+      });
+      return "failed";
+    }
     if (
       /timeout|abort|fetch failed|ECONN|rate.?limit|429/i.test(msg) &&
       opts.ageMs < 25 * 60_000
@@ -589,7 +768,25 @@ async function tryCompleteRunningItem(
     },
   });
   if (!fresh) return "failed";
-  if (fresh.status === "awaiting_triage" || fresh.status === "committed") {
+  if (fresh.status === "committed") return "awaiting_triage";
+  if (fresh.status === "awaiting_triage") {
+    // Filet : item déjà en à trier mais prose d’une autre marque → quarantine
+    const ans = String(fresh.chatAnswer || "");
+    if (ans) {
+      const siblings = await prisma.cartoChatBatchItem.findMany({
+        where: { jobId: item.jobId },
+        select: { company: true },
+        distinct: ["company"],
+        take: 250,
+      });
+      const belong = answerBelongsToCompany(ans, item.company, {
+        siblingBrands: siblings.map((s) => s.company),
+      });
+      if (!belong.ok) {
+        await refreshJobCounters(item.jobId);
+        return quarantineWrongBrandItem({ id: item.id, reason: belong.reason });
+      }
+    }
     return "awaiting_triage";
   }
   if (fresh.status !== "running") return "still_running";
@@ -600,6 +797,8 @@ async function tryCompleteRunningItem(
   if (savedContacts.length > 0) {
     return promoteItemToAwaitingTriage({
       id: item.id,
+      company: item.company,
+      jobId: item.jobId,
       chatAnswer: fresh.chatAnswer || null,
       contacts: savedContacts,
       agencies: fresh.agencies,
@@ -615,6 +814,7 @@ async function tryCompleteRunningItem(
         item.market === "BENELUX" ? "BENELUX" : "FR";
       return structureItemToTriage({
         id: item.id,
+        jobId: item.jobId,
         company: item.company,
         domain: item.domain,
         language: item.language,
@@ -654,6 +854,7 @@ async function tryCompleteRunningItem(
     if (savedAnswer.length >= MIN_CHAT_ANSWER_FOR_TRIAGE) {
       return structureItemToTriage({
         id: item.id,
+        jobId: item.jobId,
         company: item.company,
         domain: item.domain,
         language: item.language,
@@ -673,34 +874,18 @@ async function tryCompleteRunningItem(
   const chars = Number(ourJob?.answerChars || 0);
   const certified = Boolean(ourJob?.hasCertifiedAnswer);
 
-  // Encore clairement en cours → attendre (sauf si bloqué très longtemps)
-  if (
-    (state === "queued" || state === "running") &&
-    !certified &&
-    chars < MIN_CHAT_ANSWER_FOR_TRIAGE &&
-    savedAnswer.length < MIN_CHAT_ANSWER_FOR_TRIAGE &&
-    ageMs < 25 * 60_000
-  ) {
-    return "still_running";
-  }
-
+  // === Même déclencheur que solo tryStructure() (page Analyse) ===
   if (state === "error") {
     const errMsg = String(ourJob?.error || "Erreur session Chat");
-    // Annulé sans assez de texte → retry file (sauf si déjà capturé en DB)
     if (
       /annul/i.test(errMsg) &&
       chars < MIN_CHAT_ANSWER_FOR_TRIAGE &&
       savedAnswer.length < MIN_CHAT_ANSWER_FOR_TRIAGE
     ) {
-      await prisma.cartoChatBatchItem.update({
-        where: { id: item.id },
-        data: {
-          status: "pending",
-          endMarker: null,
-          startedAt: null,
-          finishedAt: null,
-          error: "retry: annulé Contabo — remis en file",
-        },
+      await resetItemToPending({
+        id: item.id,
+        error: "retry: annulé Contabo — remis en file",
+        clearAnswer: true,
       });
       return "failed";
     }
@@ -722,21 +907,47 @@ async function tryCompleteRunningItem(
     }
   }
 
-  const ready =
+  // Solo : certifié | done (+ jeton / chars) | error récupérable
+  let readyLikeSolo =
     certified ||
     state === "done" ||
     state === "error" ||
     savedAnswer.length >= MIN_CHAT_ANSWER_FOR_TRIAGE ||
-    // Job sorti de /health (Contabo chargé / prune / fil ChatGPT effacé)
-    (!ourJob && ageMs >= 4 * 60_000) ||
-    chars >= MIN_CHAT_ANSWER_FOR_TRIAGE;
+    (!ourJob && ageMs >= 4 * 60_000);
 
-  if (!ready) return "still_running";
+  // Prefetch Contabo si gros texte encore "running" (Carte d’Or : marker présent, state pas flip)
+  let rawPrefetch = "";
+  if (
+    !readyLikeSolo &&
+    (state === "running" || state === "queued") &&
+    chars >= MIN_CHAT_ANSWER_FOR_TRIAGE &&
+    item.endMarker
+  ) {
+    try {
+      const read = await cartoChatVpsReadLast({
+        endMarker: item.endMarker,
+        kind: "carto",
+      });
+      rawPrefetch = String(read.answer || "");
+      // Solo hasEndMarker → classer tout de suite
+      if (
+        answerHasEndMarker(rawPrefetch, item.endMarker) ||
+        rawPrefetch.length >= MIN_CHAT_ANSWER_FOR_TRIAGE
+      ) {
+        readyLikeSolo = true;
+      }
+    } catch {
+      /* garde still_running */
+    }
+  }
+
+  if (!readyLikeSolo) return "still_running";
 
   // 1) Prose déjà en DB → structure sans relire le fil (suppression OK)
   if (savedAnswer.length >= MIN_CHAT_ANSWER_FOR_TRIAGE) {
     return structureItemToTriage({
       id: item.id,
+      jobId: item.jobId,
       company: item.company,
       domain: item.domain,
       language: item.language,
@@ -749,15 +960,17 @@ async function tryCompleteRunningItem(
 
   // 2) Lire Contabo (mémoire job d’abord) — pas besoin du fil à l’écran
   try {
-    let raw = "";
-    try {
-      const read = await cartoChatVpsReadLast({
-        endMarker: item.endMarker || undefined,
-        kind: "carto",
-      });
-      raw = String(read.answer || "");
-    } catch {
-      raw = "";
+    let raw = rawPrefetch;
+    if (!raw) {
+      try {
+        const read = await cartoChatVpsReadLast({
+          endMarker: item.endMarker || undefined,
+          kind: "carto",
+        });
+        raw = String(read.answer || "");
+      } catch {
+        raw = "";
+      }
     }
 
     if (
@@ -777,6 +990,8 @@ async function tryCompleteRunningItem(
       if (result.contacts?.length) {
         return promoteItemToAwaitingTriage({
           id: item.id,
+          company: item.company,
+          jobId: item.jobId,
           chatAnswer: result.chatAnswer || null,
           contacts: result.contacts,
           agencies: result.agencies || [],
@@ -802,6 +1017,7 @@ async function tryCompleteRunningItem(
     if (answer.length >= 40) {
       return structureItemToTriage({
         id: item.id,
+        jobId: item.jobId,
         company: item.company,
         domain: item.domain,
         language: item.language,
@@ -835,6 +1051,8 @@ async function tryCompleteRunningItem(
     }
     return promoteItemToAwaitingTriage({
       id: item.id,
+      company: item.company,
+      jobId: item.jobId,
       chatAnswer: result.chatAnswer || null,
       contacts: result.contacts,
       agencies: result.agencies || [],
@@ -850,6 +1068,7 @@ async function tryCompleteRunningItem(
     if (againAnswer.length >= MIN_CHAT_ANSWER_FOR_TRIAGE) {
       return structureItemToTriage({
         id: item.id,
+        jobId: item.jobId,
         company: item.company,
         domain: item.domain,
         language: item.language,
@@ -884,48 +1103,28 @@ async function tryCompleteRunningItem(
   }
 }
 
+/** 5 onglets UI = 5 files = lane 0..4 via sortOrder % 5. */
+export const CARTO_CHAT_BATCH_LANES = CARTO_CHAT_BATCH_PARALLEL;
+
+export function cartoChatBatchLane(sortOrder: number): number {
+  const n = Math.max(1, CARTO_CHAT_BATCH_LANES);
+  return ((Number(sortOrder) || 0) % n + n) % n;
+}
+
 /**
- * Relais strict :
- * - 0 running DB → OK pour lancer le 1er
- * - sinon CHAQUE running DB doit être visible sur Contabo AVEC chars > 1
- * - si marker pas encore sur Contabo → BLOQUER (évite burst 4 d’un coup)
- * - + tous les jobs Contabo carto actifs doivent aussi avoir chars > 1
+ * Simple : 5 onglets Contabo = 5 files indépendantes (lane = sortOrder % 5).
+ * 1 marque running max par lane. Classée → slot libre → suivante de LA MÊME file.
  */
 function canStartNextBrand(
-  dbRunning: { endMarker: string | null }[],
+  dbRunning: { endMarker: string | null; startedAt?: Date | null }[],
   health: HealthSnapshot | null
 ): boolean {
   if (!health?.ok) return false;
+  if (health.loggedIn === false) return false;
   if (dbRunning.length >= CARTO_CHAT_BATCH_PARALLEL) return false;
-
-  const live = (health.jobs || []).filter((j) => {
-    const kind = String(j.kind || "carto").toLowerCase();
-    if (kind === "outreach") return false;
-    return ["queued", "running"].includes(String(j.state || ""));
-  });
-
-  // Uniquement les jobs Contabo de CE batch (markers DB).
-  // Les orphelins d’un ancien batch (ex. CFAB chars=0) ne doivent PAS bloquer.
-  const ourMarkers = new Set(
-    dbRunning
-      .map((i) => String(i.endMarker || "").trim())
-      .filter(Boolean)
-  );
-  const liveOurs = live.filter((j) =>
-    ourMarkers.has(String(j.endMarker || "").trim())
-  );
-  if (liveOurs.some((j) => Number(j.answerChars || 0) <= 1)) return false;
-
-  for (const item of dbRunning) {
-    if (!item.endMarker) return false;
-    const job = (health.jobs || []).find(
-      (j) => j.endMarker === item.endMarker
-    );
-    // Pas encore apparu dans /health → attendre (NE PAS lancer un autre)
-    if (!job) return false;
-    if (Number(job.answerChars || 0) <= 1) return false;
+  if (health.slots?.free != null && Number(health.slots.free) <= 0) {
+    return false;
   }
-
   return true;
 }
 
@@ -1020,54 +1219,112 @@ async function reconcileContaboJobsToDb(
     if (!item) continue;
     claimed.add(item.id);
 
-    // UNIQUEMENT sync marker si déjà running — JAMAIS pending→running
-    // (sinon demote/pause → Contabo orphelin → burst Accor+Alo re-promus)
-    if (state === "queued" || state === "running") {
-      if (item.status === "running" && item.endMarker !== marker) {
-        await prisma.cartoChatBatchItem.update({
-          where: { id: item.id },
-          data: {
-            endMarker: marker,
-            startedAt: item.startedAt || new Date(),
-            finishedAt: null,
-            error: null,
-          },
-        });
+    const chars = Number(j.answerChars || 0);
+    const recoverable =
+      (state === "done" || state === "error") &&
+      chars >= MIN_CHAT_ANSWER_FOR_TRIAGE;
+
+    // Sync marker running OU réattache une réponse Contabo déjà capturée
+    if (
+      (state === "queued" || state === "running" || recoverable) &&
+      item.status === "running" &&
+      item.endMarker !== marker
+    ) {
+      // Ne swap vers un 0-char que si l’actuel n’a rien de mieux
+      if (state === "queued" || state === "running") {
+        const curJob = (health.jobs || []).find(
+          (x) => x.endMarker === item.endMarker
+        );
+        if (
+          Number(curJob?.answerChars || 0) >= MIN_CHAT_ANSWER_FOR_TRIAGE
+        ) {
+          continue; // garder le marker avec la vraie réponse
+        }
+        await cancelContaboMarker(item.endMarker, { force: true });
+      } else if (recoverable) {
+        // Ancien marker 0-char → cancel pour libérer le slot
+        await cancelContaboMarker(item.endMarker, { force: true });
       }
+      await prisma.cartoChatBatchItem.update({
+        where: { id: item.id },
+        data: {
+          endMarker: marker,
+          startedAt: item.startedAt || new Date(),
+          finishedAt: null,
+          error: null,
+        },
+      });
     }
   }
 
-  // Fantômes DB : running sans marker Contabo depuis >2 min → pending
-  for (const i of items) {
-    if (i.status !== "running") continue;
-    if (i.endMarker && liveMarkers.has(i.endMarker)) continue;
-    const age = i.startedAt ? Date.now() - i.startedAt.getTime() : 0;
-    if (age < 120_000) continue;
-    await prisma.cartoChatBatchItem.update({
-      where: { id: i.id },
-      data: {
-        status: "pending",
-        endMarker: null,
-        startedAt: null,
-        finishedAt: null,
+  /**
+   * Fantômes auto : DB `running` mais marker absent de Contabo.
+   * - done/error Contabo → PAS fantôme (tryComplete classe / harvest)
+   * - health dégradé jobs:[] → ne rien tuer (sinon wipe de tout le pool)
+   * - grâce 40s après start ( Contabo met parfois 5–15s à enregistrer le job )
+   */
+  const healthDegraded =
+    Boolean(health.error) && (health.jobs || []).length === 0;
+  const activeContaboMarkers = new Set(
+    vpsJobs
+      .filter((j) => ["queued", "running"].includes(String(j.state || "")))
+      .map((j) => String(j.endMarker || "").trim())
+      .filter(Boolean)
+  );
+
+  if (!healthDegraded) {
+    for (const i of items) {
+      if (i.status !== "running") continue;
+      const age = i.startedAt ? Date.now() - i.startedAt.getTime() : 0;
+      const marker = String(i.endMarker || "").trim();
+
+      // Claim sans marker depuis >30s
+      if (!marker) {
+        if (age < 30_000) continue;
+        await resetItemToPending({
+          id: i.id,
+          error: "retry: fantôme sans marker — remis en file",
+          clearAnswer: true,
+          forceCancel: true,
+        });
+        continue;
+      }
+
+      // Encore actif sur Contabo → OK
+      if (activeContaboMarkers.has(marker)) continue;
+      // Présent en done/error → classement, pas fantôme
+      if (liveMarkers.has(marker)) continue;
+
+      // Absent de Contabo entièrement
+      if (age < 40_000) continue;
+      console.warn(
+        "[carto-chat-batch] fantôme auto",
+        i.company,
+        marker.slice(-8),
+        `age=${Math.round(age / 1000)}s`
+      );
+      await resetItemToPending({
+        id: i.id,
         error: "retry: fantôme Contabo — remis en file",
-      },
-    });
+        clearAnswer: true,
+        forceCancel: true,
+      });
+    }
   }
 
   return live;
 }
 
-/** Démarre au plus 1 pending (jamais de boucle multi-start). */
-async function startNextPendingItems(jobId: string, _maxStarts: number) {
-  // Toujours 1 max — le param est ignoré (anti-burst)
-  void _maxStarts;
-  cartoHealthCache = null;
-  const gateHealth = await getCartoHealthForBatch();
-  if (!gateHealth.ok || gateHealth.loggedIn === false) return 0;
-  if (gateHealth.slots?.free != null && Number(gateHealth.slots.free) <= 0) {
-    return 0;
-  }
+/**
+ * Remplit les slots libres (max 5). Chaque start = 1 nouvel onglet Contabo.
+ * Quand une marque est classée → slot libre → tick suivant prend la suivante.
+ */
+async function startNextPendingItems(jobId: string, maxStarts: number) {
+  const limit = Math.max(
+    0,
+    Math.min(CARTO_CHAT_BATCH_PARALLEL, Math.floor(maxStarts) || 0)
+  );
+  if (limit <= 0) return 0;
 
   type Claim = {
     id: string;
@@ -1078,126 +1335,179 @@ async function startNextPendingItems(jobId: string, _maxStarts: number) {
     jobWasPending: boolean;
   };
 
-  let claim: Claim | null = null;
-  try {
-    // FOR UPDATE sur le job = mutex réel (Serializable ne suffit pas :
-    // 2 TX qui claim des pending différents ne conflictent pas).
-    claim = await prisma.$transaction(
-      async (tx) => {
-        await tx.$queryRaw`
-          SELECT id FROM carto_chat_batch_jobs WHERE id = ${jobId} FOR UPDATE
-        `;
+  let started = 0;
 
-        const dbRunning = await tx.cartoChatBatchItem.findMany({
-          where: { jobId, status: "running" },
-          select: { endMarker: true },
-        });
-        if (!canStartNextBrand(dbRunning, gateHealth)) return null;
+  for (let n = 0; n < limit; n++) {
+    // Ne PAS vider le cache ici : Contabo timeout → ok:false → 0 start à vie.
+    // On invalide seulement après un start réussi (ci-dessous).
+    const gateHealth = await getCartoHealthForBatch();
+    if (!gateHealth.ok || gateHealth.loggedIn === false) break;
+    if (gateHealth.slots?.free != null && Number(gateHealth.slots.free) <= 0) {
+      break;
+    }
 
-        const fresh = await tx.cartoChatBatchJob.findUnique({
-          where: { id: jobId },
-          select: { cancelRequested: true, status: true },
-        });
-        if (!fresh || fresh.cancelRequested || fresh.status === "cancelled") {
-          return null;
-        }
+    let claim: Claim | null = null;
+    try {
+      // FOR UPDATE sur le job = mutex réel (évite 2 TX qui claim en parallèle).
+      claim = await prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`
+            SELECT id FROM carto_chat_batch_jobs WHERE id = ${jobId} FOR UPDATE
+          `;
 
-        const next = await tx.cartoChatBatchItem.findFirst({
-          where: { jobId, status: "pending" },
-          orderBy: { sortOrder: "asc" },
-        });
-        if (!next) return null;
+          const dbRunning = await tx.cartoChatBatchItem.findMany({
+            where: { jobId, status: "running" },
+            select: { endMarker: true, startedAt: true, sortOrder: true },
+          });
+          if (dbRunning.length >= CARTO_CHAT_BATCH_PARALLEL) return null;
+          if (!canStartNextBrand(dbRunning, gateHealth)) return null;
 
-        const market: CartoChatMarket =
-          next.market === "BENELUX" ? "BENELUX" : "FR";
-        const chatPrompt = buildCartoChatResearchPrompt({
-          marque: next.company,
-          market,
-        });
-        // Marker AVANT l’appel VPS — évite le faux « Marker manquant » du tick parallèle
-        const { prompt, endMarker } = buildUserChatPrompt(
-          next.company,
-          chatPrompt
-        );
+          const fresh = await tx.cartoChatBatchJob.findUnique({
+            where: { id: jobId },
+            select: { cancelRequested: true, status: true },
+          });
+          if (!fresh || fresh.cancelRequested || fresh.status === "cancelled") {
+            return null;
+          }
 
-        const upd = await tx.cartoChatBatchItem.updateMany({
-          where: { id: next.id, status: "pending" },
-          data: {
-            status: "running",
-            startedAt: new Date(),
+          // Lanes déjà occupées (1 running max par onglet)
+          const busyLanes = new Set(
+            dbRunning.map((r) => cartoChatBatchLane(r.sortOrder))
+          );
+          const pending = await tx.cartoChatBatchItem.findMany({
+            where: { jobId, status: "pending" },
+            orderBy: { sortOrder: "asc" },
+            take: 80,
+          });
+          const next =
+            pending.find((p) => !busyLanes.has(cartoChatBatchLane(p.sortOrder))) ||
+            null;
+          if (!next) return null;
+
+          const market: CartoChatMarket =
+            next.market === "BENELUX" ? "BENELUX" : "FR";
+          const chatPrompt = buildCartoChatResearchPrompt({
+            marque: next.company,
+            market,
+          });
+          // Marker AVANT l’appel VPS — évite le faux « Marker manquant » du tick parallèle
+          const { prompt, endMarker } = buildUserChatPrompt(
+            next.company,
+            chatPrompt
+          );
+
+          const upd = await tx.cartoChatBatchItem.updateMany({
+            where: { id: next.id, status: "pending" },
+            data: {
+              status: "running",
+              startedAt: new Date(),
+              endMarker,
+              error: null,
+            },
+          });
+          if (upd.count === 0) return null;
+
+          return {
+            id: next.id,
+            company: next.company,
+            market: next.market,
+            prompt,
             endMarker,
-            error: null,
-          },
-        });
-        if (upd.count === 0) return null;
-
-        return {
-          id: next.id,
-          company: next.company,
-          market: next.market,
-          prompt,
-          endMarker,
-          jobWasPending: fresh.status === "pending",
-        };
-      },
-      { maxWait: 8_000, timeout: 20_000 }
-    );
-  } catch (e) {
-    console.warn(
-      "[carto-chat-batch] start claim conflict (anti-burst):",
-      e instanceof Error ? e.message : e
-    );
-    return 0;
-  }
-
-  if (!claim) return 0;
-
-  const marketLabel = claim.market === "BENELUX" ? "BE" : "FR";
-  try {
-    await cartoChatVpsAskAsync({
-      prompt: claim.prompt,
-      timeoutMs: 540_000,
-      endMarker: claim.endMarker,
-      kind: "carto",
-    });
-    await prisma.cartoChatBatchJob.update({
-      where: { id: jobId },
-      data: {
-        status: "running",
-        ...(claim.jobWasPending ? { startedAt: new Date() } : {}),
-        currentBrandName: `${claim.company} · ${marketLabel}`,
-      },
-    });
-    cartoHealthCache = null;
-    return 1;
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    const transient =
-      /fetch failed|ECONNRESET|ECONNREFUSED|timeout|occupé|busy|slots|abort|502|503/i.test(
-        msg
+            jobWasPending: fresh.status === "pending",
+          };
+        },
+        { maxWait: 8_000, timeout: 20_000 }
       );
-    if (transient) {
-      await prisma.cartoChatBatchItem.update({
-        where: { id: claim.id },
+    } catch (e) {
+      console.warn(
+        "[carto-chat-batch] start claim conflict (anti-burst):",
+        e instanceof Error ? e.message : e
+      );
+      break;
+    }
+
+    if (!claim) break;
+
+    const marketLabel = claim.market === "BENELUX" ? "BE" : "FR";
+    try {
+      // Health frais AVANT cancel (le mode dégradé a jobs:[] → sinon doublons)
+      cartoHealthCache = null;
+      const liveHealth = await getCartoHealthForBatch();
+      const jobsForCancel =
+        (liveHealth.ok && (liveHealth.jobs || []).length > 0
+          ? liveHealth.jobs
+          : gateHealth.jobs) || [];
+
+      // Orphelins Contabo de LA MÊME marque (retry précédent) → cancel
+      for (const j of jobsForCancel) {
+        const st = String(j.state || "");
+        if (!["queued", "running"].includes(st)) continue;
+        const m = String(j.endMarker || "").trim();
+        if (!m || m === claim.endMarker) continue;
+        const hint = String(j.companyHint || j.promptPreview || "");
+        if (!brandsMatch(claim.company, hint)) continue;
+        await cancelContaboMarker(m, { force: true });
+      }
+
+      if (
+        liveHealth.ok &&
+        liveHealth.slots?.free != null &&
+        Number(liveHealth.slots.free) <= 0
+      ) {
+        await resetItemToPending({
+          id: claim.id,
+          error: "retry: Contabo slots plein — attente",
+          clearAnswer: true,
+        });
+        break;
+      }
+
+      await cartoChatVpsAskAsync({
+        prompt: claim.prompt,
+        timeoutMs: 540_000,
+        endMarker: claim.endMarker,
+        kind: "carto",
+      });
+      await prisma.cartoChatBatchJob.update({
+        where: { id: jobId },
         data: {
-          status: "pending",
-          startedAt: null,
-          endMarker: null,
-          error: `retry: ${msg.slice(0, 400)}`,
+          status: "running",
+          ...(claim.jobWasPending ? { startedAt: new Date() } : {}),
+          currentBrandName: `${claim.company} · ${marketLabel}`,
         },
       });
-      return 0;
+      started += 1;
+      cartoHealthCache = null;
+      // Laisse Contabo prendre le slot avant le prochain claim
+      await new Promise((r) => setTimeout(r, 400));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      const transient =
+        /fetch failed|ECONNRESET|ECONNREFUSED|timeout|occupé|busy|slots|abort|502|503/i.test(
+          msg
+        );
+      if (transient) {
+        await resetItemToPending({
+          id: claim.id,
+          error: `retry: ${msg.slice(0, 400)}`,
+          clearAnswer: true,
+        });
+      } else {
+        await cancelContaboMarker(claim.endMarker);
+        await prisma.cartoChatBatchItem.update({
+          where: { id: claim.id },
+          data: {
+            status: "failed",
+            finishedAt: new Date(),
+            error: msg.slice(0, 800),
+          },
+        });
+      }
+      break;
     }
-    await prisma.cartoChatBatchItem.update({
-      where: { id: claim.id },
-      data: {
-        status: "failed",
-        finishedAt: new Date(),
-        error: msg.slice(0, 800),
-      },
-    });
-    return 0;
   }
+
+  return started;
 }
 
 export async function processCartoChatBatchTick(
@@ -1347,14 +1657,13 @@ async function processCartoChatBatchTickUnlocked(
   }
 
   // Health avec cache (évite spam + faux Contabo KO)
-  const health = await getCartoHealthForBatch();
+  let health = await getCartoHealthForBatch();
 
   const contaboDown = !health?.ok;
   const loggedOut = health?.ok === true && health.loggedIn === false;
 
   if (contaboDown || loggedOut) {
-    // Probe léger : si le proxy répond (401 sans auth), Contabo n’est pas « mort »
-    // — souvent juste /health CDP trop lent. Soft-pause sans paniquer l’UI.
+    // Probe léger : proxy up = Contabo vivant, /health CDP juste trop lent
     let proxyUp = false;
     try {
       const base = (process.env.CARTO_CHAT_VPS_URL || "").replace(/\/$/, "");
@@ -1370,61 +1679,84 @@ async function processCartoChatBatchTickUnlocked(
       proxyUp = false;
     }
 
-    const msg = loggedOut
-      ? "Session ChatGPT déconnectée sur Contabo — reconnecte puis le batch reprend"
-      : proxyUp
-        ? "Contabo lent (health CDP) — pause des démarrages, reprise auto"
-        : "Contabo injoignable (timeout) — reconnecte / restart worker puis le batch reprend";
+    // Proxy OK + pas logout → CONTINUER le tick (sinon 1 marque à 0 char gèle tout)
+    if (proxyUp && !loggedOut && !completeOnly) {
+      const still = await prisma.cartoChatBatchItem.count({
+        where: { jobId, status: "running" },
+      });
+      health = {
+        ok: true,
+        loggedIn: true,
+        slots: {
+          total: CARTO_CHAT_BATCH_PARALLEL,
+          busy: still,
+          free: Math.max(0, CARTO_CHAT_BATCH_PARALLEL - still),
+        },
+        jobs: [],
+        error: "health degradé (CDP lent) — ramp continue",
+      };
+      console.warn("[carto-chat-batch] health timeout, ramp continues degraded");
+    } else {
+      const msg = loggedOut
+        ? "Session ChatGPT déconnectée sur Contabo — reconnecte puis le batch reprend"
+        : proxyUp
+          ? "Contabo lent (health CDP) — pause des démarrages, reprise auto"
+          : "Contabo injoignable (timeout) — reconnecte / restart worker puis le batch reprend";
 
-    const runningNow = await prisma.cartoChatBatchItem.findMany({
-      where: { jobId, status: "running" },
-      orderBy: { sortOrder: "asc" },
-      select: { company: true, market: true, sortOrder: true, endMarker: true },
-    });
-    await prisma.cartoChatBatchJob.update({
-      where: { id: jobId },
-      data: {
-        // Soft pause proxy-up : ne pas coller une grosse erreur rouge permanente
-        // completeOnly : ne pas écraser la pause opérateur
-        error: completeOnly
-          ? job.error
-          : proxyUp && !loggedOut
-            ? null
-            : msg,
-        status: completeOnly ? "paused" : "running",
-        currentBrandName:
-          runningNow.length > 0
-            ? runningNow
-                .map(
-                  (r) =>
-                    `${r.company} · ${r.market === "BENELUX" ? "BE" : "FR"}`
-                )
-                .join(" · ")
-            : null,
-      },
-    });
-    await refreshJobCounters(jobId);
-    const latest = await prisma.cartoChatBatchJob.findUnique({
-      where: { id: jobId },
-      select: {
-        status: true,
-        awaitingTriage: true,
-        currentBrandName: true,
-        error: true,
-      },
-    });
-    return {
-      processed: 0,
-      started: 0,
-      done: false,
-      paused: true,
-      status: latest?.status || (completeOnly ? "paused" : "running"),
-      awaitingTriage: latest?.awaitingTriage || 0,
-      currentBrandName: latest?.currentBrandName || null,
-      error: latest?.error || (completeOnly ? job.error : proxyUp ? null : msg),
-      liveContabo: [],
-      runningNow,
-    };
+      const runningNow = await prisma.cartoChatBatchItem.findMany({
+        where: { jobId, status: "running" },
+        orderBy: { sortOrder: "asc" },
+        select: {
+          company: true,
+          market: true,
+          sortOrder: true,
+          endMarker: true,
+        },
+      });
+      await prisma.cartoChatBatchJob.update({
+        where: { id: jobId },
+        data: {
+          error: completeOnly
+            ? job.error
+            : proxyUp && !loggedOut
+              ? null
+              : msg,
+          status: completeOnly ? "paused" : "running",
+          currentBrandName:
+            runningNow.length > 0
+              ? runningNow
+                  .map(
+                    (r) =>
+                      `${r.company} · ${r.market === "BENELUX" ? "BE" : "FR"}`
+                  )
+                  .join(" · ")
+              : null,
+        },
+      });
+      await refreshJobCounters(jobId);
+      const latest = await prisma.cartoChatBatchJob.findUnique({
+        where: { id: jobId },
+        select: {
+          status: true,
+          awaitingTriage: true,
+          currentBrandName: true,
+          error: true,
+        },
+      });
+      return {
+        processed: 0,
+        started: 0,
+        done: false,
+        paused: true,
+        status: latest?.status || (completeOnly ? "paused" : "running"),
+        awaitingTriage: latest?.awaitingTriage || 0,
+        currentBrandName: latest?.currentBrandName || null,
+        error:
+          latest?.error || (completeOnly ? job.error : proxyUp ? null : msg),
+        liveContabo: [],
+        runningNow,
+      };
+    }
   }
 
   // Contabo OK → clear erreur transient, JAMAIS une pause opérateur
@@ -1444,26 +1776,19 @@ async function processCartoChatBatchTickUnlocked(
   ) {
     const failed = await prisma.cartoChatBatchItem.findMany({
       where: { jobId, status: "failed" },
-      select: { id: true, error: true },
+      select: { id: true, error: true, endMarker: true },
       take: 100,
     });
-    const retryIds = failed
-      .filter((f) =>
-        /injoignable|tunnel|timeout|abort|browser has been closed|Target page|context or browser|ECONN|fetch failed|occupé|busy|slots|Session ChatGPT|Contabo|Annulé|fantôme|hors ordre/i.test(
-          String(f.error || "")
-        )
+    const retryables = failed.filter((f) =>
+      /injoignable|tunnel|timeout|abort|browser has been closed|Target page|context or browser|ECONN|fetch failed|occupé|busy|slots|Session ChatGPT|Contabo|Annulé|fantôme|hors ordre/i.test(
+        String(f.error || "")
       )
-      .map((f) => f.id);
-    if (retryIds.length) {
-      await prisma.cartoChatBatchItem.updateMany({
-        where: { id: { in: retryIds } },
-        data: {
-          status: "pending",
-          error: "retry: Contabo OK — reprise file",
-          finishedAt: null,
-          startedAt: null,
-          endMarker: null,
-        },
+    );
+    for (const f of retryables) {
+      await resetItemToPending({
+        id: f.id,
+        error: "retry: Contabo OK — reprise file",
+        clearAnswer: false,
       });
     }
     await prisma.cartoChatBatchJob.update({
@@ -1493,8 +1818,35 @@ async function processCartoChatBatchTickUnlocked(
     ),
   ];
 
+  // Comme solo : d’abord classer ce qui est fini Contabo, ensuite seulement starts
+  const looksReadyToClassify = (item: (typeof running)[number]) => {
+    const j =
+      (health.jobs || []).find((x) => x.endMarker === item.endMarker) || null;
+    const st = String(j?.state || "");
+    const ch = Number(j?.answerChars || 0);
+    if (j?.hasCertifiedAnswer || st === "done") return true;
+    if (st === "error" && ch >= MIN_CHAT_ANSWER_FOR_TRIAGE) return true;
+    if (String(item.chatAnswer || "").length >= MIN_CHAT_ANSWER_FOR_TRIAGE) {
+      return true;
+    }
+    // Gros livrable encore "running" (jeton souvent déjà là) — prioriser
+    if ((st === "running" || st === "queued") && ch >= MIN_CHAT_ANSWER_FOR_TRIAGE) {
+      return true;
+    }
+    return false;
+  };
+
+  const readyFirst = running.filter(looksReadyToClassify);
+  const notReady = running.filter((i) => !looksReadyToClassify(i));
+  const ranked = [...readyFirst, ...notReady];
+
   let processed = 0;
-  for (const item of running) {
+  let unfinishedReady = 0;
+
+  for (const item of ranked) {
+    // Heartbeat lock pendant la structure (1–2 min) — pas de 2e tick parasite
+    batchTickInFlight.set(jobId, Date.now());
+
     if (
       item.startedAt &&
       Date.now() - item.startedAt.getTime() > 45 * 60_000
@@ -1510,36 +1862,39 @@ async function processCartoChatBatchTickUnlocked(
       processed += 1;
       continue;
     }
+
+    const wasReady = looksReadyToClassify(item);
     const outcome = await tryCompleteRunningItem(item, health);
-    if (outcome !== "still_running") processed += 1;
+    if (outcome !== "still_running") {
+      processed += 1;
+    } else if (wasReady) {
+      unfinishedReady += 1;
+    }
   }
 
   const stillRunningItems = await prisma.cartoChatBatchItem.findMany({
     where: { jobId, status: "running" },
-    select: { endMarker: true, startedAt: true, company: true },
+    select: { endMarker: true, startedAt: true, company: true, sortOrder: true },
     orderBy: { sortOrder: "asc" },
   });
   const stillRunning = stillRunningItems.length;
-  const cartoBusyOnVps = (health.jobs || []).filter((j) => {
-    const kind = String(j.kind || "carto").toLowerCase();
-    if (kind === "outreach") return false;
-    return ["queued", "running"].includes(String(j.state || ""));
-  }).length;
-  const cartoBusy = Math.max(
-    stillRunning,
-    cartoBusyOnVps,
-    Number(
-      (health as { cartoRunning?: number }).cartoRunning ??
-        health.runningCount ??
-        0
-    )
-  );
-  const free = Math.max(0, CARTO_CHAT_BATCH_PARALLEL - cartoBusy);
+  // Cap parallèle = nos running DB (ignore orphelins Contabo type CFAB).
+  // Cap slots Contabo = slots.free si dispo.
+  const freeByParallel = Math.max(0, CARTO_CHAT_BATCH_PARALLEL - stillRunning);
+  const freeBySlots =
+    health.slots?.free != null
+      ? Math.max(0, Number(health.slots.free))
+      : freeByParallel;
+  const free = Math.max(0, Math.min(freeByParallel, freeBySlots));
 
-  // 1 start max — jamais en completeOnly (pause / anti-burst)
+  // Solo-like : pas de nouveau start tant qu’un done/certifié n’est pas classé
   let started = 0;
-  if (!completeOnly && free > 0) {
-    started = await startNextPendingItems(jobId, 1);
+  if (!completeOnly && free > 0 && unfinishedReady === 0) {
+    started = await startNextPendingItems(jobId, free);
+  } else if (unfinishedReady > 0) {
+    console.warn(
+      `[carto-chat-batch] ${unfinishedReady} marque(s) prête(s) à classer — pas de nouveau start`
+    );
   }
 
   await refreshJobCounters(jobId);
@@ -1570,17 +1925,23 @@ async function processCartoChatBatchTickUnlocked(
     const certified = Boolean(j?.hasCertifiedAnswer);
     let phase = "Chat…";
     if (st === "queued") phase = "En file";
-    else if (st === "running" || st === "queued") {
+    else if (st === "done" || certified) {
+      phase = "Classification contacts…";
+    } else if (st === "error" && chars >= MIN_CHAT_ANSWER_FOR_TRIAGE) {
+      phase = "Classification contacts…";
+    } else if (
+      (st === "running" || st === "queued") &&
+      chars >= MIN_CHAT_ANSWER_FOR_TRIAGE
+    ) {
+      // Solo-like : gros livrable → on va classer (même si worker pas encore "done")
+      phase = `Classification · ${chars.toLocaleString("fr-FR")} chars`;
+    } else if (st === "running") {
       phase =
         chars > 0
           ? `Analyse · ${chars.toLocaleString("fr-FR")} chars`
           : "Chat…";
-    } else if (st === "done" || certified || (chars >= 8000 && st !== "error")) {
-      phase = "Classification contacts…";
     } else if (!j && r.endMarker) {
-      phase = "Classification contacts…";
-    } else if (st === "error" && chars >= 8000) {
-      phase = "Classification contacts…";
+      phase = "Chat…";
     }
     return {
       ...r,

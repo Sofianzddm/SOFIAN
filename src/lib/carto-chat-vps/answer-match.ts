@@ -96,3 +96,131 @@ export function answerMatchesCompany(
     reason: `Réponse Chat ne mentionne pas « ${company} » — relance Analyse`,
   };
 }
+
+/**
+ * Contabo a parfois capturé le PROMPT collé (pas la réponse assistant).
+ * → structure 0 contact, item coincé en « Classification… ».
+ */
+export function isCartoPromptEcho(answer: string): boolean {
+  const a = String(answer || "");
+  if (a.length < 2000) return false;
+  // Un vrai livrable commence rarement par le system prompt collé
+  const startsAsPrompt = /^Tu es un \*\*Head of Research Influence/i.test(
+    a.trim()
+  );
+  if (!startsAsPrompt) return false;
+  const hits = [
+    /RÈGLE ABSOLUE\s*[—-]\s*3 CIRCUITS OBLIGATOIRES/i,
+    /À la TOUTE FIN de ta réponse/i,
+    /Ce code est UNIQUE à cette recherche/i,
+    /si tu oublies ce code, la cartographie est considérée INCOMPLÈTE/i,
+  ].filter((re) => re.test(a)).length;
+  // Prompt entier renvoyé tel quel (pas un scrap qui ré-affiche le user bubble)
+  return hits >= 3;
+}
+
+/** Extrait la marque déclarée dans le prompt/réponse (« MARQUE À ANALYSER : X »). */
+export function extractDeclaredMarque(answer: string): string | null {
+  const m =
+    answer.match(/MARQUE\s*[ÀA]\s*ANALYSER\s*[:：]\s*([^\n*]+)/i) ||
+    answer.match(/\*\*\s*MARQUE\s*[ÀA]\s*ANALYSER\s*[:：]\s*([^*]+)\*\*/i);
+  const raw = String(m?.[1] || "").replace(/\*+/g, "").trim();
+  return raw || null;
+}
+
+function brandsLooseMatch(a: string, b: string): boolean {
+  const ca = compact(a);
+  const cb = compact(b);
+  if (!ca || !cb) return false;
+  if (ca === cb) return true;
+  if (ca.length >= 5 && cb.includes(ca)) return true;
+  if (cb.length >= 5 && ca.includes(cb)) return true;
+  const ta = companyTokens(a);
+  const tb = new Set(companyTokens(b));
+  if (ta.length && ta.every((t) => tb.has(t))) return true;
+  return false;
+}
+
+/**
+ * Extrait la marque du titre livrable :
+ * « CARTOGRAPHIE … — RAY-BAN France » / « Cartographie Influence — Première Vision »
+ * Le titre = seule vérité. Pas de comptage de mentions (Accor cité dans Gertrude ≠ contamination).
+ */
+export function extractCartoTitleBrand(answer: string): string | null {
+  const head = String(answer || "").slice(0, 1500);
+  const patterns = [
+    // em/en dash avec espaces
+    /CARTOGRAPHIE[^.\n]{0,120}?\s+[—–]\s*([^\n—–]{2,80})/i,
+    // ASCII hyphen / sans espace autour du tiret long
+    /CARTOGRAPHIE[^.\n]{0,120}?[—–\-]\s*([A-ZÀÂÄÉÈÊËÏÎÔÙÛÜÇ][^\n]{1,80})/i,
+  ];
+  for (const re of patterns) {
+    const m = head.match(re);
+    if (!m?.[1]) continue;
+    let raw = m[1]
+      .replace(/\*+/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    // Coupe le bruit collé : « PREMIÈRE VISION FRANCEGlow Up » → avant Glow/Agency/Date
+    raw = raw
+      .split(
+        /\b(?:Glow\s*Up|Agency|Research|Date|Périmètre|Perimetre|Business)\b/i
+      )[0]
+      .replace(/\s*(?:FRANCE|FR|BENELUX|BE|Belgique)\s*$/i, "")
+      .trim();
+    if (raw.length >= 2) return raw;
+  }
+  return null;
+}
+
+/**
+ * Gate anti-mélange : le TITRE du livrable décide.
+ * Rayban titré « Première Vision » → reject. Point.
+ * On ne compte PAS les mentions d’autres marques dans le corps
+ * (une carto peut citer Accor / agences / clients sans être « contaminée »).
+ */
+export function answerBelongsToCompany(
+  answer: string,
+  company: string,
+  _opts?: { siblingBrands?: string[] }
+): { ok: true } | { ok: false; reason: string } {
+  if (isCartoPromptEcho(answer)) {
+    return {
+      ok: false,
+      reason: "Réponse = prompt collé (pas le livrable Chat) — relance",
+    };
+  }
+
+  // Chrome UI scrapé (pas un livrable) → reject
+  if (
+    /^Skip to content/i.test(answer.trim()) ||
+    /\bHome\s+Space\s+Scheduled\s+Plugins\b/i.test(answer.slice(0, 400))
+  ) {
+    return {
+      ok: false,
+      reason: "Capture écran ChatGPT (pas le livrable) — relance",
+    };
+  }
+
+  const title = extractCartoTitleBrand(answer);
+  if (title && !brandsLooseMatch(company, title)) {
+    return {
+      ok: false,
+      reason: `Réponse titrée « ${title} » (attendu « ${company} ») — autre marque`,
+    };
+  }
+
+  const declared = extractDeclaredMarque(answer);
+  if (declared && !brandsLooseMatch(company, declared)) {
+    return {
+      ok: false,
+      reason: `Réponse pour « ${declared} » (attendu « ${company} ») — autre marque`,
+    };
+  }
+
+  // Titre OK (ou absent) → la marque demandée doit quand même apparaître
+  const base = answerMatchesCompany(answer, company);
+  if (!base.ok) return base;
+
+  return { ok: true };
+}

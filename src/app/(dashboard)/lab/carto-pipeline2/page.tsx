@@ -17,10 +17,6 @@ import {
 import { isCartoChatVpsJob } from "@/lib/carto-chat-vps/job-kind";
 import type { CartoChatVpsPreviewResult } from "@/lib/carto-chat-vps/types";
 import { BrandEnrichPanel } from "@/components/enrichissement/BrandEnrichPanel";
-import {
-  CartoChatBatchPanel,
-  type CartoChatBatchEnrichOpen,
-} from "@/components/lab/CartoChatBatchPanel";
 import { portfolioDisplayName } from "@/lib/marque-portfolio";
 
 type ContactCouche = "marque" | "agence" | "autre";
@@ -96,10 +92,6 @@ export default function CartoAiPipelineChatLabPage() {
   >([]);
   /** Dernier jeton lancé via Analyse — pour « Analyser l’écran » ciblé. */
   const [lastEndMarker, setLastEndMarker] = useState<string | null>(null);
-  /** Item batch ouvert dans le classement (marqué committed après commit lab). */
-  const [batchTriageItemId, setBatchTriageItemId] = useState<string | null>(
-    null
-  );
   const [preview, setPreview] = useState<CartoChatVpsPreviewResult | null>(
     null
   );
@@ -262,141 +254,6 @@ export default function CartoAiPipelineChatLabPage() {
       next[String(i)] = true;
     });
     setSelected(next);
-  }
-
-  function normFicheName(s: string) {
-    return s
-      .toLowerCase()
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9]+/g, " ")
-      .trim();
-  }
-
-  /** Résout une fiche CRM existante (id batch ou match exact / proche sur le nom). */
-  async function resolveExistingFiche(opts: {
-    company: string;
-    market: FicheMarket;
-    marqueId?: string | null;
-  }): Promise<{ id: string; nom: string } | null> {
-    const company = opts.company.trim();
-    if (!company) return null;
-
-    if (opts.marqueId && opts.market !== "BENELUX") {
-      try {
-        const res = await fetch(
-          `/api/marques/search?q=${encodeURIComponent(company)}`
-        );
-        const data = await res.json().catch(() => ({}));
-        const hits = Array.isArray(data.marques)
-          ? (data.marques as MarqueHit[])
-          : [];
-        const byId = hits.find((h) => h.id === opts.marqueId);
-        if (byId) return { id: byId.id, nom: byId.nom };
-        // id connu en batch même s’il n’est pas dans le top search
-        return { id: opts.marqueId, nom: company };
-      } catch {
-        return { id: opts.marqueId, nom: company };
-      }
-    }
-
-    try {
-      if (opts.market === "BENELUX") {
-        const res = await fetch(
-          `/api/benelux-outreach/companies?q=${encodeURIComponent(company)}`
-        );
-        const data = await res.json().catch(() => ({}));
-        const companies = Array.isArray(data.companies) ? data.companies : [];
-        const want = normFicheName(company);
-        const exact = companies.find(
-          (c: { nom?: string }) => normFicheName(String(c.nom || "")) === want
-        );
-        const hit = exact || companies[0];
-        if (hit?.id) return { id: hit.id, nom: hit.nom || company };
-        return null;
-      }
-      const res = await fetch(
-        `/api/marques/search?q=${encodeURIComponent(company)}`
-      );
-      const data = await res.json().catch(() => ({}));
-      const hits = Array.isArray(data.marques)
-        ? (data.marques as MarqueHit[])
-        : [];
-      const want = normFicheName(company);
-      const exact = hits.find((h) => normFicheName(h.nom) === want);
-      const hit = exact || hits[0];
-      if (hit) return { id: hit.id, nom: hit.nom };
-    } catch {
-      /* ignore */
-    }
-    return null;
-  }
-
-  /** Batch prêt → même UI classement que après Analyse. */
-  async function openBatchEnrichment(payload: CartoChatBatchEnrichOpen) {
-    const market: FicheMarket =
-      payload.market === "BENELUX" ? "BENELUX" : "FR";
-    setError(null);
-    setCommitting(false); // débloque un éventuel « Enregistrement… » coincé
-    setBatchTriageItemId(payload.itemId);
-    setCompany(payload.company);
-    setDomain(payload.domain || "");
-    setLanguage(payload.language);
-    setFicheMarket(market);
-    setFicheQuery(payload.company);
-    setMarqueHits([]);
-    setCommitResult(null);
-    setBeCommitResult(null);
-    setPipelinePhase(market === "BENELUX" ? "carto_be" : "carto_fr");
-    applyPreview({
-      company: payload.company,
-      domain: payload.domain,
-      language: payload.language,
-      mode: "vps",
-      chatAnswer: payload.chatAnswer,
-      contacts: payload.contacts,
-      agencies: payload.agencies,
-      meta: {
-        model: "carto-chat-batch",
-        usedWebSearch: true,
-        elapsedMs: 0,
-      },
-    });
-
-    // Pré-remplit avec id batch, puis confirme / complète via search CRM
-    if (payload.marqueId) {
-      setMarqueId(payload.marqueId);
-      setMarqueNom(payload.company);
-      setCreatingFiche(false);
-    } else {
-      setMarqueId(null);
-      setMarqueNom(null);
-      setCreatingFiche(false);
-    }
-
-    const resolved = await resolveExistingFiche({
-      company: payload.company,
-      market,
-      marqueId: payload.marqueId,
-    });
-    if (resolved) {
-      setMarqueId(resolved.id);
-      setMarqueNom(resolved.nom);
-      setFicheQuery(resolved.nom);
-      setCreatingFiche(false);
-      setMarqueHits([]);
-    } else if (!payload.marqueId) {
-      // Pas de fiche → propose création (find-or-create au commit)
-      setCreatingFiche(true);
-      setMarqueNom(payload.company);
-      setMarqueId(null);
-    }
-
-    requestAnimationFrame(() => {
-      document
-        .getElementById("carto-batch-classement")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-    });
   }
 
   /** Libellés UI sans « ChatGPT » / « IA » / « OpenAI ». */
@@ -584,7 +441,7 @@ export default function CartoAiPipelineChatLabPage() {
                     kind: j.kind,
                   })
               )
-              .slice(0, 8)
+              .slice(0, 15)
               .map((j) => ({
                 endMarker: String(j.endMarker || ""),
                 companyHint: String(
@@ -836,21 +693,6 @@ export default function CartoAiPipelineChatLabPage() {
             ? "BOTH"
             : "FR";
 
-      // Si pas d’id mais nom connu → rattache la fiche existante (évite faux « créer »)
-      let resolvedMarqueId = commitMarqueId;
-      if (!resolvedMarqueId && !frBeContinuation && targetName) {
-        const found = await resolveExistingFiche({
-          company: targetName,
-          market: commitMarket === "BOTH" ? "FR" : commitMarket,
-        });
-        if (found) {
-          resolvedMarqueId = found.id;
-          setMarqueId(found.id);
-          setMarqueNom(found.nom);
-          setCreatingFiche(false);
-        }
-      }
-
       const res = await fetch("/api/lab/carto-pipeline/commit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -858,9 +700,9 @@ export default function CartoAiPipelineChatLabPage() {
           company: targetName,
           // Pas d’id → find-or-create côté serveur (création)
           marqueId:
-            creatingFiche && !frBeContinuation && !resolvedMarqueId
+            creatingFiche && !frBeContinuation
               ? undefined
-              : resolvedMarqueId || undefined,
+              : commitMarqueId || undefined,
           domain: preview.domain || domain.trim() || undefined,
           language,
           market: commitMarket,
@@ -869,9 +711,8 @@ export default function CartoAiPipelineChatLabPage() {
           // Mirroir contacts uniquement si l’utilisateur a choisi FR+BE.
           mirrorBeContacts: commitMarket === "BOTH" ? true : undefined,
         }),
-        signal: AbortSignal.timeout(280_000),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Échec enregistrement");
       const result = data as CommitResult;
       if (frBeContinuation || commitMarket === "BENELUX") {
@@ -898,23 +739,6 @@ export default function CartoAiPipelineChatLabPage() {
         setCommitResult(result);
         setBeCommitResult(null);
         setPipelinePhase("enrich_fr");
-      }
-
-      // Batch : marque l’item comme traité (le commit lab a déjà écrit la fiche)
-      if (batchTriageItemId) {
-        const itemId = batchTriageItemId;
-        setBatchTriageItemId(null);
-        void fetch(
-          `/api/lab/carto-pipeline2/batch-jobs/items/${itemId}/mark-committed`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              marqueId: result.marqueId,
-              marqueIdBe: result.marqueIdBe,
-            }),
-          }
-        ).catch(() => null);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur");
@@ -1405,16 +1229,7 @@ export default function CartoAiPipelineChatLabPage() {
         ) : null}
       </div>
 
-      {!isFrBeBeneluxPass ? (
-        <CartoChatBatchPanel
-          onOpenEnrichment={(p) => void openBatchEnrichment(p)}
-        />
-      ) : null}
-
-      <div
-        id="carto-batch-classement"
-        className="space-y-3 rounded-xl border border-gray-200 bg-white p-4"
-      >
+      <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4">
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="block text-sm sm:col-span-1">
             <span className="mb-1 block text-gray-700">Marque</span>
@@ -1498,7 +1313,7 @@ export default function CartoAiPipelineChatLabPage() {
             onClick={runPreview}
             disabled={!company.trim()}
             className="rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-            title="Tu peux lancer une autre marque pendant qu’une analyse tourne (max 5)"
+            title="Tu peux lancer plusieurs marques en parallèle (max 15)"
           >
             {loading
               ? loadingHint || "Analyse en cours"
@@ -1520,13 +1335,13 @@ export default function CartoAiPipelineChatLabPage() {
           ["queued", "running"].includes(r.state)
         ) && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-            <div className="font-medium">Runs carto en cours (max 5)</div>
+            <div className="font-medium">Runs carto en cours (max 15)</div>
             <ul className="mt-1 space-y-0.5">
               {vpsRuns
                 .filter((r) =>
                   ["queued", "running", "done", "error"].includes(r.state)
                 )
-                .slice(0, 5)
+                .slice(0, 15)
                 .map((r) => (
                   <li key={r.endMarker || r.companyHint}>
                     <span className="font-medium">

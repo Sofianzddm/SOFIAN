@@ -1216,7 +1216,7 @@ export default function CannesPartenairesCartoPage() {
             onClick={runPreview}
             disabled={!company.trim()}
             className="rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-            title="Tu peux lancer une autre marque pendant qu’une analyse tourne (max 5)"
+            title="Tu peux lancer plusieurs marques en parallèle (max 15)"
           >
             {loading ? loadingHint || "Analyse en cours" : "Analyse"}
           </button>
@@ -1234,13 +1234,13 @@ export default function CannesPartenairesCartoPage() {
           ["queued", "running"].includes(r.state)
         ) && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-            <div className="font-medium">Runs carto en cours (max 5)</div>
+            <div className="font-medium">Runs carto en cours (max 15)</div>
             <ul className="mt-1 space-y-0.5">
               {vpsRuns
                 .filter((r) =>
                   ["queued", "running", "done", "error"].includes(r.state)
                 )
-                .slice(0, 5)
+                .slice(0, 15)
                 .map((r) => (
                   <li key={r.endMarker || r.companyHint}>
                     <span className="font-medium">

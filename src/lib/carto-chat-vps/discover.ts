@@ -9,7 +9,10 @@
  */
 
 import { gatherInfluenceGrounding } from "@/lib/carto-ai/exa-grounding";
-import { answerMatchesCompany } from "@/lib/carto-chat-vps/answer-match";
+import {
+  answerBelongsToCompany,
+  answerMatchesCompany,
+} from "@/lib/carto-chat-vps/answer-match";
 import {
   CARTO_CHAT_RESEARCH_PROMPT,
   type CartoChatMarket,
@@ -405,7 +408,7 @@ export async function runChatReadScreen(opts: {
     );
   }
   const answer = stripEndMarker(raw, expected);
-  const match = answerMatchesCompany(answer, company);
+  const match = answerBelongsToCompany(answer, company);
   if (!match.ok) {
     throw new Error(match.reason);
   }
@@ -446,6 +449,9 @@ export async function runChatPaste(opts: {
   if (chatAnswer.length < 40) throw new Error("Colle une réponse Chat plus longue");
   const market: CartoChatMarket =
     opts.market === "BENELUX" ? "BENELUX" : "FR";
+
+  const belong = answerBelongsToCompany(chatAnswer, company);
+  if (!belong.ok) throw new Error(belong.reason);
 
   const structured = await structureChatAnswer({
     company,

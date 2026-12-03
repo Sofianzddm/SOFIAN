@@ -103,7 +103,12 @@ function pickBestJobId(jobs: BatchJobSummary[]): string | null {
   return running?.id || jobs[0]?.id || null;
 }
 
-type BatchTab = "lancer" | "trier" | "suivi";
+const BATCH_LANES = 5;
+type BatchTab = "lancer" | "trier" | "file0" | "file1" | "file2" | "file3" | "file4";
+
+function itemLane(sortOrder: number): number {
+  return ((Number(sortOrder) || 0) % BATCH_LANES + BATCH_LANES) % BATCH_LANES;
+}
 
 export function CartoChatBatchPanel({
   onOpenEnrichment,
@@ -169,35 +174,16 @@ export function CartoChatBatchPanel({
   useEffect(() => {
     void (async () => {
       try {
-        const [list, items] = await Promise.all([loadJobs(), loadTriage()]);
+        const list = await loadJobs();
+        await loadTriage();
         const best = pickBestJobId(list);
         if (best) setActiveId((prev) => prev || best);
-        if (items.length > 0) setTab("trier");
+        // Pas de bascule auto vers « À trier » — uniquement clic user
       } catch (e) {
         setError(e instanceof Error ? e.message : "Erreur");
       }
     })();
   }, [loadJobs, loadTriage]);
-
-  // Si un autre job a des items à trier et l’actif n’en a pas → bascule auto
-  useEffect(() => {
-    if (!jobs.length) return;
-    const active = jobs.find((j) => j.id === activeId);
-    if (active && active.awaitingTriage > 0) return;
-    const better = pickBestJobId(jobs);
-    if (
-      better &&
-      better !== activeId &&
-      (jobs.find((j) => j.id === better)?.awaitingTriage || 0) > 0
-    ) {
-      setActiveId(better);
-    }
-  }, [jobs, activeId]);
-
-  // Dès qu’il y a des drafts → onglet À trier
-  useEffect(() => {
-    if (triageItems.length > 0) setTab("trier");
-  }, [triageItems.length]);
 
   // Affichage : poll GET fréquent. Process Contabo : plus rare (anti-spam).
   useEffect(() => {
@@ -262,10 +248,22 @@ export function CartoChatBatchPanel({
         if (opsPause && !stillRunning && fromDb.length === 0) {
           return;
         }
-        const delay = opsPause ? 12_000 : data.paused ? 20_000 : 12_000;
+        // Comme pipeline indiv (poll ~2s) : dès qu’un Chat a des chars / est ready, re-tick vite
+        const anyHot = fromDb.some(
+          (r) =>
+            Number(r.answerChars || 0) >= 8000 ||
+            /classif|done|certif/i.test(String(r.phase || ""))
+        );
+        const delay = opsPause
+          ? 8_000
+          : data.paused
+            ? 15_000
+            : anyHot
+              ? 3_000
+              : 5_000;
         if (!stop) procTimer = setTimeout(() => void runProcess(), delay);
       } catch {
-        if (!stop) procTimer = setTimeout(() => void runProcess(), 20_000);
+        if (!stop) procTimer = setTimeout(() => void runProcess(), 10_000);
       }
     };
 
@@ -425,90 +423,113 @@ export function CartoChatBatchPanel({
     return [...detail.items].sort((a, b) => a.sortOrder - b.sortOrder);
   }, [detail]);
 
-  const itemCounts = useMemo(() => {
-    const c = {
-      pending: 0,
-      running: 0,
-      awaiting_triage: 0,
-      committed: 0,
-      failed: 0,
-      rejected: 0,
-      other: 0,
-    };
-    for (const i of detail?.items || []) {
-      if (i.status in c) {
-        c[i.status as keyof typeof c] += 1;
-      } else {
-        c.other += 1;
-      }
+  const laneItems = useMemo(() => {
+    const lanes: BatchItem[][] = Array.from({ length: BATCH_LANES }, () => []);
+    for (const i of sortedItems) {
+      lanes[itemLane(i.sortOrder)].push(i);
     }
-    return c;
-  }, [detail]);
+    return lanes;
+  }, [sortedItems]);
+
+  const activeFileLane = tab.startsWith("file")
+    ? Number(tab.replace("file", ""))
+    : null;
 
   const filteredSuiviItems = useMemo(() => {
-    if (suiviFilter === "all") return sortedItems;
-    return sortedItems.filter((i) => i.status === suiviFilter);
-  }, [sortedItems, suiviFilter]);
+    const base =
+      activeFileLane == null
+        ? sortedItems
+        : laneItems[activeFileLane] || [];
+    if (suiviFilter === "all") return base;
+    return base.filter((i) => i.status === suiviFilter);
+  }, [sortedItems, laneItems, activeFileLane, suiviFilter]);
 
   const activeSummary =
     jobs.find((j) => j.id === activeId) ||
     jobs.find((j) => ["pending", "running"].includes(j.status)) ||
     null;
 
-  const progressDone = activeSummary
-    ? activeSummary.completed + activeSummary.failed
-    : 0;
-  const progressTotal = activeSummary?.totalItems || 0;
-  const progressPct =
-    progressTotal > 0
-      ? Math.min(100, Math.round((progressDone / progressTotal) * 100))
-      : 0;
-
   const triageCount = Math.max(
     triageItems.length,
     jobs.reduce((n, j) => n + (j.awaitingTriage || 0), 0)
   );
 
+  function laneStats(lane: number) {
+    const items = laneItems[lane] || [];
+    const done = items.filter((i) =>
+      ["committed", "failed", "rejected"].includes(i.status)
+    ).length;
+    const running = items.filter((i) => i.status === "running").length;
+    const pending = items.filter((i) => i.status === "pending").length;
+    const triage = items.filter((i) => i.status === "awaiting_triage").length;
+    return { total: items.length, done, running, pending, triage };
+  }
+
   return (
     <div className="space-y-4 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
-          Batch Chat · max 5 en parallèle
+          Batch Chat · 5 onglets Contabo
         </p>
         <p className="mt-0.5 text-sm text-gray-800">
-          Contabo traite la file → brouillon en base → onglet À trier →
-          classement + enrichissement comme d’habitude.
+          Enrichissement découpé en 5 files (1 marque à la fois par onglet) →
+          classé → enregistré → suivante de la même file.
         </p>
       </div>
 
       <div className="flex flex-wrap gap-1 border-b border-indigo-200 pb-px">
-        {(
-          [
-            ["lancer", "Lancer"],
-            ["trier", `À trier${triageCount > 0 ? ` (${triageCount})` : ""}`],
-            [
-              "suivi",
-              progressTotal > 0
-                ? `Suivi (${progressDone}/${progressTotal})`
-                : "Suivi",
-            ],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id)}
-            className={`rounded-t-lg px-3 py-2 text-sm font-medium ${
-              tab === id
-                ? id === "trier"
-                  ? "bg-amber-100 text-amber-950 ring-1 ring-amber-300"
-                  : "bg-white text-gray-900 ring-1 ring-indigo-300"
-                : "text-gray-600 hover:bg-white/70"
-            }`}
-          >
-            {label}
-          </button>
-        ))}
+        <button
+          type="button"
+          onClick={() => setTab("lancer")}
+          className={`rounded-t-lg px-3 py-2 text-sm font-medium ${
+            tab === "lancer"
+              ? "bg-white text-gray-900 ring-1 ring-indigo-300"
+              : "text-gray-600 hover:bg-white/70"
+          }`}
+        >
+          Lancer
+        </button>
+        {Array.from({ length: BATCH_LANES }, (_, lane) => {
+          const st = laneStats(lane);
+          const id = `file${lane}` as BatchTab;
+          const label =
+            st.total > 0
+              ? `Onglet ${lane + 1} (${st.done}/${st.total})`
+              : `Onglet ${lane + 1}`;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => {
+                setTab(id);
+                setSuiviFilter("all");
+              }}
+              className={`rounded-t-lg px-3 py-2 text-sm font-medium ${
+                tab === id
+                  ? "bg-white text-gray-900 ring-1 ring-indigo-300"
+                  : st.running > 0
+                    ? "text-sky-800 hover:bg-sky-50/80"
+                    : "text-gray-600 hover:bg-white/70"
+              }`}
+            >
+              {label}
+              {st.running > 0 ? (
+                <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-sky-500" />
+              ) : null}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setTab("trier")}
+          className={`rounded-t-lg px-3 py-2 text-sm font-medium ${
+            tab === "trier"
+              ? "bg-amber-100 text-amber-950 ring-1 ring-amber-300"
+              : "text-gray-600 hover:bg-white/70"
+          }`}
+        >
+          {`À trier${triageCount > 0 ? ` (${triageCount})` : ""}`}
+        </button>
       </div>
 
       {error && (
@@ -652,13 +673,7 @@ export function CartoChatBatchPanel({
           {activeSummary &&
             ["pending", "running"].includes(activeSummary.status) && (
               <p className="text-xs text-indigo-900">
-                En cours : {activeSummary.currentBrandName || "démarrage…"} —
-                pool{" "}
-                {Math.min(
-                  5,
-                  activeSummary.totalItems - activeSummary.completed
-                )}{" "}
-                slot(s).
+                En cours · 5 onglets (1 marque / onglet). Suivi → Onglet 1…5.
                 {triageCount > 0 ? (
                   <>
                     {" "}
@@ -676,143 +691,171 @@ export function CartoChatBatchPanel({
         </div>
       )}
 
-      {tab === "suivi" && (
+      {activeFileLane != null && (
         <div className="space-y-3">
-          {jobs.length === 0 ? (
-            <p className="text-sm text-gray-600">Aucun job batch pour l’instant.</p>
+          {jobs.length === 0 || !detail ? (
+            <p className="text-sm text-gray-600">
+              Aucun job — importe une liste dans{" "}
+              <button
+                type="button"
+                className="font-semibold text-indigo-800 underline"
+                onClick={() => setTab("lancer")}
+              >
+                Lancer
+              </button>
+              . L’enrichissement sera découpé en 5 files (marque #1 → onglet
+              1, #2 → onglet 2, …).
+            </p>
           ) : (
             <>
-              {activeSummary && (
-                <div className="rounded-xl border border-indigo-200 bg-white p-3 shadow-sm">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <p className="text-sm font-semibold text-gray-900">
-                      {statusLabel(activeSummary.status)}
-                      {activeSummary.error ? (
-                        <span className="ml-2 text-xs font-normal text-red-600">
-                          {activeSummary.error.slice(0, 120)}
+              {(() => {
+                const st = laneStats(activeFileLane);
+                const laneLive = (
+                  liveRunning.length
+                    ? liveRunning
+                    : (detail.items || [])
+                        .filter((i) => i.status === "running")
+                        .map((i) => ({
+                          company: i.company,
+                          market: i.market,
+                          sortOrder: i.sortOrder,
+                          phase: undefined as string | undefined,
+                          answerChars: undefined as number | undefined,
+                        }))
+                ).filter((i) =>
+                  typeof i.sortOrder === "number"
+                    ? itemLane(i.sortOrder) === activeFileLane
+                    : false
+                );
+                const lanePending = (laneItems[activeFileLane] || []).filter(
+                  (i) => i.status === "pending"
+                );
+                return (
+                  <div className="rounded-xl border border-indigo-200 bg-white p-3 shadow-sm">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <p className="text-sm font-semibold text-gray-900">
+                        Onglet {activeFileLane + 1}
+                        <span className="ml-2 text-xs font-normal text-gray-500">
+                          1 marque à la fois · file {activeFileLane + 1}/5
                         </span>
-                      ) : null}
-                    </p>
-                    <p className="text-xs tabular-nums text-gray-500">
-                      {progressDone}/{progressTotal} traités · {progressPct}%
-                    </p>
-                  </div>
-                  <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-indigo-100">
-                    <div
-                      className="h-full rounded-full bg-indigo-600 transition-[width] duration-500"
-                      style={{ width: `${progressPct}%` }}
-                    />
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
-                    {(
-                      [
-                        ["running", itemCounts.running, "Chat…", "text-sky-800 bg-sky-50"],
-                        ["pending", itemCounts.pending, "en file", "text-gray-700 bg-gray-50"],
-                        [
-                          "awaiting_triage",
-                          itemCounts.awaiting_triage || activeSummary.awaitingTriage,
-                          "à trier",
-                          "text-amber-900 bg-amber-50",
-                        ],
-                        [
-                          "committed",
-                          itemCounts.committed,
-                          "enregistré",
-                          "text-emerald-800 bg-emerald-50",
-                        ],
-                        [
-                          "failed",
-                          itemCounts.failed,
-                          "échecs",
-                          "text-red-800 bg-red-50",
-                        ],
-                      ] as const
-                    ).map(([key, n, label, cls]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() =>
-                          setSuiviFilter((f) => (f === key ? "all" : key))
-                        }
-                        className={`rounded-lg px-2 py-1.5 text-left ${cls} ${
-                          suiviFilter === key ? "ring-2 ring-indigo-400" : ""
-                        }`}
-                      >
-                        <div className="text-lg font-semibold tabular-nums leading-none">
-                          {n}
-                        </div>
-                        <div className="mt-0.5 text-[11px] opacity-80">{label}</div>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50/80 px-3 py-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-800">
-                      En cours maintenant (
-                      {Math.max(liveRunning.length, itemCounts.running)}/5)
-                    </p>
-                    {liveRunning.length === 0 && itemCounts.running === 0 ? (
-                      <p className="mt-1 text-sm text-sky-800/80">
-                        Aucun Chat actif — prochain en file ci-dessous.
                       </p>
-                    ) : (
-                      <ul className="mt-1 space-y-0.5 text-sm text-sky-950">
-                        {(liveRunning.length
-                          ? liveRunning
-                          : (detail?.items || [])
-                              .filter((i) => i.status === "running")
-                              .map((i) => ({
-                                company: i.company,
-                                market: i.market,
-                                sortOrder: i.sortOrder,
-                              }))
-                        ).map((i, idx) => (
-                          <li
-                            key={`${i.company}-${i.sortOrder ?? idx}`}
-                            className="font-medium"
-                          >
-                            {typeof i.sortOrder === "number" ? (
-                              <span className="mr-1 tabular-nums text-[11px] text-sky-600">
-                                {i.sortOrder + 1}.
-                              </span>
-                            ) : null}
-                            {i.company}{" "}
-                            {i.market ? (
-                              <span className="font-normal text-sky-700">
-                                · {marketLabel(i.market)}
-                              </span>
-                            ) : null}
-                            {"phase" in i && i.phase ? (
-                              <span className="font-normal text-sky-800">
-                                {" "}
-                                · {i.phase}
-                              </span>
-                            ) : "answerChars" in i &&
-                              typeof i.answerChars === "number" &&
-                              i.answerChars > 0 ? (
-                              <span className="font-normal tabular-nums text-sky-800">
-                                {" "}
-                                · Analyse ·{" "}
-                                {i.answerChars.toLocaleString("fr-FR")} chars
-                              </span>
-                            ) : (
-                              <span className="font-normal text-sky-700">
-                                {" "}
-                                · Chat…
-                              </span>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                    {/* Prochaine file (ordre réel) */}
-                    <p className="mt-2 text-[11px] font-semibold uppercase tracking-wide text-gray-600">
-                      Prochaine file
-                    </p>
-                    <ul className="mt-0.5 space-y-0.5 text-sm text-gray-800">
-                      {(detail?.items || [])
-                        .filter((i) => i.status === "pending")
-                        .slice(0, 5)
-                        .map((i) => (
+                      <p className="text-xs tabular-nums text-gray-500">
+                        {st.done}/{st.total} traités
+                        {st.total > 0
+                          ? ` · ${Math.round((st.done / st.total) * 100)}%`
+                          : ""}
+                      </p>
+                    </div>
+                    <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-indigo-100">
+                      <div
+                        className="h-full rounded-full bg-indigo-600 transition-[width] duration-500"
+                        style={{
+                          width: `${
+                            st.total > 0
+                              ? Math.min(
+                                  100,
+                                  Math.round((st.done / st.total) * 100)
+                                )
+                              : 0
+                          }%`,
+                        }}
+                      />
+                    </div>
+                    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {(
+                        [
+                          ["running", st.running, "Chat…", "text-sky-800 bg-sky-50"],
+                          ["pending", st.pending, "en file", "text-gray-700 bg-gray-50"],
+                          [
+                            "awaiting_triage",
+                            st.triage,
+                            "à trier",
+                            "text-amber-900 bg-amber-50",
+                          ],
+                          [
+                            "committed",
+                            (laneItems[activeFileLane] || []).filter(
+                              (i) => i.status === "committed"
+                            ).length,
+                            "enregistré",
+                            "text-emerald-800 bg-emerald-50",
+                          ],
+                        ] as const
+                      ).map(([key, n, label, cls]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() =>
+                            setSuiviFilter((f) => (f === key ? "all" : key))
+                          }
+                          className={`rounded-lg px-2 py-1.5 text-left ${cls} ${
+                            suiviFilter === key ? "ring-2 ring-indigo-400" : ""
+                          }`}
+                        >
+                          <div className="text-lg font-semibold tabular-nums leading-none">
+                            {n}
+                          </div>
+                          <div className="mt-0.5 text-[11px] opacity-80">
+                            {label}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50/80 px-3 py-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-800">
+                        En cours sur cet onglet
+                      </p>
+                      {laneLive.length === 0 ? (
+                        <p className="mt-1 text-sm text-sky-800/80">
+                          Aucun Chat actif — prochaine marque ci-dessous.
+                        </p>
+                      ) : (
+                        <ul className="mt-1 space-y-0.5 text-sm text-sky-950">
+                          {laneLive.map((i, idx) => (
+                            <li
+                              key={`${i.company}-${i.sortOrder ?? idx}`}
+                              className="font-medium"
+                            >
+                              {typeof i.sortOrder === "number" ? (
+                                <span className="mr-1 tabular-nums text-[11px] text-sky-600">
+                                  {i.sortOrder + 1}.
+                                </span>
+                              ) : null}
+                              {i.company}
+                              {i.market ? (
+                                <span className="font-normal text-sky-700">
+                                  {" "}
+                                  · {marketLabel(i.market)}
+                                </span>
+                              ) : null}
+                              {i.phase ? (
+                                <span className="font-normal text-sky-800">
+                                  {" "}
+                                  · {i.phase}
+                                </span>
+                              ) : typeof i.answerChars === "number" &&
+                                i.answerChars > 0 ? (
+                                <span className="font-normal tabular-nums text-sky-800">
+                                  {" "}
+                                  · Analyse ·{" "}
+                                  {i.answerChars.toLocaleString("fr-FR")} chars
+                                </span>
+                              ) : (
+                                <span className="font-normal text-sky-700">
+                                  {" "}
+                                  · Chat…
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      <p className="mt-2 text-[11px] font-semibold uppercase tracking-wide text-gray-600">
+                        Suite de cette file
+                      </p>
+                      <ul className="mt-0.5 space-y-0.5 text-sm text-gray-800">
+                        {lanePending.slice(0, 8).map((i) => (
                           <li key={i.id}>
                             <span className="mr-1 tabular-nums text-[11px] text-gray-400">
                               {i.sortOrder + 1}.
@@ -823,60 +866,32 @@ export function CartoChatBatchPanel({
                             </span>
                           </li>
                         ))}
-                    </ul>
+                        {lanePending.length === 0 ? (
+                          <li className="text-gray-500">File vide.</li>
+                        ) : null}
+                      </ul>
+                    </div>
+
+                    {st.triage > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setTab("trier")}
+                        className="mt-2 text-sm font-semibold text-amber-800 underline"
+                      >
+                        {st.triage} de cet onglet → À trier
+                      </button>
+                    )}
                   </div>
-                  {triageCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setTab("trier")}
-                      className="mt-2 text-sm font-semibold text-amber-800 underline"
-                    >
-                      {triageCount} marque(s) prête(s) → À trier
-                    </button>
-                  )}
-                </div>
-              )}
+                );
+              })()}
 
-              <ul className="space-y-1 text-sm">
-                {jobs.slice(0, 8).map((j) => (
-                  <li key={j.id}>
-                    <button
-                      type="button"
-                      onClick={() => setActiveId(j.id)}
-                      className={`w-full rounded-lg border px-3 py-2 text-left ${
-                        activeId === j.id
-                          ? "border-indigo-400 bg-white ring-1 ring-indigo-300"
-                          : j.awaitingTriage > 0
-                            ? "border-amber-300 bg-amber-50/80 hover:bg-amber-50"
-                            : "border-gray-200 bg-white/70 hover:bg-white"
-                      }`}
-                    >
-                      <span className="font-medium">{statusLabel(j.status)}</span>
-                      {" · "}
-                      {j.completed + j.failed}/{j.totalItems}
-                      {j.awaitingTriage > 0 ? (
-                        <span className="font-semibold text-amber-800">
-                          {` · ${j.awaitingTriage} à trier`}
-                        </span>
-                      ) : null}
-                      {j.failed > 0 ? ` · ${j.failed} échec` : ""}
-                      {j.currentBrandName ? (
-                        <span className="block truncate text-xs text-gray-500">
-                          {j.currentBrandName}
-                        </span>
-                      ) : null}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-
-              {detail && sortedItems.length > 0 && (
+              {filteredSuiviItems.length > 0 && (
                 <div className="rounded-lg border border-gray-200 bg-white/80">
                   <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 px-3 py-2">
                     <p className="text-xs font-semibold text-gray-700">
-                      File ({filteredSuiviItems.length}
-                      {suiviFilter !== "all" ? ` · filtre` : ""}/
-                      {detail.items.length})
+                      Marques onglet {activeFileLane + 1} (
+                      {filteredSuiviItems.length}
+                      {suiviFilter !== "all" ? " · filtre" : ""})
                     </p>
                     {suiviFilter !== "all" && (
                       <button

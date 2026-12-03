@@ -25,13 +25,13 @@ const queue = [];
 const running = new Set();
 
 /**
- * Carto : max N jobs simultanés (défaut 5).
+ * Carto : max N jobs simultanés (défaut 15).
  * Wizard outreach : max 1 à la fois (qualité + anti-contamination session Chat).
  * À la pompe, la carto passe avant le wizard.
  */
 const CARTO_MAX_SLOTS = Math.max(
   1,
-  Math.min(8, Number(process.env.CARTO_CHAT_CARTO_MAX_SLOTS || 5) || 5)
+  Math.min(20, Number(process.env.CARTO_CHAT_CARTO_MAX_SLOTS || 15) || 15)
 );
 const OUTREACH_MAX_SLOTS = Math.max(
   1,

@@ -1,6 +1,6 @@
 /**
  * Pilote ChatGPT via CDP / profil persistant.
- * Pool d'onglets (CARTO_CHAT_MAX_PARALLEL, défaut 3) — 1 marque = 1 slot.
+ * Pool d'onglets (CARTO_CHAT_MAX_PARALLEL, défaut 15) — 1 marque = 1 slot.
  */
 
 import { chromium } from "playwright";
@@ -443,7 +443,7 @@ export class ChatGptDriver {
   async initSlots() {
     const n = Math.max(
       1,
-      Math.min(8, Number(process.env.CARTO_CHAT_MAX_PARALLEL || 3) || 3)
+      Math.min(20, Number(process.env.CARTO_CHAT_MAX_PARALLEL || 15) || 15)
     );
     const pages = this.context.pages();
     const chatPages = pages.filter((p) =>
