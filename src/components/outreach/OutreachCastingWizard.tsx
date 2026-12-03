@@ -1123,7 +1123,7 @@ export default function OutreachCastingWizard({
               };
             }
           )
-          .filter((c) =>
+          .filter((c: WizardCrmHit) =>
             market === "BENELUX" && !readBothMarkets
               ? c.market === "BENELUX"
               : true

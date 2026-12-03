@@ -1285,7 +1285,9 @@ export function ProspectingPipelineClient() {
           };
         })
         // Talent belge → BE/BOTH seulement (aligné ready-to-send / envoi).
-        .filter((c) => (wantBe ? c.market === "BENELUX" : c.market === "FR"));
+        .filter((c: SearchedContact) =>
+          wantBe ? c.market === "BENELUX" : c.market === "FR"
+        );
       setContactSearchByMission((prev) => ({
         ...prev,
         [m.id]: { loading: false, results, searched: true },
