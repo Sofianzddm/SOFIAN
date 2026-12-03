@@ -4225,30 +4225,39 @@ export default function MarqueRecordPage({
                 <DetailRow
                   label="Portefeuille"
                   value={
-                    canAssignPortfolio && portfolioOwners.length > 0 ? (
-                      <select
-                        value={marque.assignedToId || ""}
-                        disabled={assigningPortfolio}
-                        onChange={(e) =>
-                          void assignPortfolio(e.target.value ? e.target.value : null)
-                        }
-                        className="w-full max-w-[160px] px-2 py-1 rounded-md text-[12px] font-medium bg-white ring-1 ring-black/[0.08] text-gray-700 focus:outline-none focus:ring-2 disabled:opacity-50"
-                      >
-                        <option value="">Non attribué</option>
-                        {portfolioOwners.map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {portfolioDisplayName(o)}
-                          </option>
-                        ))}
-                      </select>
-                    ) : marque.assignedTo ? (
-                      <span className="inline-flex items-center gap-1.5 font-medium">
-                        <Briefcase className="w-3 h-3 text-gray-400" />
-                        {portfolioDisplayName(marque.assignedTo)}
-                      </span>
-                    ) : (
-                      <span className="text-gray-400">Non attribué</span>
-                    )
+                    <div className="space-y-0.5">
+                      {canAssignPortfolio && portfolioOwners.length > 0 ? (
+                        <select
+                          value={marque.assignedToId || ""}
+                          disabled={assigningPortfolio}
+                          onChange={(e) =>
+                            void assignPortfolio(e.target.value ? e.target.value : null)
+                          }
+                          className="w-full max-w-[160px] px-2 py-1 rounded-md text-[12px] font-medium bg-white ring-1 ring-black/[0.08] text-gray-700 focus:outline-none focus:ring-2 disabled:opacity-50"
+                        >
+                          <option value="">Non attribué</option>
+                          {portfolioOwners.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {portfolioDisplayName(o)}
+                            </option>
+                          ))}
+                        </select>
+                      ) : marque.assignedTo ? (
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <Briefcase className="w-3 h-3 text-gray-400" />
+                          {portfolioDisplayName(marque.assignedTo)}
+                        </span>
+                      ) : (
+                        <span className="text-gray-400">Non attribué</span>
+                      )}
+                      {(isBenelux
+                        ? Boolean(marque.linkedMarqueId)
+                        : Boolean(marque.beneluxLinks?.length)) && (
+                        <p className="text-[10px] text-gray-400 leading-snug">
+                          Identique FR ↔ Benelux
+                        </p>
+                      )}
+                    </div>
                   }
                 />
                 {(marque.adresseRue || marque.ville) && (

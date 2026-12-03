@@ -127,6 +127,23 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       });
     }
 
+    // Même portefeuille sur les 2 marchés : rattache les homonymes BE
+    // pas encore liés (ex. Dreame FR + Dreame BE) pour qu’ils partagent
+    // le même assignedTo (stocké uniquement sur la fiche FR).
+    const frMarque = await prisma.marque.findUnique({
+      where: { id },
+      select: { nom: true },
+    });
+    if (frMarque?.nom) {
+      await prisma.beneluxCompany.updateMany({
+        where: {
+          linkedMarqueId: null,
+          nom: { equals: frMarque.nom, mode: "insensitive" },
+        },
+        data: { linkedMarqueId: id },
+      });
+    }
+
     // Toute fiche BE déjà liée reste liée ; on compte pour le feedback UI.
     const linkedBe = await prisma.beneluxCompany.findMany({
       where: { linkedMarqueId: id },
