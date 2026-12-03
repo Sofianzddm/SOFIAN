@@ -1389,7 +1389,7 @@ export default function CartoAiPipelineChatLabPage() {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={runPreview}
+            onClick={() => void runPreview()}
             disabled={!company.trim()}
             className="rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
             title="Tu peux lancer plusieurs marques en parallèle (max 15)"
