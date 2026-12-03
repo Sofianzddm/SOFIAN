@@ -19,6 +19,14 @@ export type LinkedMarqueCrm = {
   delaiPaiement: number | null;
   modePaiement: string | null;
   devise: string | null;
+  assignedToId?: string | null;
+  assignedTo?: {
+    id: string;
+    prenom: string;
+    nom: string;
+    email: string;
+    role: string;
+  } | null;
   collaborations: Array<{
     id: string;
     reference: string;
@@ -165,5 +173,8 @@ export function beneluxCompanyToMarqueDetail(
     market: "BENELUX" as const,
     linkedMarqueId: linked?.id ?? company.linkedMarqueId ?? null,
     linkedMarque: linked ? { id: linked.id, nom: linked.nom } : null,
+    // Portefeuille = fiche FR liée (créée à l’attribution si absente).
+    assignedToId: linked?.assignedToId ?? null,
+    assignedTo: linked?.assignedTo ?? null,
   };
 }

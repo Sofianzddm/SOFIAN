@@ -73,6 +73,16 @@ const linkedMarqueSelect = {
   delaiPaiement: true,
   modePaiement: true,
   devise: true,
+  assignedToId: true,
+  assignedTo: {
+    select: {
+      id: true,
+      prenom: true,
+      nom: true,
+      email: true,
+      role: true,
+    },
+  },
   collaborations: {
     include: {
       talent: { select: { prenom: true, nom: true } },

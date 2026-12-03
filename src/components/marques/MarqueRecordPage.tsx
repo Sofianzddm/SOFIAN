@@ -542,7 +542,10 @@ export default function MarqueRecordPage({
   // Masqué côté BENELUX (pas de feuille AO).
   const canFullCrm = !isBenelux && canAccessFullMarqueCrm(session?.user?.role);
   const canMerge = !isBenelux && canWriteMarqueCrm(session?.user?.role);
-  const canAssignPortfolio = canMerge;
+  // Portefeuille Leyna/Joey : CRM write ou casting manager — aussi sur fiche BE.
+  const canAssignPortfolio =
+    canWriteMarqueCrm(session?.user?.role) ||
+    session?.user?.role === "CASTING_MANAGER";
   const canStrategy = !isBenelux && ["ADMIN", "STRATEGY_PLANNER"].includes(session?.user?.role || "");
   const [marque, setMarque] = useState<MarqueDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -695,10 +698,6 @@ export default function MarqueRecordPage({
   }, [recordId, fetchMarque]);
 
   useEffect(() => {
-    if (isBenelux) {
-      setPortfolioOwners([]);
-      return;
-    }
     let cancelled = false;
     (async () => {
       try {
@@ -714,12 +713,13 @@ export default function MarqueRecordPage({
     return () => {
       cancelled = true;
     };
-  }, [isBenelux]);
+  }, []);
 
   const assignPortfolio = async (assignedToId: string | null) => {
-    if (!marque || isBenelux || !canAssignPortfolio) return;
+    if (!marque || !canAssignPortfolio) return;
     setAssigningPortfolio(true);
     try {
+      // FR ou id BeneluxCompany : l’API résout / crée la fiche FR liée.
       const res = await fetch(`/api/marques/${marque.id}/assign`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -730,12 +730,22 @@ export default function MarqueRecordPage({
         alert(data.error || "Attribution impossible");
         return;
       }
+      const frId = typeof data.id === "string" ? data.id : null;
       setMarque((prev) =>
         prev
           ? {
               ...prev,
               assignedToId: data.assignedToId ?? null,
               assignedTo: data.assignedTo ?? null,
+              ...(isBenelux && frId
+                ? {
+                    linkedMarqueId: frId,
+                    linkedMarque: {
+                      id: frId,
+                      nom: prev.linkedMarque?.nom || prev.nom,
+                    },
+                  }
+                : {}),
             }
           : prev
       );
@@ -4212,37 +4222,35 @@ export default function MarqueRecordPage({
                   />
                 )}
                 {marque.secteur && <DetailRow label="Secteur" value={marque.secteur} />}
-                {!isBenelux && (
-                  <DetailRow
-                    label="Portefeuille"
-                    value={
-                      canAssignPortfolio && portfolioOwners.length > 0 ? (
-                        <select
-                          value={marque.assignedToId || ""}
-                          disabled={assigningPortfolio}
-                          onChange={(e) =>
-                            void assignPortfolio(e.target.value ? e.target.value : null)
-                          }
-                          className="w-full max-w-[160px] px-2 py-1 rounded-md text-[12px] font-medium bg-white ring-1 ring-black/[0.08] text-gray-700 focus:outline-none focus:ring-2 disabled:opacity-50"
-                        >
-                          <option value="">Non attribué</option>
-                          {portfolioOwners.map((o) => (
-                            <option key={o.id} value={o.id}>
-                              {portfolioDisplayName(o)}
-                            </option>
-                          ))}
-                        </select>
-                      ) : marque.assignedTo ? (
-                        <span className="inline-flex items-center gap-1.5 font-medium">
-                          <Briefcase className="w-3 h-3 text-gray-400" />
-                          {portfolioDisplayName(marque.assignedTo)}
-                        </span>
-                      ) : (
-                        <span className="text-gray-400">Non attribué</span>
-                      )
-                    }
-                  />
-                )}
+                <DetailRow
+                  label="Portefeuille"
+                  value={
+                    canAssignPortfolio && portfolioOwners.length > 0 ? (
+                      <select
+                        value={marque.assignedToId || ""}
+                        disabled={assigningPortfolio}
+                        onChange={(e) =>
+                          void assignPortfolio(e.target.value ? e.target.value : null)
+                        }
+                        className="w-full max-w-[160px] px-2 py-1 rounded-md text-[12px] font-medium bg-white ring-1 ring-black/[0.08] text-gray-700 focus:outline-none focus:ring-2 disabled:opacity-50"
+                      >
+                        <option value="">Non attribué</option>
+                        {portfolioOwners.map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {portfolioDisplayName(o)}
+                          </option>
+                        ))}
+                      </select>
+                    ) : marque.assignedTo ? (
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <Briefcase className="w-3 h-3 text-gray-400" />
+                        {portfolioDisplayName(marque.assignedTo)}
+                      </span>
+                    ) : (
+                      <span className="text-gray-400">Non attribué</span>
+                    )
+                  }
+                />
                 {(marque.adresseRue || marque.ville) && (
                   <DetailRow
                     label="Adresse"
