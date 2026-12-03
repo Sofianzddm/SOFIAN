@@ -328,7 +328,10 @@ export async function preflightCastingSend(
   if (!subject || !body) {
     return { ok: false, error: "Le brouillon est incomplet (sujet et corps requis)." };
   }
+  // Toujours passer missionId : schedule-send n’envoie pas toujours talentId,
+  // sinon le garde-fou retombe en FR et rebloque les @loreal.com Benelux.
   const guardMarket = await castingGuardMarketForMission({
+    missionId: mission.id,
     talentId: mission.talentId,
   });
   if (isHardBlockedCastingBrand(mission.targetBrand, { market: guardMarket })) {

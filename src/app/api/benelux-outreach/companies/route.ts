@@ -56,7 +56,22 @@ export async function GET(request: NextRequest) {
         notes: true,
         createdAt: true,
         linkedMarqueId: true,
-        linkedMarque: { select: { id: true, nom: true } },
+        linkedMarque: {
+          select: {
+            id: true,
+            nom: true,
+            assignedToId: true,
+            assignedTo: {
+              select: {
+                id: true,
+                prenom: true,
+                nom: true,
+                email: true,
+                role: true,
+              },
+            },
+          },
+        },
         contacts: {
           where: { excluded: false },
           orderBy: [{ principal: "desc" }, { prenom: "asc" }],

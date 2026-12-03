@@ -76,7 +76,12 @@ type BeneluxCompany = {
   siteWeb: string | null;
   ville: string | null;
   linkedMarqueId?: string | null;
-  linkedMarque?: { id: string; nom: string } | null;
+  linkedMarque?: {
+    id: string;
+    nom: string;
+    assignedToId?: string | null;
+    assignedTo?: PortfolioOwner | null;
+  } | null;
   contacts: { id: string; prenom: string; nom: string | null; email: string | null; principal: boolean }[];
   _count: { contacts: number; outreachTargets: number };
 };
@@ -96,10 +101,15 @@ function beneluxToMarque(c: BeneluxCompany): Marque {
       email: p.email,
       principal: p.principal,
     })),
+    // Portefeuille = fiche FR liée (créée à l’attribution si absente).
+    assignedToId: c.linkedMarque?.assignedToId ?? null,
+    assignedTo: c.linkedMarque?.assignedTo ?? null,
     // La colonne « Collabs » sert d'indicateur « prospects suivis » côté BENELUX.
     _count: { collaborations: c._count.outreachTargets },
     linkedMarqueId: c.linkedMarqueId ?? null,
-    linkedMarque: c.linkedMarque ?? null,
+    linkedMarque: c.linkedMarque
+      ? { id: c.linkedMarque.id, nom: c.linkedMarque.nom }
+      : null,
   };
 }
 
@@ -290,16 +300,29 @@ export default function MarquesPage() {
         alert(data.error || "Attribution impossible");
         return;
       }
+      const frId = typeof data.id === "string" ? data.id : null;
+      const linkedBe = Array.isArray(data.linkedBenelux)
+        ? (data.linkedBenelux as { id: string; nom: string }[])
+        : [];
       setMarques((prev) =>
-        prev.map((m) =>
-          m.id === marqueId
-            ? {
-                ...m,
-                assignedToId: data.assignedToId ?? null,
-                assignedTo: data.assignedTo ?? null,
-              }
-            : m
-        )
+        prev.map((m) => {
+          if (m.id !== marqueId) return m;
+          const linkedFromResponse =
+            isBenelux && frId
+              ? { id: frId, nom: linkedBe.find((b) => b.id === marqueId)?.nom || m.nom }
+              : m.linkedMarque;
+          return {
+            ...m,
+            assignedToId: data.assignedToId ?? null,
+            assignedTo: data.assignedTo ?? null,
+            ...(isBenelux && frId
+              ? {
+                  linkedMarqueId: frId,
+                  linkedMarque: linkedFromResponse,
+                }
+              : {}),
+          };
+        })
       );
     } catch {
       alert("Attribution impossible");
@@ -325,7 +348,6 @@ export default function MarquesPage() {
           (m.ville || "").toLowerCase().includes(q);
         const matchSecteur = !filterSecteur || m.secteur === filterSecteur;
         const matchPortfolio =
-          isBenelux ||
           !filterPortfolio ||
           (filterPortfolio === "unassigned"
             ? !m.assignedToId
@@ -340,7 +362,6 @@ export default function MarquesPage() {
   }, [marques, search, filterSecteur, filterPortfolio, isBenelux]);
 
   const portfolioStats = useMemo(() => {
-    if (isBenelux) return [];
     const unassigned = marques.filter((m) => !m.assignedToId).length;
     return [
       { id: "unassigned", label: "Non attribués", count: unassigned },
@@ -350,7 +371,7 @@ export default function MarquesPage() {
         count: marques.filter((m) => m.assignedToId === o.id).length,
       })),
     ];
-  }, [marques, portfolioOwners, isBenelux]);
+  }, [marques, portfolioOwners]);
 
   const totalCollabs = marques.reduce((acc, m) => acc + (m._count?.collaborations ?? 0), 0);
   const totalContacts = marques.reduce((acc, m) => acc + (m.contacts?.length ?? 0), 0);
@@ -472,7 +493,7 @@ export default function MarquesPage() {
               className="w-full pl-9 pr-4 py-2 rounded-xl bg-white ring-1 ring-black/[0.07] text-[13px] placeholder:text-gray-300 focus:outline-none focus:ring-2 shadow-[0_1px_2px_rgba(16,12,10,0.04)]"
             />
           </div>
-          {!isBenelux && portfolioOwners.length > 0 && (
+          {portfolioOwners.length > 0 && (
             <select
               value={filterPortfolio}
               onChange={(e) => setFilterPortfolio(e.target.value)}
@@ -504,7 +525,7 @@ export default function MarquesPage() {
           </select>
         </div>
 
-        {!isBenelux && portfolioStats.length > 0 && (
+        {portfolioStats.length > 0 && (
           <div className="flex flex-wrap gap-2">
             {portfolioStats.map((s) => {
               const active =
@@ -569,17 +590,11 @@ export default function MarquesPage() {
         ) : (
           <div className="rounded-2xl bg-white ring-1 ring-black/[0.06] shadow-[0_1px_2px_rgba(16,12,10,0.04)] overflow-hidden">
             {/* En-tête de colonnes */}
-            <div
-              className={`hidden md:grid gap-3 px-5 py-2.5 border-b border-gray-100 text-[11px] font-semibold uppercase tracking-[0.08em] text-gray-300 ${
-                isBenelux
-                  ? "grid-cols-[minmax(0,2.2fr)_minmax(0,1.4fr)_minmax(0,1fr)_repeat(2,90px)_110px]"
-                  : "grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1fr)_120px_repeat(2,80px)_110px]"
-              }`}
-            >
+            <div className="hidden md:grid gap-3 px-5 py-2.5 border-b border-gray-100 text-[11px] font-semibold uppercase tracking-[0.08em] text-gray-300 grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1fr)_120px_repeat(2,80px)_110px]">
               <span>Marque</span>
               <span>Site</span>
               <span>Localisation</span>
-              {!isBenelux && <span>Portefeuille</span>}
+              <span>Portefeuille</span>
               <span className="text-right">Contacts</span>
               <span className="text-right">{isBenelux ? "Prospects" : "Collabs"}</span>
               <span />
@@ -598,11 +613,7 @@ export default function MarquesPage() {
                         isBenelux ? `/marques/benelux/${marque.id}` : `/marques/${marque.id}`
                       )
                     }
-                    className={`group grid grid-cols-[minmax(0,1fr)_auto] gap-3 items-center px-5 py-3 cursor-pointer hover:bg-gray-50/60 transition-colors ${
-                      isBenelux
-                        ? "md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.4fr)_minmax(0,1fr)_repeat(2,90px)_110px]"
-                        : "md:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1fr)_120px_repeat(2,80px)_110px]"
-                    }`}
+                    className="group grid grid-cols-[minmax(0,1fr)_auto] gap-3 items-center px-5 py-3 cursor-pointer hover:bg-gray-50/60 transition-colors md:grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1fr)_120px_repeat(2,80px)_110px]"
                   >
                     {/* Marque */}
                     <div className="flex items-center gap-3 min-w-0">
@@ -706,41 +717,39 @@ export default function MarquesPage() {
                       )}
                     </div>
 
-                    {/* Portefeuille Leyna / Joey */}
-                    {!isBenelux && (
-                      <div
-                        className="hidden md:block min-w-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {canAssignPortfolio && portfolioOwners.length > 0 ? (
-                          <select
-                            value={marque.assignedToId || ""}
-                            disabled={assigningId === marque.id}
-                            onChange={(e) =>
-                              void handleAssign(
-                                marque.id,
-                                e.target.value ? e.target.value : null
-                              )
-                            }
-                            className="w-full max-w-[120px] px-2 py-1 rounded-md text-[12px] font-medium bg-white ring-1 ring-black/[0.08] text-gray-700 focus:outline-none focus:ring-2 disabled:opacity-50"
-                          >
-                            <option value="">—</option>
-                            {portfolioOwners.map((o) => (
-                              <option key={o.id} value={o.id}>
-                                {portfolioDisplayName(o)}
-                              </option>
-                            ))}
-                          </select>
-                        ) : marque.assignedTo ? (
-                          <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-gray-600">
-                            <Briefcase className="w-3 h-3 text-gray-300" />
-                            {portfolioDisplayName(marque.assignedTo)}
-                          </span>
-                        ) : (
-                          <span className="text-xs text-gray-200">—</span>
-                        )}
-                      </div>
-                    )}
+                    {/* Portefeuille Leyna / Joey (FR + Benelux via fiche liée) */}
+                    <div
+                      className="hidden md:block min-w-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {canAssignPortfolio && portfolioOwners.length > 0 ? (
+                        <select
+                          value={marque.assignedToId || ""}
+                          disabled={assigningId === marque.id}
+                          onChange={(e) =>
+                            void handleAssign(
+                              marque.id,
+                              e.target.value ? e.target.value : null
+                            )
+                          }
+                          className="w-full max-w-[120px] px-2 py-1 rounded-md text-[12px] font-medium bg-white ring-1 ring-black/[0.08] text-gray-700 focus:outline-none focus:ring-2 disabled:opacity-50"
+                        >
+                          <option value="">—</option>
+                          {portfolioOwners.map((o) => (
+                            <option key={o.id} value={o.id}>
+                              {portfolioDisplayName(o)}
+                            </option>
+                          ))}
+                        </select>
+                      ) : marque.assignedTo ? (
+                        <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-gray-600">
+                          <Briefcase className="w-3 h-3 text-gray-300" />
+                          {portfolioDisplayName(marque.assignedTo)}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-gray-200">—</span>
+                      )}
+                    </div>
 
                     {/* Contacts */}
                     <div className="hidden md:flex items-center justify-end gap-1.5 text-[13px] tabular-nums text-gray-600">

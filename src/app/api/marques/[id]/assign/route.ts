@@ -5,6 +5,7 @@ import prisma from "@/lib/prisma";
 import { canWriteMarqueCrm } from "@/lib/marque-crm-access";
 import { isMarquePortfolioRole } from "@/lib/marque-portfolio";
 import { resolvePortfolioSender } from "@/lib/marque-portfolio-server";
+import { findOrCreateMarque } from "@/lib/marque-resolver";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -15,6 +16,8 @@ function canAssignPortfolio(role: string | undefined | null): boolean {
 /**
  * PATCH — Attribue la marque FR au portefeuille Leyna ou Joey.
  * Body: { assignedToId: string | null, marqueIdBe?: string }
+ * `id` peut être une Marque FR **ou** une BeneluxCompany (annuaire BE) :
+ * dans ce cas on rattache / crée la fiche FR liée puis on attribue.
  * Si marqueIdBe (ou fiches BE déjà linkedMarqueId) : garantit le lien FR↔BE
  * pour que le portefeuille s’applique aussi à la fiche Benelux liée.
  * Sync aussi `fromEmail` sur les targets outreach FR (+ BE liés).
@@ -29,15 +32,7 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
     }
 
-    const { id } = await params;
-    const existing = await prisma.marque.findUnique({
-      where: { id },
-      select: { id: true },
-    });
-    if (!existing) {
-      return NextResponse.json({ error: "Marque introuvable" }, { status: 404 });
-    }
-
+    const { id: rawId } = await params;
     const body = (await request.json().catch(() => ({}))) as {
       assignedToId?: string | null;
       /** Fiche Benelux à (re)lier explicitement à cette marque FR. */
@@ -69,6 +64,48 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
           },
           { status: 400 }
         );
+      }
+    }
+
+    // Résoudre FR : id Marque, sinon BeneluxCompany → fiche FR liée / créée.
+    let id = rawId;
+    const existing = await prisma.marque.findUnique({
+      where: { id: rawId },
+      select: { id: true },
+    });
+    if (!existing) {
+      const beCompany = await prisma.beneluxCompany.findUnique({
+        where: { id: rawId },
+        select: {
+          id: true,
+          nom: true,
+          secteur: true,
+          siteWeb: true,
+          ville: true,
+          linkedMarqueId: true,
+        },
+      });
+      if (!beCompany) {
+        return NextResponse.json({ error: "Marque introuvable" }, { status: 404 });
+      }
+      if (beCompany.linkedMarqueId) {
+        id = beCompany.linkedMarqueId;
+      } else {
+        const resolved = await findOrCreateMarque({
+          name: beCompany.nom,
+          source: "MANUAL",
+          createDefaults: {
+            secteur: beCompany.secteur,
+            siteWeb: beCompany.siteWeb,
+            ville: beCompany.ville,
+            pays: "Belgique",
+          },
+        });
+        id = resolved.marqueId;
+        await prisma.beneluxCompany.update({
+          where: { id: beCompany.id },
+          data: { linkedMarqueId: id },
+        });
       }
     }
 

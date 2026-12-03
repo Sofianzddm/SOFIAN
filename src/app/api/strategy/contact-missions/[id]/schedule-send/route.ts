@@ -76,6 +76,8 @@ export async function POST(
         draftEmailBody: mission.draftEmailBody,
         clientContacts: mission.clientContacts,
         sentMessageIds: mission.sentMessageIds,
+        talentId: mission.talentId,
+        creatorName: mission.creatorName,
         marqueId: mission.marqueId,
         targetBrandKey: mission.targetBrandKey,
         targetBrand: mission.targetBrand,
