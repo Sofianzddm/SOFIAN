@@ -449,6 +449,7 @@ model User {
   castingIndivDraftJobs CastingIndivDraftJob[]
   castingOutreachDraftJobs CastingOutreachDraftJob[]
   castingProjectDraftJobs CastingProjectDraftJob[]
+  cartoChatBatchJobs CartoChatBatchJob[]
 
   @@map("users")
 }
@@ -6041,6 +6042,75 @@ model CastingProjectDraftItem {
   @@unique([jobId, missionId])
   @@index([jobId, status, sortOrder])
   @@map("casting_project_draft_items")
+}
+
+/// Batch carto ChatGPT (Contabo) — liste marques → pool ~5 → brouillon DB → triage.
+model CartoChatBatchJob {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// pending | running | completed | failed | cancelled
+  status String @default("pending")
+
+  totalItems       Int     @default(0)
+  completed        Int     @default(0)
+  failed           Int     @default(0)
+  awaitingTriage   Int     @default(0)
+  currentBrandName String?
+  cancelRequested  Boolean @default(false)
+  error            String? @db.Text
+  /// FR | BENELUX — défaut si un item n’a pas de market explicite
+  defaultMarket    String  @default("FR")
+
+  items CartoChatBatchItem[]
+
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  startedAt  DateTime?
+  finishedAt DateTime?
+
+  @@index([userId, status])
+  @@index([status, updatedAt])
+  @@map("carto_chat_batch_jobs")
+}
+
+model CartoChatBatchItem {
+  id    String           @id @default(cuid())
+  jobId String
+  job   CartoChatBatchJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  company  String
+  domain   String?
+  /// FR | BENELUX — marché Chat + structure + commit
+  market   String  @default("FR")
+  language String  @default("fr")
+  marqueId String?
+  /// pending | running | awaiting_triage | committed | failed | rejected
+  status   String  @default("pending")
+  error    String? @db.Text
+  sortOrder Int    @default(0)
+
+  endMarker String?
+  /// Réponse Chat brute (après strip marker)
+  chatAnswer String? @db.Text
+  /// Contacts structurés (CartoAiContactCandidate[])
+  structuredContacts Json?
+  agencies           Json?
+
+  committedMarqueId   String?
+  committedMarqueIdBe String?
+  committedAt         DateTime?
+
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([jobId, status, sortOrder])
+  @@index([status, updatedAt])
+  @@index([endMarker])
+  @@map("carto_chat_batch_items")
 }
 
 /// Journal d'activité plateforme (lecture réservée Sofian — pas dans le menu).

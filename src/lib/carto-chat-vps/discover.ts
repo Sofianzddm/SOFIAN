@@ -436,6 +436,7 @@ export async function runChatPaste(opts: {
   company: string;
   domain?: string | null;
   language?: "fr" | "en";
+  market?: CartoChatMarket;
   chatAnswer: string;
 }): Promise<CartoChatVpsPreviewResult> {
   const started = Date.now();
@@ -443,8 +444,14 @@ export async function runChatPaste(opts: {
   const chatAnswer = opts.chatAnswer.trim();
   if (!company) throw new Error("Marque requise");
   if (chatAnswer.length < 40) throw new Error("Colle une réponse Chat plus longue");
+  const market: CartoChatMarket =
+    opts.market === "BENELUX" ? "BENELUX" : "FR";
 
-  const structured = await structureChatAnswer({ company, chatAnswer });
+  const structured = await structureChatAnswer({
+    company,
+    chatAnswer,
+    market,
+  });
 
   return {
     company,

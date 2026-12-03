@@ -159,6 +159,8 @@ export function isOutreachChatVpsConfigured(): boolean {
 
 export async function cartoChatVpsHealth(opts: {
   kind: CartoChatVpsKind;
+  /** Timeout ms (défaut 20s). Batch utilise plus court pour ne pas bloquer. */
+  timeoutMs?: number;
 }): Promise<CartoChatVpsHealth> {
   const kind = assertKind(opts.kind);
   const base = baseUrl(kind);
@@ -174,11 +176,12 @@ export async function cartoChatVpsHealth(opts: {
   const headers: Record<string, string> = {};
   const s = secret(kind);
   if (s) headers.Authorization = `Bearer ${s}`;
+  const timeoutMs = Math.max(2_000, Number(opts.timeoutMs) || 20_000);
   const res = await fetch(`${base}/health`, {
     method: "GET",
     headers,
     cache: "no-store",
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   const data = (await res.json().catch(() => ({}))) as CartoChatVpsHealth;
   if (!res.ok) {

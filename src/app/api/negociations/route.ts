@@ -1,13 +1,9 @@
-import React from "react";
 import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { logDelegationActivite } from "@/lib/delegations";
 import { getTalentIdsAccessibles } from "@/lib/delegations";
-import { Resend } from "resend";
-import { render } from "@react-email/render";
-import { NewNegociationEmail } from "@/lib/emails/NewNegociationEmail";
 import { findOrCreateMarque, ensureMarqueContact, parseSenderName } from "@/lib/marque-resolver";
 import { assertNomMarqueGateCleared } from "@/lib/nom-campagne-gate";
 
@@ -283,74 +279,8 @@ export async function POST(request: NextRequest) {
       detail: "Nouvelle négociation créée",
     }).catch(console.error);
 
-    // Notifier les Head of Influence par email
-    try {
-      const heads = await prisma.user.findMany({
-        where: {
-          actif: true,
-          role: "HEAD_OF_INFLUENCE",
-        },
-        select: {
-          id: true,
-          email: true,
-          prenom: true,
-          nom: true,
-        },
-      });
-
-      const resendKey = process.env.RESEND_API_KEY;
-      const fromEmail = process.env.RESEND_FROM_EMAIL?.trim();
-
-      if (heads.length > 0 && resendKey && fromEmail) {
-        const tmName = `${negociation.tm.prenom} ${negociation.tm.nom}`.trim();
-        const talentName = negociation.talent
-          ? `${negociation.talent.prenom} ${negociation.talent.nom}`.trim()
-          : "—";
-        const marqueName = negociation.marque?.nom || negociation.nomMarqueSaisi || "—";
-        const brief =
-          (data.brief && String(data.brief).trim().slice(0, 280)) || "Aucun brief renseigné.";
-
-        const link = `/negociations/${negociation.id}`;
-        const rawBase =
-          (process.env.NEXT_PUBLIC_BASE_URL || "https://app.glowupagence.fr").trim();
-        const baseUrl = rawBase.replace(/\/$/, "");
-        const url = `${baseUrl}${link}`;
-
-        const subject = `[NÉGO] Nouvelle négociation ${marqueName}`;
-        const resend = new Resend(resendKey);
-
-        for (const head of heads) {
-          if (!head.email) continue;
-          try {
-            const html = await render(
-              React.createElement(NewNegociationEmail, {
-                headName: head.prenom?.trim() || "Head of Influence",
-                reference: negociation.reference,
-                talentName,
-                marqueName,
-                tmName,
-                source: negociation.source,
-                brief,
-                url,
-                variant: "created",
-              })
-            );
-            await resend.emails.send({
-              from: fromEmail.includes("<")
-                ? fromEmail
-                : `Glow Up Agence <${fromEmail}>`,
-              to: head.email,
-              subject,
-              html,
-            });
-          } catch (err) {
-            console.error("Erreur envoi email nouvelle négo:", head.email, err);
-          }
-        }
-      }
-    } catch (err) {
-      console.error("Erreur lors des notifications email Head of:", err);
-    }
+    // L'email de notif part à la soumission (BROUILLON → EN_ATTENTE),
+    // pas à la création en brouillon — voir /api/negociations/[id]/soumettre.
 
     return NextResponse.json(negociation, { status: 201 });
   } catch (error) {
