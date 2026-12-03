@@ -7,8 +7,8 @@ import {
   autoResolveStaleAwaitingEnrichissement,
   countEmailableByMarketForMarques,
   emailableCountForTalentMarket,
+  awaitingSourceKindForMission,
   formatAwaitingSourcesLabel,
-  missionReasonLooksLikeGift,
   needsEnrichissementContacts,
 } from "@/lib/resolve-awaiting-enrichissement";
 import { isBelgianPays } from "@/lib/pays";
@@ -44,6 +44,12 @@ const AWAITING_MISSION_SELECT = {
       title: true,
       status: true,
       talent: { select: { prenom: true, nom: true, pays: true } },
+      // Distingue Projet outreach (event CREATED) vs campagne Pipeline Casting.
+      events: {
+        where: { type: "CREATED" as const },
+        select: { type: true },
+        take: 1,
+      },
     },
   },
   talent: { select: { prenom: true, nom: true, pays: true } },
@@ -255,12 +261,11 @@ export async function GET(request: NextRequest) {
       const brandName = m.marque?.nom || m.targetBrand;
       const marqueId = m.marqueId || m.marque?.id || null;
       const reason = String(m.strategyReason || "");
-      const isGift = missionReasonLooksLikeGift(reason);
-      const kind: SourceKind = m.campaignId
-        ? "projet"
-        : isGift
-          ? "gift"
-          : "pipeline";
+      const kind: SourceKind = awaitingSourceKindForMission({
+        campaignId: m.campaignId,
+        strategyReason: reason,
+        campaignHasCreatedEvent: (m.campaign?.events?.length || 0) > 0,
+      });
       const key = marqueId || `mission:${m.id}`;
       const campaignTalent = m.campaign?.talent;
       const soloTalent = m.talent;

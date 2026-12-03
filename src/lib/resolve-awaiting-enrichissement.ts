@@ -140,6 +140,26 @@ export function missionReasonLooksLikeGift(reason: string | null | undefined): b
   );
 }
 
+/**
+ * Source Enrichissement : Pipeline Casting ≠ Projet outreach.
+ * Les campagnes Mia/Flavy/… du pipeline ont un `campaignId` mais PAS d’event CREATED
+ * (réservé aux projets outreach). Ancien bug : `campaignId` ⇒ « projet ».
+ */
+export function awaitingSourceKindForMission(m: {
+  campaignId?: string | null;
+  strategyReason?: string | null;
+  /** true si la campagne a un event CREATED (module Projets outreach). */
+  campaignHasCreatedEvent?: boolean;
+}): AwaitingSourceKind {
+  if (!m.campaignId && missionReasonLooksLikeGift(m.strategyReason)) {
+    return "gift";
+  }
+  if (m.campaignId && m.campaignHasCreatedEvent) {
+    return "projet";
+  }
+  return "pipeline";
+}
+
 export function formatAwaitingSourcesLabel(
   sources: AwaitingSourceKind[],
   projetTitles: string[] = []
@@ -491,7 +511,17 @@ export async function resolveAwaitingEnrichissementForMarque(opts: {
         targetBrand: true,
         strategyReason: true,
         campaignId: true,
-        campaign: { select: { id: true, title: true } },
+        campaign: {
+          select: {
+            id: true,
+            title: true,
+            events: {
+              where: { type: "CREATED" },
+              select: { type: true },
+              take: 1,
+            },
+          },
+        },
         talent: { select: { pays: true } },
       },
       take: 200,
@@ -525,12 +555,11 @@ export async function resolveAwaitingEnrichissementForMarque(opts: {
 
     const missions: ResolvedAwaitingMission[] = toResolve.map((m) => {
       const reason = String(m.strategyReason || "");
-      const isGift = missionReasonLooksLikeGift(reason);
-      const source: AwaitingSourceKind = m.campaignId
-        ? "projet"
-        : isGift
-          ? "gift"
-          : "pipeline";
+      const source = awaitingSourceKindForMission({
+        campaignId: m.campaignId,
+        strategyReason: reason,
+        campaignHasCreatedEvent: (m.campaign?.events?.length || 0) > 0,
+      });
       const refMatch = reason.match(/\b(GIFT-\d{4}-\d+)\b/i);
       const refFromReason = refMatch?.[1]?.toUpperCase() || null;
       const matchedGift =

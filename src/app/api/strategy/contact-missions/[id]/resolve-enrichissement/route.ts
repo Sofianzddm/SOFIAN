@@ -2,11 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAppSession } from "@/lib/getAppSession";
 import {
+  awaitingSourceKindForMission,
   formatAwaitingSourcesLabel,
-  missionReasonLooksLikeGift,
   notifyAssistanteTmGiftReady,
   notifyCastingMarqueDebloquee,
-  type AwaitingSourceKind,
 } from "@/lib/resolve-awaiting-enrichissement";
 
 /**
@@ -39,7 +38,17 @@ export async function POST(
         strategyReason: true,
         awaitingContactsCompletion: true,
         marque: { select: { nom: true } },
-        campaign: { select: { id: true, title: true } },
+        campaign: {
+          select: {
+            id: true,
+            title: true,
+            events: {
+              where: { type: "CREATED" },
+              select: { type: true },
+              take: 1,
+            },
+          },
+        },
       },
     });
     if (!mission) {
@@ -70,13 +79,11 @@ export async function POST(
     }
 
     const reason = String(mission.strategyReason || "");
-    const isGift =
-      !mission.campaignId && missionReasonLooksLikeGift(reason);
-    const source: AwaitingSourceKind = mission.campaignId
-      ? "projet"
-      : isGift
-        ? "gift"
-        : "pipeline";
+    const source = awaitingSourceKindForMission({
+      campaignId: mission.campaignId,
+      strategyReason: reason,
+      campaignHasCreatedEvent: (mission.campaign?.events?.length || 0) > 0,
+    });
     const campaignTitle = mission.campaign?.title || null;
     const refMatch = reason.match(/\b(GIFT-\d{4}-\d+)\b/i);
     const giftReference = refMatch?.[1] || null;
