@@ -17,6 +17,10 @@ import {
 import { isCartoChatVpsJob } from "@/lib/carto-chat-vps/job-kind";
 import type { CartoChatVpsPreviewResult } from "@/lib/carto-chat-vps/types";
 import { BrandEnrichPanel } from "@/components/enrichissement/BrandEnrichPanel";
+import {
+  CartoAwaitingLaunchPanel,
+  type CartoAwaitingLaunchTarget,
+} from "@/components/lab/CartoAwaitingLaunchPanel";
 import { portfolioDisplayName } from "@/lib/marque-portfolio";
 
 type ContactCouche = "marque" | "agence" | "autre";
@@ -92,6 +96,10 @@ export default function CartoAiPipelineChatLabPage() {
   >([]);
   /** Dernier jeton lancé via Analyse — pour « Analyser l’écran » ciblé. */
   const [lastEndMarker, setLastEndMarker] = useState<string | null>(null);
+  /** Clé file enrichissement en cours de lancement (anti double-clic). */
+  const [launchingAwaitingKey, setLaunchingAwaitingKey] = useState<
+    string | null
+  >(null);
   const [preview, setPreview] = useState<CartoChatVpsPreviewResult | null>(
     null
   );
@@ -256,6 +264,47 @@ export default function CartoAiPipelineChatLabPage() {
     setSelected(next);
   }
 
+  /** File enrichissement → remplit le formulaire solo + lance Analyse. */
+  function launchFromAwaiting(target: CartoAwaitingLaunchTarget) {
+    const name = target.company.trim();
+    if (!name) return;
+    setLaunchingAwaitingKey(target.key);
+    setError(null);
+    setCompany(name);
+    setDomain("");
+    setFicheMarket(target.market);
+    setFicheQuery(name);
+    setMarqueHits([]);
+    setCommitResult(null);
+    setBeCommitResult(null);
+    if (target.marqueId) {
+      setMarqueId(target.marqueId);
+      setMarqueNom(name);
+      setCreatingFiche(false);
+    } else {
+      setMarqueId(null);
+      setMarqueNom(name);
+      setCreatingFiche(true);
+    }
+    setPipelinePhase(target.market === "BENELUX" ? "carto_be" : "carto_fr");
+    // Ne bloque pas la file : Contabo accepte jusqu’à 15 en parallèle.
+    void runPreview({
+      company: name,
+      ficheMarket: target.market,
+      marqueId: target.marqueId,
+      marqueNom: name,
+      keepFiche: true,
+    });
+    window.setTimeout(() => {
+      setLaunchingAwaitingKey((cur) => (cur === target.key ? null : cur));
+    }, 1200);
+    requestAnimationFrame(() => {
+      document
+        .getElementById("carto-solo-classement")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
   /** Libellés UI sans « ChatGPT » / « IA » / « OpenAI ». */
   function sanitizeUiError(msg: string): string {
     const s = String(msg || "").trim();
@@ -271,12 +320,25 @@ export default function CartoAiPipelineChatLabPage() {
       .replace(/\bVPS\b/g, "Contabo");
   }
 
-  async function runPreview() {
+  async function runPreview(opts?: {
+    company?: string;
+    ficheMarket?: FicheMarket;
+    marqueId?: string | null;
+    marqueNom?: string | null;
+    /** Conserve la fiche pré-remplie (file enrichissement). */
+    keepFiche?: boolean;
+  }) {
     /** Suite FR→BE : on garde commitResult / fiche BE. Sinon reset. */
     const continuingFromFr =
-      pipelinePhase === "carto_be" && Boolean(commitResult?.marqueIdBe);
+      !opts?.keepFiche &&
+      pipelinePhase === "carto_be" &&
+      Boolean(commitResult?.marqueIdBe);
+    const selectedFiche: FicheMarket =
+      opts?.ficheMarket ?? ficheMarket;
     const market: CartoChatMarket =
-      continuingFromFr || ficheMarket === "BENELUX" ? "BENELUX" : "FR";
+      continuingFromFr || selectedFiche === "BENELUX" ? "BENELUX" : "FR";
+    const companyName = (opts?.company ?? company).trim();
+    const domainName = domain.trim();
 
     setError(null);
     setLoading(true);
@@ -287,6 +349,19 @@ export default function CartoAiPipelineChatLabPage() {
     setSelected({});
     if (continuingFromFr) {
       setPipelinePhase("carto_be");
+    } else if (opts?.keepFiche) {
+      setPipelinePhase(market === "BENELUX" ? "carto_be" : "carto_fr");
+      if (opts.marqueId) {
+        setMarqueId(opts.marqueId);
+        setMarqueNom(opts.marqueNom || companyName);
+        setCreatingFiche(false);
+      } else {
+        setMarqueId(null);
+        setMarqueNom(opts.marqueNom || companyName);
+        setCreatingFiche(true);
+      }
+      setFicheQuery(companyName);
+      setMarqueHits([]);
     } else {
       setCommitResult(null);
       setBeCommitResult(null);
@@ -299,7 +374,7 @@ export default function CartoAiPipelineChatLabPage() {
     }
     try {
       const chatPrompt = buildCartoChatResearchPrompt({
-        marque: company.trim(),
+        marque: companyName,
         market,
       });
 
@@ -308,8 +383,8 @@ export default function CartoAiPipelineChatLabPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          company: company.trim(),
-          domain: domain.trim() || undefined,
+          company: companyName,
+          domain: domainName || undefined,
           language,
           mode: "vps_start",
           chatPrompt,
@@ -353,8 +428,8 @@ export default function CartoAiPipelineChatLabPage() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            company: company.trim(),
-            domain: domain.trim() || undefined,
+            company: companyName,
+            domain: domainName || undefined,
             language,
             market,
             mode: "read_screen",
@@ -514,8 +589,8 @@ export default function CartoAiPipelineChatLabPage() {
         if (jobIsOurs && (jobState === "running" || jobState === "queued")) {
           setLoadingHint(
             jobState === "queued"
-              ? `En file — ${company.trim()}`
-              : `Analyse ${company.trim()} · ${jobChars || 0} chars`
+              ? `En file — ${companyName}`
+              : `Analyse ${companyName} · ${jobChars || 0} chars`
           );
         }
 
@@ -740,6 +815,7 @@ export default function CartoAiPipelineChatLabPage() {
         setBeCommitResult(null);
         setPipelinePhase("enrich_fr");
       }
+
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur");
     } finally {
@@ -1229,7 +1305,10 @@ export default function CartoAiPipelineChatLabPage() {
         ) : null}
       </div>
 
-      <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4">
+      <div
+        id="carto-solo-classement"
+        className="space-y-3 rounded-xl border border-gray-200 bg-white p-4"
+      >
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="block text-sm sm:col-span-1">
             <span className="mb-1 block text-gray-700">Marque</span>
@@ -1359,6 +1438,13 @@ export default function CartoAiPipelineChatLabPage() {
           </div>
         )}
       </div>
+
+      {!isFrBeBeneluxPass ? (
+        <CartoAwaitingLaunchPanel
+          launchingKey={launchingAwaitingKey}
+          onLaunch={(t) => launchFromAwaiting(t)}
+        />
+      ) : null}
 
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -1724,6 +1810,7 @@ export default function CartoAiPipelineChatLabPage() {
           </div>
         </div>
       )}
+
     </div>
   );
 }

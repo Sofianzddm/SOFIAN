@@ -469,11 +469,11 @@ export function CartoChatBatchPanel({
     <div className="space-y-4 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
-          Batch Chat · 5 onglets Contabo
+          File d’enrichissement · Contabo
         </p>
         <p className="mt-0.5 text-sm text-gray-800">
-          Enrichissement découpé en 5 files (1 marque à la fois par onglet) →
-          classé → enregistré → suivante de la même file.
+          Import file enrichissement / liste → Contabo (jusqu’à 15) → à trier →
+          classement solo ci-dessus.
         </p>
       </div>
 
@@ -673,7 +673,7 @@ export function CartoChatBatchPanel({
           {activeSummary &&
             ["pending", "running"].includes(activeSummary.status) && (
               <p className="text-xs text-indigo-900">
-                En cours · 5 onglets (1 marque / onglet). Suivi → Onglet 1…5.
+                En cours · suivi par onglet ci-dessus.
                 {triageCount > 0 ? (
                   <>
                     {" "}
@@ -703,8 +703,7 @@ export function CartoChatBatchPanel({
               >
                 Lancer
               </button>
-              . L’enrichissement sera découpé en 5 files (marque #1 → onglet
-              1, #2 → onglet 2, …).
+              . Les marques sont réparties sur les onglets de suivi.
             </p>
           ) : (
             <>
