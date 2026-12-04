@@ -63,6 +63,7 @@ import {
   canAccessFullMarqueCrm,
   canManageDiffusionOptOut,
   canWriteMarqueContactActivities,
+  canWriteMarqueContacts,
   canWriteMarqueCrm,
   isMarqueCrmReadOnly,
 } from "@/lib/marque-crm-access";
@@ -1681,6 +1682,15 @@ export default function MarqueRecordPage({
   const principalContact =
     directContacts.find((c) => c.principal) || directContacts[0] || null;
 
+  // CRM write, ou BD sur marque assignée — ajout / édition contacts client.
+  const canEditContacts =
+    !readOnly ||
+    canWriteMarqueContacts({
+      role: session?.user?.role,
+      userId: session?.user?.id,
+      assignedToId: marque.assignedToId,
+    });
+
   const overviewMetrics: { label: string; value: string; sub?: string | null }[] = [
     !readOnly
       ? {
@@ -3117,7 +3127,7 @@ export default function MarqueRecordPage({
                                         <Copy className="w-3 h-3 text-gray-400" />
                                       )}
                                     </button>
-                                    {!readOnly && (
+                                    {canEditContacts && (
                                       <button
                                         onClick={() => startEditEmail(contact)}
                                         className="p-1 rounded-md opacity-0 group-hover:opacity-100 hover:bg-gray-100 transition-all"
@@ -3151,7 +3161,7 @@ export default function MarqueRecordPage({
                                       </button>
                                     )}
                                   </span>
-                                ) : readOnly ? (
+                                ) : !canEditContacts ? (
                                   <span className="inline-flex items-center gap-1.5 text-xs text-gray-300 italic">
                                     <Mail className="w-3.5 h-3.5" />
                                     email à compléter dans Outreach
@@ -3176,7 +3186,7 @@ export default function MarqueRecordPage({
                                   </a>
                                 ) : (
                                   !isBenelux &&
-                                  !readOnly && (
+                                  canEditContacts && (
                                     <button
                                       type="button"
                                       onClick={() => setDrawerContactId(contact.id)}
@@ -3192,7 +3202,7 @@ export default function MarqueRecordPage({
                               {/* Langue (utilisée par l'outreach : relance + génération de mails) */}
                               <div className="flex items-center gap-1.5 mt-2">
                                 <Globe className="w-3.5 h-3.5 text-gray-300" />
-                                {readOnly ? (
+                                {!canEditContacts ? (
                                   <span className="text-[12px] text-gray-500">
                                     {(contact.language || "fr") === "en" ? "🇬🇧 English" : "🇫🇷 Français"}
                                   </span>
@@ -3267,7 +3277,7 @@ export default function MarqueRecordPage({
 
                               {/* Sous-marques couvertes par ce contact (peut en avoir plusieurs) */}
                               {((contact.sousMarques && contact.sousMarques.length > 0) ||
-                                !readOnly) && (
+                                canEditContacts) && (
                                 <div className="mt-2">
                                   {contact.sousMarques && contact.sousMarques.length > 0 && (
                                     <div className="flex flex-wrap items-center gap-1.5 mb-1">
@@ -3279,7 +3289,7 @@ export default function MarqueRecordPage({
                                         >
                                           <Building2 className="w-2.5 h-2.5" style={{ color: ROSE }} />
                                           {s.marque.nom}
-                                          {!readOnly && (
+                                          {canEditContacts && (
                                             <button
                                               type="button"
                                               onClick={() => removeSousMarque(contact, s.marque.id)}
@@ -3294,7 +3304,7 @@ export default function MarqueRecordPage({
                                       ))}
                                     </div>
                                   )}
-                                  {!readOnly && !isBenelux && (
+                                  {canEditContacts && !isBenelux && (
                                     <>
                                       <button
                                         type="button"
@@ -3360,7 +3370,7 @@ export default function MarqueRecordPage({
                                     <Linkedin className="w-3.5 h-3.5" />
                                   </a>
                                 )}
-                                {!readOnly && (
+                                {canEditContacts && (
                                   <button
                                     type="button"
                                     onClick={() => deleteContact(contact)}
@@ -4674,7 +4684,7 @@ export default function MarqueRecordPage({
               ? crmContacts.find((c) => c.id === drawerContactId) || null
               : null
           }
-          readOnly={readOnly}
+          readOnly={!canEditContacts}
           activitiesReadOnly={
             !canWriteMarqueContactActivities({
               role: session?.user?.role,

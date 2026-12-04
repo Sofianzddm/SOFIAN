@@ -6,7 +6,8 @@
  * - Couche « complète » (Achats-AO, fichiers AO, sync) : ADMIN + HEAD_OF_SALES (Leyna).
  * - Business Developer : pas le CRM complet — uniquement les marques
  *   explicitement assignées (`Marque.assignedToId`).
- *   Exception : notes & appels contact sur son portefeuille (logger un appel, etc.).
+ *   Exception portefeuille : ajout / édition / suppression de contacts,
+ *   notes & appels contact (logger un appel, etc.).
  * - Facturation collab (adresse / SIRET / TVA) : TM, CM, HEAD_OF_INFLUENCE
  *   en plus des rôles d’écriture CRM — nécessaire pour compléter une marque
  *   avant devis / facture sans ouvrir tout le CRM.
@@ -102,10 +103,11 @@ export function isMarqueCrmReadOnly(role: string | undefined | null): boolean {
 }
 
 /**
- * Notes & appels contact : CRM write, ou BD sur marque assignée (portefeuille).
+ * Contacts client sur une fiche : CRM write, ou BD sur marque assignée
+ * (portefeuille) — ajout / édition / suppression.
  * Le BD reste en lecture seule ailleurs sur la fiche.
  */
-export function canWriteMarqueContactActivities(opts: {
+export function canWriteMarqueContacts(opts: {
   role: string | undefined | null;
   userId: string | undefined | null;
   assignedToId: string | null | undefined;
@@ -113,6 +115,18 @@ export function canWriteMarqueContactActivities(opts: {
   if (canWriteMarqueCrm(opts.role)) return true;
   if (!isBusinessDeveloper(opts.role) || !opts.userId) return false;
   return Boolean(opts.assignedToId && opts.assignedToId === opts.userId);
+}
+
+/**
+ * Notes & appels contact : même périmètre que l’écriture des contacts
+ * (CRM write, ou BD sur marque assignée).
+ */
+export function canWriteMarqueContactActivities(opts: {
+  role: string | undefined | null;
+  userId: string | undefined | null;
+  assignedToId: string | null | undefined;
+}): boolean {
+  return canWriteMarqueContacts(opts);
 }
 
 /** Filtre Prisma : portefeuille marques du Business Developer. */

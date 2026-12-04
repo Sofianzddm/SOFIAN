@@ -7,7 +7,7 @@ import { setMarqueContactDiffusionOptOut } from "@/lib/diffusion-opt-out";
 import {
   canBusinessDeveloperAccessMarque,
   canManageDiffusionOptOut,
-  canWriteMarqueCrm,
+  canWriteMarqueContacts,
 } from "@/lib/marque-crm-access";
 import { isBusinessDeveloper } from "@/lib/business-developer";
 import { syncMarqueAgenciesFromCartoContacts } from "@/lib/agency-partner";
@@ -15,6 +15,7 @@ import { syncMarqueAgenciesFromCartoContacts } from "@/lib/agency-partner";
 /**
  * POST → ajout rapide d'un contact depuis la fiche marque (sans passer par
  * la page d'édition qui remplace toute la liste).
+ * CRM write, ou Business Developer sur marque assignée (portefeuille).
  */
 export async function POST(
   request: NextRequest,
@@ -25,17 +26,23 @@ export async function POST(
     if (!session?.user) {
       return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
     }
-    if (!canWriteMarqueCrm(session.user.role)) {
-      return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
-    }
 
     const { id } = await params;
     const marque = await prisma.marque.findUnique({
       where: { id },
-      select: { id: true },
+      select: { id: true, assignedToId: true },
     });
     if (!marque) {
       return NextResponse.json({ error: "Marque non trouvée" }, { status: 404 });
+    }
+    if (
+      !canWriteMarqueContacts({
+        role: session.user.role,
+        userId: session.user.id,
+        assignedToId: marque.assignedToId,
+      })
+    ) {
+      return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
     }
 
     const body = (await request.json().catch(() => ({}))) as {
@@ -217,7 +224,18 @@ export async function PATCH(
       }
     }
 
-    if (!canWriteMarqueCrm(session.user.role)) {
+    const marqueForWrite = await prisma.marque.findUnique({
+      where: { id },
+      select: { assignedToId: true },
+    });
+    if (
+      !marqueForWrite ||
+      !canWriteMarqueContacts({
+        role: session.user.role,
+        userId: session.user.id,
+        assignedToId: marqueForWrite.assignedToId,
+      })
+    ) {
       return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
     }
 
@@ -505,11 +523,23 @@ export async function DELETE(
     if (!session?.user) {
       return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
     }
-    if (!canWriteMarqueCrm(session.user.role)) {
+
+    const { id } = await params;
+    const marque = await prisma.marque.findUnique({
+      where: { id },
+      select: { assignedToId: true },
+    });
+    if (
+      !marque ||
+      !canWriteMarqueContacts({
+        role: session.user.role,
+        userId: session.user.id,
+        assignedToId: marque.assignedToId,
+      })
+    ) {
       return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
     }
 
-    const { id } = await params;
     const contactId = request.nextUrl.searchParams.get("contactId");
     if (!contactId) {
       return NextResponse.json({ error: "contactId requis." }, { status: 400 });
