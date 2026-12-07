@@ -58,7 +58,8 @@ export default function PartnersLayout({
             Accès réservé
           </h1>
           <p className="text-sm text-gray-500">
-            Seuls les administrateurs et la Head of Sales peuvent accéder au module partenaires.
+            Seuls les administrateurs et la Head of Sales peuvent accéder au CRM
+            Agences.
           </p>
         </div>
       </div>
@@ -80,7 +81,7 @@ export default function PartnersLayout({
               }`}
             >
               <Building2 className="w-4 h-4" />
-              Partenaires
+              CRM Agences
             </Link>
             <Link
               href="/partners/projects"

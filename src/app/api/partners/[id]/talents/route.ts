@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 
-const MANAGE_ROLES = ["ADMIN", "HEAD_OF"] as const;
+const MANAGE_ROLES = ["ADMIN", "HEAD_OF", "HEAD_OF_SALES"] as const;
 type Role = (typeof MANAGE_ROLES)[number] | string;
 
 function canManage(role: Role) {

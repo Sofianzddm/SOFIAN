@@ -628,6 +628,16 @@ export default function MarqueRecordPage({
   const [hierarchyBusy, setHierarchyBusy] = useState(false);
   const [hierarchyError, setHierarchyError] = useState<string | null>(null);
 
+  // Lien manuel marque ↔ agence (CRM)
+  const [agencyLinkQuery, setAgencyLinkQuery] = useState("");
+  const [agencyLinkHits, setAgencyLinkHits] = useState<
+    { id: string; name: string; market?: string }[]
+  >([]);
+  const [agencyLinkSearching, setAgencyLinkSearching] = useState(false);
+  const [agencyLinkBusy, setAgencyLinkBusy] = useState(false);
+  const [agencyUnlinkBusyId, setAgencyUnlinkBusyId] = useState<string | null>(null);
+  const [agencyLinkFlash, setAgencyLinkFlash] = useState<string | null>(null);
+
   // Attribution d'un contact à une sous-marque
   const [assignOpenId, setAssignOpenId] = useState<string | null>(null);
   const [assignBusy, setAssignBusy] = useState(false);
@@ -918,6 +928,101 @@ export default function MarqueRecordPage({
       if (res.ok) await fetchMarque();
     } finally {
       setHierarchyBusy(false);
+    }
+  };
+
+  const searchAgencyToLink = async (q: string) => {
+    setAgencyLinkQuery(q);
+    if (q.trim().length < 1) {
+      setAgencyLinkHits([]);
+      return;
+    }
+    setAgencyLinkSearching(true);
+    try {
+      const res = await fetch("/api/partners/options");
+      const data = await res.json().catch(() => ({}));
+      const linked = new Set((marque?.partners || []).map((l) => l.partner.id));
+      const needle = q.trim().toLowerCase();
+      setAgencyLinkHits(
+        (Array.isArray(data.partners) ? data.partners : [])
+          .filter(
+            (p: { id: string; name: string }) =>
+              !linked.has(p.id) && p.name.toLowerCase().includes(needle)
+          )
+          .slice(0, 8)
+      );
+    } catch {
+      setAgencyLinkHits([]);
+    } finally {
+      setAgencyLinkSearching(false);
+    }
+  };
+
+  const linkAgencyToMarque = async (partnerId: string, partnerName: string) => {
+    if (!marque?.id || agencyLinkBusy) return;
+    setAgencyLinkBusy(true);
+    setAgencyLinkFlash(null);
+    try {
+      const res = await fetch(`/api/marques/${marque.id}/partners`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ partnerId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Lien impossible");
+      setAgencyLinkFlash(data.message || `${partnerName} liée`);
+      setAgencyLinkQuery("");
+      setAgencyLinkHits([]);
+      await fetchMarque();
+    } catch (e) {
+      setAgencyLinkFlash(e instanceof Error ? e.message : "Erreur");
+    } finally {
+      setAgencyLinkBusy(false);
+    }
+  };
+
+  const createAndLinkAgency = async () => {
+    const name = agencyLinkQuery.trim();
+    if (!marque?.id || !name || agencyLinkBusy) return;
+    setAgencyLinkBusy(true);
+    setAgencyLinkFlash(null);
+    try {
+      const res = await fetch(`/api/marques/${marque.id}/partners`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ partnerName: name }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Création / lien impossible");
+      setAgencyLinkFlash(data.message || `${name} liée`);
+      setAgencyLinkQuery("");
+      setAgencyLinkHits([]);
+      await fetchMarque();
+    } catch (e) {
+      setAgencyLinkFlash(e instanceof Error ? e.message : "Erreur");
+    } finally {
+      setAgencyLinkBusy(false);
+    }
+  };
+
+  const unlinkAgencyFromMarque = async (partnerId: string, partnerName: string) => {
+    if (!marque?.id || agencyUnlinkBusyId) return;
+    if (!confirm(`Retirer ${partnerName} des agences de ${marque.nom} ?`)) return;
+    setAgencyUnlinkBusyId(partnerId);
+    setAgencyLinkFlash(null);
+    try {
+      const res = await fetch(
+        `/api/marques/${marque.id}/partners?partnerId=${encodeURIComponent(partnerId)}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Retrait impossible");
+      setAgencyLinkFlash(data.message || `${partnerName} retirée`);
+      await fetchMarque();
+    } catch (e) {
+      setAgencyLinkFlash(e instanceof Error ? e.message : "Erreur");
+    } finally {
+      setAgencyUnlinkBusyId(null);
     }
   };
 
@@ -3528,19 +3633,86 @@ export default function MarqueRecordPage({
                     )}
                   </div>
                   <p className="text-[11px] text-gray-400 max-w-sm text-right leading-snug">
-                    Pas en client direct — emails @monks.com, @woo.paris, @nicework.fr… vivent ici.
+                    Lie manuellement ou via carto — emails @monks.com, @woo.paris… vivent ici.
                   </p>
                 </div>
+
+                {canFullCrm && (
+                  <div className="px-5 py-3 border-b border-black/[0.04] bg-[#FAF9F7]/60 relative">
+                    <div className="flex items-center gap-2 rounded-lg border border-black/[0.08] bg-white px-3 py-2">
+                      <Search className="w-4 h-4 text-gray-400 shrink-0" />
+                      <input
+                        type="text"
+                        value={agencyLinkQuery}
+                        onChange={(e) => void searchAgencyToLink(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void createAndLinkAgency();
+                          }
+                        }}
+                        placeholder="Lier une agence (nom)…"
+                        className="flex-1 bg-transparent text-[13px] outline-none placeholder:text-gray-400"
+                      />
+                      {agencyLinkSearching || agencyLinkBusy ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-gray-400" />
+                      ) : agencyLinkQuery.trim().length >= 2 ? (
+                        <button
+                          type="button"
+                          onClick={() => void createAndLinkAgency()}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold shrink-0"
+                          style={{ color: ROSE }}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Créer / lier
+                        </button>
+                      ) : null}
+                    </div>
+                    {agencyLinkHits.length > 0 && (
+                      <ul className="absolute z-20 left-5 right-5 mt-1 rounded-lg border border-black/[0.08] bg-white shadow-lg overflow-hidden">
+                        {agencyLinkHits.map((p) => (
+                          <li key={p.id}>
+                            <button
+                              type="button"
+                              disabled={agencyLinkBusy}
+                              onClick={() => void linkAgencyToMarque(p.id, p.name)}
+                              className="w-full flex items-center justify-between gap-3 px-3 py-2.5 text-left text-[13px] hover:bg-gray-50 disabled:opacity-50"
+                            >
+                              <span>
+                                <span className="font-medium" style={{ color: INK }}>
+                                  {p.name}
+                                </span>
+                                {p.market ? (
+                                  <span className="text-gray-400 ml-2">{p.market}</span>
+                                ) : null}
+                              </span>
+                              <span
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold"
+                                style={{ color: ROSE }}
+                              >
+                                <Link2 className="w-3.5 h-3.5" />
+                                Lier
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {agencyLinkFlash && (
+                      <p className="mt-2 text-[12px] text-emerald-700">{agencyLinkFlash}</p>
+                    )}
+                  </div>
+                )}
 
                 {partnerLinks.length === 0 &&
                 agencyContacts.length === 0 &&
                 agencyContactHints.length === 0 ? (
                   <div className="text-center py-14 px-5">
                     <Briefcase className="w-10 h-10 text-gray-200 mx-auto mb-3" />
-                    <p className="text-sm text-gray-400">Aucune agence détectée</p>
+                    <p className="text-sm text-gray-400">Aucune agence liée</p>
                     <p className="text-xs text-gray-300 mt-1 max-w-md mx-auto">
-                      Dès qu&apos;un contact est tagué « Agence … » à l&apos;analyse ou a un email
-                      @monks.com / @woo.paris…, elle apparaît ici.
+                      Cherche une agence ci-dessus, ou attends qu&apos;un contact carto
+                      (@monks.com / @woo.paris…) la crée automatiquement.
                     </p>
                   </div>
                 ) : (
@@ -3583,7 +3755,9 @@ export default function MarqueRecordPage({
                                     ? "Carto"
                                     : link.source === "INBOUND"
                                       ? "Inbound"
-                                      : link.source}
+                                      : link.source === "MANUAL"
+                                        ? "Manuel"
+                                        : link.source}
                                 </span>
                                 {link.partner.market && (
                                   <span className="text-[10px] text-gray-400">
@@ -3592,16 +3766,37 @@ export default function MarqueRecordPage({
                                 )}
                               </div>
                               <p className="text-[12px] text-gray-400 mt-0.5">
-                                Fiche Partner CRM · pas d&apos;enrôlement Outreach Clients
+                                Fiche CRM agence · pas d&apos;enrôlement Outreach Clients
                               </p>
                             </div>
-                            <Link
-                              href={`/partners/manage/${link.partner.id}`}
-                              className="shrink-0 text-[12px] font-medium hover:underline"
-                              style={{ color: ROSE }}
-                            >
-                              Ouvrir
-                            </Link>
+                            <div className="flex items-center gap-3 shrink-0">
+                              {canFullCrm && (
+                                <button
+                                  type="button"
+                                  disabled={agencyUnlinkBusyId === link.partner.id}
+                                  onClick={() =>
+                                    void unlinkAgencyFromMarque(
+                                      link.partner.id,
+                                      link.partner.name
+                                    )
+                                  }
+                                  className="text-[12px] font-medium text-gray-400 hover:text-red-600 disabled:opacity-50"
+                                >
+                                  {agencyUnlinkBusyId === link.partner.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    "Retirer"
+                                  )}
+                                </button>
+                              )}
+                              <Link
+                                href={`/partners/manage/${link.partner.id}`}
+                                className="text-[12px] font-medium hover:underline"
+                                style={{ color: ROSE }}
+                              >
+                                Ouvrir
+                              </Link>
+                            </div>
                           </div>
                           {related.length > 0 && (
                             <ul className="mt-3 space-y-2">
@@ -4583,7 +4778,8 @@ export default function MarqueRecordPage({
                     </p>
                     {(marque.partners || []).length === 0 ? (
                       <p className="text-[11px] text-gray-300 italic leading-snug">
-                        Auto si email agence (@monks.com, @woo.paris…) — hors contacts directs.
+                        Onglet Agences pour lier manuellement, ou auto via email
+                        (@monks.com, @woo.paris…).
                       </p>
                     ) : (
                       <ul className="space-y-1.5">
@@ -4601,7 +4797,9 @@ export default function MarqueRecordPage({
                                 ? "Carto"
                                 : link.source === "INBOUND"
                                   ? "Inbound"
-                                  : link.source}
+                                  : link.source === "MANUAL"
+                                    ? "Manuel"
+                                    : link.source}
                             </span>
                           </li>
                         ))}

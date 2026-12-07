@@ -98,6 +98,12 @@ const menuItems = [
     roles: ["HEAD_OF_SALES", "ADMIN"],
   },
   {
+    label: "CRM Agences",
+    href: "/partners",
+    icon: Briefcase,
+    roles: ["HEAD_OF_SALES", "ADMIN"],
+  },
+  {
     label: "Réponses IA",
     href: "/sales-reply",
     icon: Sparkles,

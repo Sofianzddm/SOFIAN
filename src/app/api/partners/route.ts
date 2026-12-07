@@ -41,7 +41,7 @@ const LIST_ROLES = [
   "CM",
 ] as const;
 
-const MANAGE_ROLES = ["ADMIN", "HEAD_OF"] as const;
+const MANAGE_ROLES = ["ADMIN", "HEAD_OF", "HEAD_OF_SALES"] as const;
 
 type Role = (typeof LIST_ROLES)[number] | (typeof MANAGE_ROLES)[number] | string;
 

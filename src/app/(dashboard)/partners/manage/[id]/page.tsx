@@ -18,7 +18,24 @@ import {
   Crown,
   FileSpreadsheet,
   Send,
+  Link2,
+  Plus,
+  X,
+  Search,
+  ExternalLink,
 } from "lucide-react";
+
+interface LinkedMarque {
+  linkId: string;
+  source: string;
+  createdAt: string;
+  id: string;
+  nom: string;
+  slug: string | null;
+  secteur: string | null;
+  ville: string | null;
+  siteWeb: string | null;
+}
 
 interface AgencyContact {
   id: string;
@@ -71,9 +88,16 @@ export default function PartnerDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const { data: session } = useSession();
-  const canAgencyOutreach = ["ADMIN", "HEAD_OF_SALES"].includes(
-    session?.user?.role || ""
-  );
+  const role = session?.user?.role || "";
+  const canAgencyOutreach = ["ADMIN", "HEAD_OF_SALES"].includes(role);
+  const canLinkMarques = [
+    "ADMIN",
+    "HEAD_OF",
+    "HEAD_OF_INFLUENCE",
+    "HEAD_OF_SALES",
+    "BUSINESS_DEVELOPER",
+    "CASTING_MANAGER",
+  ].includes(role);
   const [loading, setLoading] = useState(true);
   const [partner, setPartner] = useState<any>(null);
   const [stats, setStats] = useState<PartnerStats | null>(null);
@@ -94,6 +118,14 @@ export default function PartnerDetailPage() {
   const [enrollingId, setEnrollingId] = useState<string | null>(null);
   const [enrollingAll, setEnrollingAll] = useState(false);
   const [enrollFlash, setEnrollFlash] = useState<string | null>(null);
+  const [marqueQuery, setMarqueQuery] = useState("");
+  const [marqueHits, setMarqueHits] = useState<
+    { id: string; nom: string; ville?: string }[]
+  >([]);
+  const [searchingMarques, setSearchingMarques] = useState(false);
+  const [linkingMarque, setLinkingMarque] = useState(false);
+  const [unlinkingMarqueId, setUnlinkingMarqueId] = useState<string | null>(null);
+  const [marqueFlash, setMarqueFlash] = useState<string | null>(null);
 
   useEffect(() => {
     if (params.id) {
@@ -250,6 +282,79 @@ export default function PartnerDetailPage() {
     await fetchData();
   }
 
+  async function searchMarques(q: string) {
+    setMarqueQuery(q);
+    if (q.trim().length < 2) {
+      setMarqueHits([]);
+      return;
+    }
+    setSearchingMarques(true);
+    try {
+      const res = await fetch(
+        `/api/marques/search?q=${encodeURIComponent(q.trim())}`
+      );
+      const data = await res.json().catch(() => ({}));
+      const linkedIds = new Set(
+        ((partner?.marques || []) as LinkedMarque[]).map((m) => m.id)
+      );
+      setMarqueHits(
+        (Array.isArray(data.marques) ? data.marques : [])
+          .filter((m: { id: string }) => !linkedIds.has(m.id))
+          .slice(0, 8)
+      );
+    } catch {
+      setMarqueHits([]);
+    } finally {
+      setSearchingMarques(false);
+    }
+  }
+
+  async function linkMarque(marqueId: string, nom: string) {
+    if (!params.id || linkingMarque) return;
+    setLinkingMarque(true);
+    setMarqueFlash(null);
+    try {
+      const res = await fetch(`/api/partners/${params.id}/marques`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ marqueId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Lien impossible");
+      setMarqueFlash(data.message || `${nom} liée`);
+      setMarqueQuery("");
+      setMarqueHits([]);
+      await fetchData();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Erreur");
+    } finally {
+      setLinkingMarque(false);
+    }
+  }
+
+  async function unlinkMarque(marqueId: string, nom: string) {
+    if (!params.id || unlinkingMarqueId) return;
+    if (!confirm(`Retirer ${nom} des marques accompagnées par cette agence ?`)) {
+      return;
+    }
+    setUnlinkingMarqueId(marqueId);
+    setMarqueFlash(null);
+    try {
+      const res = await fetch(
+        `/api/partners/${params.id}/marques?marqueId=${encodeURIComponent(marqueId)}`,
+        { method: "DELETE" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Retrait impossible");
+      setMarqueFlash(data.message || `${nom} retirée`);
+      await fetchData();
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Erreur");
+    } finally {
+      setUnlinkingMarqueId(null);
+    }
+  }
+
   /** Régénère l'Excel des contacts (même colonnes que l'import Prospection Agences). */
   async function exportContactsExcel() {
     const contacts = (partner?.agencyContacts || []) as AgencyContact[];
@@ -394,8 +499,19 @@ export default function PartnerDetailPage() {
             </div>
           )}
           <div>
+            <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">
+              Fiche CRM agence
+            </p>
             <h1 className="text-3xl font-bold">{partner.name}</h1>
-            <p className="text-gray-600">/{partner.slug}</p>
+            <p className="text-gray-600">
+              /{partner.slug}
+              {partner.market ? ` · ${partner.market}` : ""}
+              {(partner.marques || []).length > 0
+                ? ` · ${(partner.marques as LinkedMarque[]).length} marque${
+                    (partner.marques as LinkedMarque[]).length > 1 ? "s" : ""
+                  }`
+                : ""}
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -414,6 +530,143 @@ export default function PartnerDetailPage() {
             Éditer
           </Link>
         </div>
+      </div>
+
+      {/* Marques CRM accompagnées */}
+      <div className="bg-white rounded-xl border mb-8 overflow-hidden">
+        <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4 border-b border-gray-100">
+          <div>
+            <div className="flex items-center gap-2">
+              <Link2 className="w-4 h-4 text-gray-500" />
+              <h2 className="text-lg font-semibold">Marques accompagnées</h2>
+            </div>
+            <p className="text-sm text-gray-500 mt-0.5">
+              Liens vers les fiches CRM marque — note ici les annonceurs que
+              cette agence représente.
+            </p>
+          </div>
+          <span className="text-xs font-medium text-gray-500 bg-gray-50 px-2 py-1 rounded-md">
+            {(partner.marques || []).length} liée
+            {(partner.marques || []).length > 1 ? "s" : ""}
+          </span>
+        </div>
+
+        {marqueFlash && (
+          <div className="mx-5 mt-4 px-3 py-2 rounded-lg text-sm bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-100">
+            {marqueFlash}
+          </div>
+        )}
+
+        {canLinkMarques && (
+          <div className="px-5 pt-4 pb-2 relative">
+            <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2">
+              <Search className="w-4 h-4 text-gray-400 shrink-0" />
+              <input
+                type="text"
+                value={marqueQuery}
+                onChange={(e) => void searchMarques(e.target.value)}
+                placeholder="Rechercher une fiche marque CRM à lier…"
+                className="flex-1 bg-transparent text-sm outline-none placeholder:text-gray-400"
+              />
+              {searchingMarques && (
+                <Loader2 className="w-4 h-4 animate-spin text-gray-400" />
+              )}
+            </div>
+            {marqueHits.length > 0 && (
+              <ul className="absolute z-20 left-5 right-5 mt-1 rounded-lg border border-gray-200 bg-white shadow-lg overflow-hidden">
+                {marqueHits.map((m) => (
+                  <li key={m.id}>
+                    <button
+                      type="button"
+                      disabled={linkingMarque}
+                      onClick={() => void linkMarque(m.id, m.nom)}
+                      className="w-full flex items-center justify-between gap-3 px-3 py-2.5 text-left text-sm hover:bg-gray-50 disabled:opacity-50"
+                    >
+                      <span>
+                        <span className="font-medium text-gray-900">{m.nom}</span>
+                        {m.ville ? (
+                          <span className="text-gray-400 ml-2">{m.ville}</span>
+                        ) : null}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700">
+                        <Plus className="w-3.5 h-3.5" />
+                        Lier
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {(partner.marques || []).length === 0 ? (
+          <div className="text-center py-10 px-5">
+            <p className="text-gray-500 text-sm">Aucune marque liée pour l’instant.</p>
+            <p className="text-xs text-gray-400 mt-1">
+              Cherche une fiche CRM marque ci-dessus pour noter qu’elle accompagne
+              cet annonceur.
+            </p>
+          </div>
+        ) : (
+          <ul className="divide-y divide-gray-50">
+            {(partner.marques as LinkedMarque[]).map((m) => (
+              <li
+                key={m.linkId}
+                className="flex flex-wrap items-center gap-3 px-5 py-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/marques/${m.id}`}
+                      className="font-semibold text-gray-900 hover:underline"
+                    >
+                      {m.nom}
+                    </Link>
+                    <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-gray-100 text-gray-500">
+                      {m.source === "CARTO"
+                        ? "Carto"
+                        : m.source === "INBOUND"
+                          ? "Inbound"
+                          : m.source === "MANUAL"
+                            ? "Manuel"
+                            : m.source}
+                    </span>
+                  </div>
+                  <p className="text-xs text-gray-400 mt-0.5 truncate">
+                    {[m.secteur, m.ville, m.siteWeb].filter(Boolean).join(" · ") ||
+                      "Fiche CRM marque"}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Link
+                    href={`/marques/${m.id}`}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline"
+                  >
+                    Ouvrir
+                    <ExternalLink className="w-3 h-3" />
+                  </Link>
+                  {canLinkMarques && (
+                    <button
+                      type="button"
+                      disabled={unlinkingMarqueId === m.id}
+                      onClick={() => void unlinkMarque(m.id, m.nom)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-red-600 disabled:opacity-50"
+                      title="Retirer le lien"
+                    >
+                      {unlinkingMarqueId === m.id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <X className="w-3.5 h-3.5" />
+                      )}
+                      Retirer
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {/* Période */}

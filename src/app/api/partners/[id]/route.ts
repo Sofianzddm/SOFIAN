@@ -12,7 +12,7 @@ const VIEW_ROLES = [
   "CM",
 ] as const;
 
-const MANAGE_ROLES = ["ADMIN", "HEAD_OF"] as const;
+const MANAGE_ROLES = ["ADMIN", "HEAD_OF", "HEAD_OF_SALES"] as const;
 
 type Role = (typeof VIEW_ROLES)[number] | (typeof MANAGE_ROLES)[number] | string;
 
@@ -73,6 +73,7 @@ export async function GET(
       topTalentsRaw,
       sessionDurationAgg,
       recentActivity,
+      marqueLinks,
     ] = await Promise.all([
         prisma.partner.findUnique({
           where: { id },
@@ -145,6 +146,25 @@ export async function GET(
           },
           orderBy: { createdAt: "desc" },
           take: 50,
+        }),
+        prisma.marquePartner.findMany({
+          where: { partnerId: id },
+          orderBy: { createdAt: "desc" },
+          select: {
+            id: true,
+            source: true,
+            createdAt: true,
+            marque: {
+              select: {
+                id: true,
+                nom: true,
+                slug: true,
+                secteur: true,
+                ville: true,
+                siteWeb: true,
+              },
+            },
+          },
         }),
       ]);
 
@@ -266,6 +286,17 @@ export async function GET(
           stats: pt.talent.stats,
         })),
         agencyContacts,
+        marques: marqueLinks.map((l) => ({
+          linkId: l.id,
+          source: l.source,
+          createdAt: l.createdAt,
+          id: l.marque.id,
+          nom: l.marque.nom,
+          slug: l.marque.slug,
+          secteur: l.marque.secteur,
+          ville: l.marque.ville,
+          siteWeb: l.marque.siteWeb,
+        })),
       },
       stats: {
         period,
@@ -478,7 +509,7 @@ export async function PUT(
   }
 }
 
-// DELETE /api/partners/[id] - supprimer un partenaire (ADMIN uniquement)
+// DELETE /api/partners/[id] - supprimer un partenaire (ADMIN / HEAD_OF_SALES)
 export async function DELETE(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -490,9 +521,9 @@ export async function DELETE(
     }
 
     const role = (session.user as { role?: Role }).role || "TALENT";
-    if (role !== "ADMIN") {
+    if (role !== "ADMIN" && role !== "HEAD_OF_SALES") {
       return NextResponse.json(
-        { error: "Seuls les administrateurs peuvent supprimer un partenaire" },
+        { error: "Seuls Admin / Head of Sales peuvent supprimer une agence" },
         { status: 403 }
       );
     }

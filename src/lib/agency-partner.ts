@@ -152,6 +152,20 @@ export async function linkPartnerToMarque(input: {
   return { id: created.id, created: true };
 }
 
+/** Retire le lien CRM marque ↔ agence. Idempotent. */
+export async function unlinkPartnerFromMarque(input: {
+  marqueId: string;
+  partnerId: string;
+}): Promise<{ removed: boolean }> {
+  const result = await prisma.marquePartner.deleteMany({
+    where: {
+      marqueId: input.marqueId,
+      partnerId: input.partnerId,
+    },
+  });
+  return { removed: result.count > 0 };
+}
+
 /**
  * Résout une agence à partir d'un email (domaine connu ou Partner déjà en base
  * via AgencyContact / contactEmail).
