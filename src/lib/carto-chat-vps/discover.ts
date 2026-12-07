@@ -229,6 +229,7 @@ export async function runChatDiscover(opts: {
     chatAnswer: chat.text,
     contacts: structured.contacts,
     agencies: structured.agencies,
+    similarBrands: structured.similarBrands,
     meta: {
       model: chat.model,
       usedWebSearch: chat.usedWebSearch,
@@ -339,6 +340,7 @@ export async function runChatVps(opts: {
     chatAnswer: answer,
     contacts: structured.contacts,
     agencies: structured.agencies,
+    similarBrands: structured.similarBrands,
     meta: {
       model: "chatgpt-web-vps",
       usedWebSearch: true,
@@ -426,6 +428,7 @@ export async function runChatReadScreen(opts: {
     chatAnswer: answer,
     contacts: structured.contacts,
     agencies: structured.agencies,
+    similarBrands: structured.similarBrands,
     meta: {
       model: "chatgpt-web-read",
       usedWebSearch: true,
@@ -467,6 +470,7 @@ export async function runChatPaste(opts: {
     chatAnswer,
     contacts: structured.contacts,
     agencies: structured.agencies,
+    similarBrands: structured.similarBrands,
     meta: {
       model: null,
       usedWebSearch: false,

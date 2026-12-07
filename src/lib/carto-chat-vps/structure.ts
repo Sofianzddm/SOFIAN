@@ -320,9 +320,16 @@ export type StructuredAgency = {
   primary: boolean;
 };
 
+export type StructuredSimilarBrand = {
+  name: string;
+  reason: string;
+  website: string | null;
+};
+
 export type StructuredChat = {
   contacts: CartoAiContactCandidate[];
   agencies: StructuredAgency[];
+  similarBrands: StructuredSimilarBrand[];
 };
 
 /** Sous ce seuil → 2e passe pour récupérer les oubliés (com DPP, digital, P4…). */
@@ -358,6 +365,161 @@ function parseAgencies(raw: unknown[]): StructuredAgency[] {
     .filter((a): a is StructuredAgency => Boolean(a));
 }
 
+function normalizeWebsite(raw: unknown): string | null {
+  const s = String(raw || "")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  if (!s || s === "—" || s === "-" || /^n\/?a$/i.test(s)) return null;
+  if (/^https?:\/\//i.test(s)) return s.slice(0, 300);
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(s)) {
+    return `https://${s}`.slice(0, 300);
+  }
+  return null;
+}
+
+/** Parse + dédup (max 10) — ignore la marque analysée. */
+function parseSimilarBrands(
+  raw: unknown,
+  analyzedCompany: string
+): StructuredSimilarBrand[] {
+  if (!Array.isArray(raw)) return [];
+  const analyzed = analyzedCompany.trim().toLowerCase();
+  const seen = new Set<string>();
+  const out: StructuredSimilarBrand[] = [];
+  for (const row of raw) {
+    if (!row || typeof row !== "object") continue;
+    const o = row as Record<string, unknown>;
+    const name = String(o.name || o.nom || o.marque || "").trim();
+    if (!name || name.length < 2) continue;
+    const key = name.toLowerCase();
+    if (analyzed && (key === analyzed || key.includes(analyzed) || analyzed.includes(key))) {
+      continue;
+    }
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const reason = String(o.reason || o.pourquoi || o.why || "")
+      .trim()
+      .slice(0, 280);
+    out.push({
+      name: name.slice(0, 120),
+      reason: reason || "Marque similaire (secteur / audience)",
+      website: normalizeWebsite(o.website || o.site || o.url),
+    });
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+function mergeSimilarBrands(
+  base: StructuredSimilarBrand[],
+  extra: StructuredSimilarBrand[],
+  analyzedCompany: string
+): StructuredSimilarBrand[] {
+  return parseSimilarBrands(
+    [...base, ...extra].map((b) => ({
+      name: b.name,
+      reason: b.reason,
+      website: b.website,
+    })),
+    analyzedCompany
+  );
+}
+
+/**
+ * Filet si le JSON OpenAI rate la section 6 : parse le tableau markdown
+ * « Marques similaires à prospecter » dans la réponse Chat.
+ */
+function extractSimilarBrandsFromAnswer(
+  chatAnswer: string,
+  analyzedCompany: string
+): StructuredSimilarBrand[] {
+  const text = String(chatAnswer || "");
+  if (text.length < 80) return [];
+
+  const sectionRe =
+    /(?:^|\n)#{0,3}\s*(?:\d+\s*[.)-]?\s*)?Marques?\s+similaires[^\n]*\n([\s\S]*?)(?=\n#{1,3}\s*(?:\d+\s*[.)-]|\w)|$)/i;
+  const section = sectionRe.exec(text)?.[1] || "";
+  const block = section.trim().length > 40 ? section : text;
+
+  const rawRows: Array<{
+    name: string;
+    reason: string;
+    website: string | null;
+  }> = [];
+
+  for (const line of block.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.includes("|")) continue;
+    if (/^\|?\s*:?-{2,}/.test(trimmed)) continue;
+
+    const cells = trimmed
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map((c) => c.trim());
+    if (cells.length < 2) continue;
+
+    // Header : # | Marque | Pourquoi | Site
+    const joined = cells.join(" ").toLowerCase();
+    if (
+      /\bmarque\b/.test(joined) &&
+      (/\bpourquoi\b/.test(joined) || /\bsite\b/.test(joined))
+    ) {
+      continue;
+    }
+
+    // Colonnes : [#,] Marque, Pourquoi, Site  OU  Marque, Pourquoi [, Site]
+    let name = "";
+    let reason = "";
+    let websiteRaw = "";
+    if (cells.length >= 4 && /^\d+$/.test(cells[0] || "")) {
+      name = cells[1] || "";
+      reason = cells[2] || "";
+      websiteRaw = cells[3] || "";
+    } else if (cells.length >= 3) {
+      name = cells[0] || "";
+      reason = cells[1] || "";
+      websiteRaw = cells[2] || "";
+    } else {
+      name = cells[0] || "";
+      reason = cells[1] || "";
+    }
+
+    name = name.replace(/^\d+[.)]\s*/, "").trim();
+    if (!name || name.length < 2) continue;
+    if (/^(marque|#|nom)$/i.test(name)) continue;
+
+    rawRows.push({
+      name,
+      reason: reason.trim(),
+      website: normalizeWebsite(websiteRaw),
+    });
+    if (rawRows.length >= 12) break;
+  }
+
+  // Listes hors tableau : « 1. Brand — raison »
+  if (rawRows.length === 0) {
+    const listBlock = section.trim().length > 40 ? section : "";
+    if (listBlock) {
+      for (const line of listBlock.split("\n")) {
+        const m = line
+          .trim()
+          .match(
+            /^(?:\d+[.)]|[-*•])\s*\*?\*?([^*|—\-:]+?)\*?\*?\s*[—\-–:]\s*(.+)$/
+          );
+        if (!m) continue;
+        const name = m[1]!.trim();
+        const reason = m[2]!.trim();
+        if (name.length < 2) continue;
+        rawRows.push({ name, reason, website: null });
+        if (rawRows.length >= 12) break;
+      }
+    }
+  }
+
+  return parseSimilarBrands(rawRows, analyzedCompany);
+}
+
 function jsonSchemaHint(): string {
   return `{
   "agencies": [{
@@ -376,6 +538,11 @@ function jsonSchemaHint(): string {
     "localisation":"…",
     "linkedinUrl":"https://linkedin.com/in/… ou null",
     "note":"preuve courte (communiqué, offre, LinkedIn…)"
+  }],
+  "similarBrands": [{
+    "name":"…",
+    "reason":"pourquoi similaire (1 phrase)",
+    "website":"https://… ou null"
   }]
 }`;
 }
@@ -392,7 +559,12 @@ async function callStructureModel(opts: {
   apiKey: string;
   system: string;
   user: string;
-}): Promise<{ contacts: CartoAiContactCandidate[]; agencies: StructuredAgency[] }> {
+  analyzedCompany: string;
+}): Promise<{
+  contacts: CartoAiContactCandidate[];
+  agencies: StructuredAgency[];
+  similarBrands: StructuredSimilarBrand[];
+}> {
   // Sanitize AVANT stringify : réponses Chat longues / emoji / DOM scrapé.
   const system = sanitizeOpenAiText(opts.system);
   const user = sanitizeOpenAiText(opts.user);
@@ -425,6 +597,8 @@ async function callStructureModel(opts: {
   const parsed = extractJsonObject(text) as {
     contacts?: unknown[];
     agencies?: unknown[];
+    similarBrands?: unknown[];
+    marquesSimilaires?: unknown[];
   };
 
   const contacts = (Array.isArray(parsed.contacts) ? parsed.contacts : [])
@@ -439,6 +613,10 @@ async function callStructureModel(opts: {
     contacts,
     agencies: parseAgencies(
       Array.isArray(parsed.agencies) ? parsed.agencies : []
+    ),
+    similarBrands: parseSimilarBrands(
+      parsed.similarBrands ?? parsed.marquesSimilaires,
+      opts.analyzedCompany
     ),
   };
 }
@@ -605,6 +783,7 @@ export async function structureChatAnswer(opts: {
 
   const first = await callStructureModel({
     apiKey,
+    analyzedCompany: opts.company,
     system:
       "Tu structures des réponses research influence en JSON strict. Extraction EXHAUSTIVE.",
     user: `Tu structures la réponse ChatGPT suivante pour Glow-up (carto influence).
@@ -622,12 +801,14 @@ ${jsonSchemaHint()}
 
 Règles EXHAUSTIVES (critique — ne pas sous-extraire):
 - Objectif: 15 à 30 contacts si la réponse en cite autant. INTERDIT de s'arrêter à 3–10.
-- Parcours TOUS les tableaux et listes (marque, agence, marketing, digital, com DPP, secondaires, top 10, synthèseèse).
+- Parcours TOUS les tableaux et listes (marque, agence, marketing, digital, com DPP, secondaires, top 10, synthèses).
 - Inclus P1, P2, P3 ET P4 (historiques / périphériques / à vérifier).
 - Une personne = une entrée. Déduplique prénom+nom. Ne invente PAS de noms.
 ${perimeterRules()}
 ${marketRules}
 - agencies[]: agences nommées; primary:true = mandat influence/RP le plus solide.
+- similarBrands[]: section « Marques similaires à prospecter » — jusqu'à 10 marques (pas d'agences), hors ${opts.company}.
+  Si la section manque: []. N'invente PAS de marques absentes du texte.
 - poste: rôle réel — PAS "Profil LinkedIn…".
 - note: preuve courte.
 - LinkedIn: uniquement si le slug /in/ correspond à CETTE personne (prénom et/ou nom dans l'URL).
@@ -639,6 +820,7 @@ ${marketRules}
 
   let contacts = first.contacts;
   let agencies = first.agencies;
+  let similarBrands = first.similarBrands;
 
   if (contacts.length < MIN_CONTACTS_BEFORE_SECOND_PASS) {
     const already = contacts
@@ -663,6 +845,7 @@ ${marketRules}
 - Agences one-shot (Boss Corp, Globe…) en "Autre agence …"`;
       const second = await callStructureModel({
         apiKey,
+        analyzedCompany: opts.company,
         system:
           "Tu complètes une carto influence. N'extrais QUE les personnes manquantes. JSON strict.",
         user: `Passe 2 / 2 — contacts OUBLIÉS uniquement pour ${opts.company} (marché ${market === "BENELUX" ? "Benelux" : "France"}).
@@ -685,6 +868,7 @@ ${perimeterRules()}
 ${marketRules}
 - Ne renvoie QUE des personnes ABSENTES de la liste "déjà extraits".
 - agencies[]: seulement si nouvelle agence utile (sinon []).
+- similarBrands[]: seulement si la 1re passe en a < 10 et que le texte en cite d'autres (sinon []).
 - Réponds JSON pur.`,
       });
       contacts = mergeContacts(contacts, second.contacts);
@@ -696,6 +880,13 @@ ${marketRules}
         ) {
           agencies.push({ ...a, primary: false });
         }
+      }
+      if (similarBrands.length < 10 && second.similarBrands.length > 0) {
+        similarBrands = mergeSimilarBrands(
+          similarBrands,
+          second.similarBrands,
+          opts.company
+        );
       }
     } catch (e) {
       console.warn(
@@ -724,6 +915,21 @@ ${marketRules}
     );
   }
 
+  // Filet section 6 : si le JSON rate le tableau markdown Chat.
+  if (similarBrands.length < 3) {
+    const fromMd = extractSimilarBrandsFromAnswer(
+      opts.chatAnswer,
+      opts.company
+    );
+    if (fromMd.length > similarBrands.length) {
+      similarBrands = mergeSimilarBrands(
+        similarBrands,
+        fromMd,
+        opts.company
+      );
+    }
+  }
+
   // Classement P1 → P4 (stable) avant retour UI / commit.
   const prioRank = (p: string | null | undefined) => {
     const s = String(p || "").toUpperCase();
@@ -737,5 +943,5 @@ ${marketRules}
     (a, b) => prioRank(a.priorite) - prioRank(b.priorite)
   );
 
-  return { contacts: withLi, agencies };
+  return { contacts: withLi, agencies, similarBrands };
 }

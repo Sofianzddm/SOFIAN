@@ -450,10 +450,11 @@ export async function tryResolveAwaitingAfterEmailWrite(
   const id = String(marqueId || "").trim();
   if (!id) return 0;
   try {
+    // Même notif Casting qu’après écriture email FR (talent belge = emails BE).
     const resolved = await resolveAwaitingEnrichissementForMarque({
       marqueId: id,
       actorId: opts?.actorId || null,
-      notifyCasting: false,
+      notifyCasting: true,
     });
     return resolved.resolvedCount || 0;
   } catch (e) {

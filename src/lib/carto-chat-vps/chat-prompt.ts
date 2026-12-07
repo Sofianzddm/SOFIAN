@@ -307,6 +307,21 @@ Même tableau.
 ## 5. Priorités Glow Up
 Les **5 à 10 personnes** à contacter en priorité — **mélange obligatoire** : au moins 1–2 internes marque/groupe **et** 1–2 agence si les deux circuits existent, avec justification.
 
+## 6. Marques similaires à prospecter (obligatoire)
+
+Liste **exactement 10** marques **du marché {geo}**, **différentes de {marque}**, que Glow Up pourrait prospecter ensuite (casting influence).
+
+Pour chaque marque :
+- **Nom** exact
+- **Pourquoi similaire** (1 phrase : secteur / positionnement / audience / maturité influence)
+- **Site web** si connu (sinon « — »)
+
+**Règles :**
+- Marques / annonceurs uniquement — **pas** d’agences, studios créa, plateformes pure-play (ex. Skeepers) ni pure retail marketplaces hors marque
+- **Pas** de filiales / sous-marques du même groupe déjà couvert dans cette carto
+- Priorise des marques réellement prospectionnables (influence active ou plausible {en_geo})
+- Tableau : **# | Marque | Pourquoi similaire | Site**
+
 ### CHECKLIST FINALE (avant de conclure)
 
 Coche mentalement — si une case manque, **retourne chercher** :
@@ -321,6 +336,7 @@ Coche mentalement — si une case manque, **retourne chercher** :
 - [ ] Équipe agence cartographiée seulement après le mandat
 - [ ] Double passe A+B oubliés (interne d'abord, puis agence)
 - [ ] Audit final d'exhaustivité (section 7) effectué
+- [ ] 10 marques similaires à prospecter listées (section 6)
 
 ### EXIGENCES DE QUALITÉ
 
