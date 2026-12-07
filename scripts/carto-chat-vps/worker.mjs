@@ -337,6 +337,18 @@ function startJobOnSlot(job) {
 
     run
       .then((result) => {
+        const cur = jobs.get(endMarker);
+        // Cancel forcé pendant un hang CDP : ne pas écraser « Annulé ».
+        if (
+          cur &&
+          cur.state === "error" &&
+          /Annulé/i.test(String(cur.error || ""))
+        ) {
+          console.warn(
+            `[carto-chat-vps] ignore finalize après cancel marker=${endMarker}`
+          );
+          return;
+        }
         const finalized = finalizeAskResult(
           result,
           endMarker,
@@ -359,11 +371,20 @@ function startJobOnSlot(job) {
         );
       })
       .catch((e) => {
+        const cur = jobs.get(endMarker);
+        if (
+          cur &&
+          cur.state === "error" &&
+          /Annulé/i.test(String(cur.error || ""))
+        ) {
+          return;
+        }
+        const msg = e instanceof Error ? e.message : "Erreur ask";
         jobs.set(endMarker, {
           ...job,
           state: "error",
           finishedAt: Date.now(),
-          error: e instanceof Error ? e.message : "Erreur ask",
+          error: msg,
           answer: "",
           markerInjected: false,
           markerSource: "",
@@ -513,24 +534,48 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "GET" && url.pathname === "/health") {
     // Auto-heal soft : si Chrome/CDP est mort, tente spawn+reconnect avant le status.
+    // Timeout strict : un heal coincé ne doit JAMAIS bloquer /health (sinon Bureau/carto
+    // croient le VPS mort alors que /ask-async et /cancel répondent encore).
+    const withTimeout = (p, ms, label) =>
+      Promise.race([
+        p,
+        new Promise((_, reject) =>
+          setTimeout(
+            () => reject(new Error(`${label} timeout ${Math.round(ms / 1000)}s`)),
+            ms
+          )
+        ),
+      ]);
+
     let autoHeal = null;
-    if (!(await driver.isBrowserAlive().catch(() => false))) {
-      autoHeal = await driver.ensureBrowserAlive({ force: true }).catch((e) => ({
+    const alive = await withTimeout(
+      driver.isBrowserAlive().catch(() => false),
+      3_000,
+      "isBrowserAlive"
+    ).catch(() => false);
+    if (!alive) {
+      autoHeal = await withTimeout(
+        driver.ensureBrowserAlive({ force: true }),
+        12_000,
+        "ensureBrowserAlive"
+      ).catch((e) => ({
         ok: false,
         action: "ensure-failed",
         error: e instanceof Error ? e.message : String(e),
       }));
       console.warn(
-        `[carto-chat-vps] /health auto-heal → ${autoHeal?.action || "?"} ok=${autoHeal?.ok} loggedIn=${autoHeal?.loggedIn}`
+        `[carto-chat-vps] /health auto-heal → ${autoHeal?.action || "?"} ok=${autoHeal?.ok} loggedIn=${autoHeal?.loggedIn} err=${autoHeal?.error || ""}`
       );
     }
     const primary = primaryJob();
-    const st = await driver
-      .status({ endMarker: primary?.endMarker || undefined })
-      .catch((e) => ({
-        ok: false,
-        error: e instanceof Error ? e.message : String(e),
-      }));
+    const st = await withTimeout(
+      driver.status({ endMarker: primary?.endMarker || undefined }),
+      8_000,
+      "status"
+    ).catch((e) => ({
+      ok: false,
+      error: e instanceof Error ? e.message : String(e),
+    }));
 
     const jobsList = [...jobs.values()]
       .map(publicJob)
@@ -698,11 +743,13 @@ const server = http.createServer(async (req, res) => {
           if (sm) markersToCancel.add(sm);
         }
       }
-      // Filet : slot busy outreach (max 1) si steps désync.
-      if (job?.state === "running" && job?.kind === "outreach") {
+      // Filet : slot busy lié au marker (parent ou step).
+      if (job?.state === "running") {
         for (const slot of driver.slots || []) {
           const sm = String(slot?.endMarker || "").trim();
-          if (slot?.busy && sm) markersToCancel.add(sm);
+          if (slot?.busy && sm && markersToCancel.has(sm)) {
+            markersToCancel.add(sm);
+          }
         }
       }
       for (const m of markersToCancel) {
@@ -721,6 +768,8 @@ const server = http.createServer(async (req, res) => {
           finishedAt: Date.now(),
           error: "Annulé",
         });
+        running.delete(marker);
+        pumpQueue();
         return send(res, 200, {
           ok: true,
           cancelled: true,
@@ -729,11 +778,24 @@ const server = http.createServer(async (req, res) => {
         });
       }
       if (job.state === "running") {
-        // Le .catch/.finally de startJobOnSlot finalisera + libérera le slot.
+        // Force finalize : ask() peut être coincé AVANT waitGenerationDone
+        // (effort / paste / acquireSlot) et jamais lire cancelledMarkers.
+        jobs.set(marker, {
+          ...job,
+          state: "error",
+          finishedAt: Date.now(),
+          error: "Annulé",
+        });
+        running.delete(marker);
+        for (const m of markersToCancel) {
+          const slot = driver.findSlotByMarker?.(m);
+          if (slot?.busy) driver.releaseSlot(slot);
+        }
+        pumpQueue();
         return send(res, 200, {
           ok: true,
           cancelled: true,
-          state: "running",
+          state: "error",
           endMarker: marker,
           cancelledMarkers: [...markersToCancel],
         });
@@ -750,6 +812,46 @@ const server = http.createServer(async (req, res) => {
         error: e instanceof Error ? e.message : "Erreur cancel",
       });
     }
+  }
+
+  /**
+   * Poll léger SANS CDP — jobs Map uniquement.
+   * Lab carto-pipeline2 / Bureau : ne plus dépendre de /health quand Chrome est saturé.
+   */
+  if (req.method === "GET" && url.pathname === "/jobs") {
+    const primary = primaryJob();
+    const jobsList = [...jobs.values()]
+      .map(publicJob)
+      .sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0))
+      .slice(0, 20);
+    const slots = driver.slotsInfo?.() || { total: 0, free: 0, busy: 0 };
+    return send(res, 200, {
+      ok: true,
+      light: true,
+      busy: running.size > 0,
+      runningCount: running.size,
+      slots,
+      job: publicJob(primary) || {
+        state: "idle",
+        startedAt: 0,
+        finishedAt: 0,
+        answerChars: 0,
+        error: null,
+        promptPreview: "",
+        endMarker: "",
+        hasCertifiedAnswer: false,
+        markerInjected: false,
+        markerSource: "",
+      },
+      jobs: jobsList,
+      queueLength: queue.length,
+      cartoMaxSlots: CARTO_MAX_SLOTS,
+      cartoRunning: countRunningByKind("carto"),
+      outreachRunning: countRunningByKind("outreach"),
+      outreachQueued: queue.filter((m) => jobs.get(m)?.kind === "outreach")
+        .length,
+      cartoQueued: queue.filter((m) => jobs.get(m)?.kind === "carto").length,
+    });
   }
 
   if (req.method === "POST" && url.pathname === "/new-chat") {
@@ -915,28 +1017,60 @@ async function main() {
     console.log(`[carto-chat-vps] ensure → POST /ensure-cdp`);
   });
 
-  // Watchdog : toutes les 45s, relance Chrome si CDP mort (idle seulement).
+  // Watchdog : toutes les 45s (idle seulement) —
+  // 1) Chrome/CDP mort → spawn+reconnect
+  // 2) CDP up mais composer disparu → recoverComposer (évite « Champ prompt introuvable »)
   const watchMs = Math.max(
     15_000,
     Number(process.env.CARTO_CHAT_WATCHDOG_MS || 45_000) || 45_000
   );
+  let watchdogBusy = false;
   setInterval(() => {
-    if (driver.runningCount > 0) return;
-    driver
-      .isBrowserAlive()
-      .then(async (alive) => {
-        if (alive) return;
+    if (driver.runningCount > 0 || watchdogBusy) return;
+    watchdogBusy = true;
+    (async () => {
+      const alive = await driver.isBrowserAlive().catch(() => false);
+      if (!alive) {
         console.warn("[carto-chat-vps] watchdog: browser mort → ensureBrowserAlive");
         const r = await driver.ensureBrowserAlive({ force: true });
         console.warn(
           `[carto-chat-vps] watchdog: ${r.action} ok=${r.ok} loggedIn=${r.loggedIn || false}`
         );
-      })
+        return;
+      }
+      // Remplace les onglets déjà fermés même si le browser vit encore.
+      for (const s of driver.slots || []) {
+        if (s && !s.busy && !driver.isPageUsable(s.page)) {
+          await driver.ensureSlotPage(s).catch(() => {});
+        }
+      }
+      const hasPrompt = Boolean(
+        await driver.findPromptHandle().catch(() => null)
+      );
+      if (hasPrompt) return;
+      console.warn(
+        "[carto-chat-vps] watchdog: composer absent → recoverComposer"
+      );
+      const recovered = await driver.recoverComposer({ timeoutMs: 12_000 });
+      console.warn(
+        `[carto-chat-vps] watchdog recover: ok=${recovered.ok} hasPrompt=${recovered.hasPrompt} url=${recovered.url || ""}`
+      );
+      if (!recovered.hasPrompt) {
+        const r = await driver.ensureBrowserAlive({ force: true });
+        console.warn(
+          `[carto-chat-vps] watchdog escalate ensure: ${r.action} ok=${r.ok}`
+        );
+        await driver.recoverComposer({ timeoutMs: 10_000 }).catch(() => {});
+      }
+    })()
       .catch((e) => {
         console.warn(
           "[carto-chat-vps] watchdog error:",
           e instanceof Error ? e.message : e
         );
+      })
+      .finally(() => {
+        watchdogBusy = false;
       });
   }, watchMs);
 }

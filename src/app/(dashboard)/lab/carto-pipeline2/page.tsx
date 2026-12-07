@@ -312,6 +312,13 @@ export default function CartoAiPipelineChatLabPage() {
     if (/non connecté|login-wall|session expir/i.test(s)) {
       return "Session d’analyse déconnectée — reconnecte le navigateur Contabo.";
     }
+    if (
+      /champ prompt.*introuvable|prompt.*introuvable|target page.*closed|browser has been closed|evaluate-failed/i.test(
+        s
+      )
+    ) {
+      return "Navigateur Contabo instable (champ de saisie introuvable) — relance Chrome CDP sur Contabo puis réessaie.";
+    }
     return s
       .replace(/\bChatGPT\b/gi, "session")
       .replace(/\bOpenAI\b/gi, "service")

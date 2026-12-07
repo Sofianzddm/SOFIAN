@@ -157,9 +157,12 @@ export function isOutreachChatVpsConfigured(): boolean {
   return Boolean(baseUrl("outreach"));
 }
 
-export async function cartoChatVpsHealth(opts: {
+/**
+ * Poll jobs Map sans CDP (`GET /jobs`). Fallback si le worker est ancien.
+ * Utilisé par le lab carto-pipeline2 pour ne pas bloquer quand /health CDP hang.
+ */
+export async function cartoChatVpsJobs(opts: {
   kind: CartoChatVpsKind;
-  /** Timeout ms (défaut 20s). Batch utilise plus court pour ne pas bloquer. */
   timeoutMs?: number;
 }): Promise<CartoChatVpsHealth> {
   const kind = assertKind(opts.kind);
@@ -176,27 +179,119 @@ export async function cartoChatVpsHealth(opts: {
   const headers: Record<string, string> = {};
   const s = secret(kind);
   if (s) headers.Authorization = `Bearer ${s}`;
-  const timeoutMs = Math.max(2_000, Number(opts.timeoutMs) || 20_000);
-  const res = await fetch(`${base}/health`, {
-    method: "GET",
-    headers,
-    cache: "no-store",
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  const data = (await res.json().catch(() => ({}))) as CartoChatVpsHealth;
-  if (!res.ok) {
+  const timeoutMs = Math.max(1_500, Number(opts.timeoutMs) || 8_000);
+  try {
+    const res = await fetch(`${base}/jobs`, {
+      method: "GET",
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (res.status === 404) {
+      return { ok: false, error: "jobs endpoint absent" };
+    }
+    const data = (await res.json().catch(() => ({}))) as CartoChatVpsHealth;
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: (data as { error?: string }).error || `HTTP ${res.status}`,
+      };
+    }
+    return data;
+  } catch (e) {
+    const timedOut =
+      (e instanceof Error && e.name === "TimeoutError") ||
+      (typeof DOMException !== "undefined" &&
+        e instanceof DOMException &&
+        e.name === "TimeoutError");
     return {
       ok: false,
-      error: (data as { error?: string }).error || `HTTP ${res.status}`,
+      error: timedOut
+        ? `VPS /jobs timeout après ${Math.round(timeoutMs / 1000)}s`
+        : e instanceof Error
+          ? e.message
+          : "VPS /jobs injoignable",
     };
   }
-  return data;
+}
+
+export async function cartoChatVpsHealth(opts: {
+  kind: CartoChatVpsKind;
+  /** Timeout ms (défaut 20s). Batch utilise plus court pour ne pas bloquer. */
+  timeoutMs?: number;
+  /**
+   * Prefer light /jobs (no CDP). Lab poll = true.
+   * Full /health only when light fails or preferLight=false.
+   */
+  preferLight?: boolean;
+}): Promise<CartoChatVpsHealth> {
+  const kind = assertKind(opts.kind);
+  const preferLight = opts.preferLight !== false;
+
+  if (preferLight) {
+    const light = await cartoChatVpsJobs({
+      kind,
+      timeoutMs: Math.min(8_000, Number(opts.timeoutMs) || 8_000),
+    });
+    if (light.ok) return light;
+    // Endpoint absent (worker pas encore déployé) → full health.
+    if (!/jobs endpoint absent|404/i.test(String(light.error || ""))) {
+      // /jobs timeout/erreur : tenter /health court quand même
+    }
+  }
+
+  const base = baseUrl(kind);
+  if (!base) {
+    return {
+      ok: false,
+      error:
+        kind === "outreach"
+          ? "OUTREACH_CHAT_VPS_URL manquant"
+          : "CARTO_CHAT_VPS_URL manquant",
+    };
+  }
+  const headers: Record<string, string> = {};
+  const s = secret(kind);
+  if (s) headers.Authorization = `Bearer ${s}`;
+  const timeoutMs = Math.max(2_000, Number(opts.timeoutMs) || 20_000);
+  try {
+    const res = await fetch(`${base}/health`, {
+      method: "GET",
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const data = (await res.json().catch(() => ({}))) as CartoChatVpsHealth;
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: (data as { error?: string }).error || `HTTP ${res.status}`,
+      };
+    }
+    return data;
+  } catch (e) {
+    const timedOut =
+      (e instanceof Error && e.name === "TimeoutError") ||
+      (typeof DOMException !== "undefined" &&
+        e instanceof DOMException &&
+        e.name === "TimeoutError");
+    return {
+      ok: false,
+      error: timedOut
+        ? `VPS Chat timeout après ${Math.round(timeoutMs / 1000)}s`
+        : e instanceof Error
+          ? e.message
+          : "VPS Chat injoignable",
+    };
+  }
 }
 
 /** Lit la réponse déjà visible / job certifié (sans renvoyer de prompt). */
 export async function cartoChatVpsReadLast(opts: {
   endMarker?: string;
   kind: CartoChatVpsKind;
+  /** Timeout ms (défaut 120s). Bureau poll utilise plus court. */
+  timeoutMs?: number;
 }): Promise<CartoChatVpsAskResult> {
   const kind = assertKind(opts.kind);
   const base = baseUrl(kind);
@@ -213,15 +308,36 @@ export async function cartoChatVpsReadLast(opts: {
   const s = secret(kind);
   if (s) headers.Authorization = `Bearer ${s}`;
 
+  const timeoutMs = Math.max(
+    5_000,
+    Number(opts.timeoutMs) || 120_000
+  );
+
   // Scan multi-onglets = plus long sous charge parallèle
-  const res = await fetch(`${base}/read-last`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      endMarker: opts?.endMarker || undefined,
-    }),
-    signal: AbortSignal.timeout(120_000),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${base}/read-last`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        endMarker: opts?.endMarker || undefined,
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    const timedOut =
+      (e instanceof Error && e.name === "TimeoutError") ||
+      (typeof DOMException !== "undefined" &&
+        e instanceof DOMException &&
+        e.name === "TimeoutError");
+    throw new Error(
+      timedOut
+        ? `VPS read-last timeout après ${Math.round(timeoutMs / 1000)}s`
+        : e instanceof Error
+          ? e.message
+          : "VPS read-last injoignable"
+    );
+  }
   const data = (await res.json().catch(() => ({}))) as {
     ok?: boolean;
     answer?: string;
@@ -471,26 +587,31 @@ export async function cartoChatVpsAskAsync(opts: {
       ? effortN
       : undefined;
 
-  // Preflight court : si le tunnel/worker ne répond pas, fail fast (évite 20–60s d’attente).
+  // Preflight léger SANS Bearer : le /health authentifié peut bloquer des
+  // minutes sur l’auto-heal CDP. Sans auth → 401 immédiat = worker HTTP up.
   try {
-    const healthRes = await fetch(`${base}/health`, {
+    const probe = await fetch(`${base}/health`, {
       method: "GET",
-      headers,
-      signal: AbortSignal.timeout(8_000),
+      cache: "no-store",
+      signal: AbortSignal.timeout(5_000),
     });
-    if (!healthRes.ok && healthRes.status !== 401) {
-      throw new Error(`VPS Chat health HTTP ${healthRes.status}`);
+    // 401 = secret requis (normal) ; 200 = worker sans secret ; 5xx = mauvais signe
+    if (probe.status >= 500) {
+      throw new Error(`VPS Chat health HTTP ${probe.status}`);
     }
-    // 401 = secret manquant côté client ; le POST échouera aussi — on continue.
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    if (/abort|timeout|fetch failed|ECONNRESET|socket|UND_ERR|network/i.test(msg) ||
-        (e instanceof Error && e.name === "TimeoutError")) {
+    if (
+      /abort|timeout|fetch failed|ECONNRESET|socket|UND_ERR|network/i.test(
+        msg
+      ) ||
+      (e instanceof Error && e.name === "TimeoutError")
+    ) {
       throw new Error(
         "VPS Chat injoignable (tunnel / worker) — relance scripts/carto-chat-vps/tunnel.sh puis réessaie"
       );
     }
-    // health 401 sans bearer ok plus bas ; autres erreurs → on tente ask-async
+    // Autres erreurs → on tente ask-async quand même
   }
 
   let lastErr: unknown;

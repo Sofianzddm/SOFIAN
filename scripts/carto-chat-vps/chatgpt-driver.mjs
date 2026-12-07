@@ -477,6 +477,10 @@ export class ChatGptDriver {
   async acquireSlot(endMarker) {
     const deadline = Date.now() + 30 * 60_000;
     while (Date.now() < deadline) {
+      if (this.isCancelled(endMarker)) {
+        this.clearCancelled(endMarker);
+        throw new Error("Annulé");
+      }
       const free = this.slots.find((s) => !s.busy);
       if (free) {
         free.busy = true;
@@ -754,16 +758,32 @@ export class ChatGptDriver {
   async recoverComposer(opts = {}) {
     const timeoutMs = Number(opts.timeoutMs || 20_000);
     // Pendant un job (ALS) : ne toucher que la page du slot courant.
-    const inJob = Boolean(pageAls.getStore()?.page);
+    const store = pageAls.getStore();
+    const inJob = Boolean(store?.page);
+    if (inJob && store?.slot) {
+      await this.ensureSlotPage(store.slot).catch(() => {});
+    }
     const pages = inJob
       ? [this.page].filter(Boolean)
-      : [this.page, ...this.slots.map((s) => s.page)].filter(Boolean);
+      : [
+          this.page,
+          ...this.slots.map((s) => s.page),
+        ].filter((p) => this.isPageUsable(p));
+    // Si aucun onglet vivant hors job : recreate le premier slot.
+    if (!inJob && pages.length === 0 && this.slots[0]) {
+      await this.ensureSlotPage(this.slots[0]).catch(() => {});
+      if (this.isPageUsable(this.slots[0].page)) pages.push(this.slots[0].page);
+    }
     const unique = [...new Set(pages)];
     const results = [];
     for (const p of unique) {
       const prev = this.page;
       if (!inJob) this.page = p;
       try {
+        if (!this.isPageUsable(p)) {
+          results.push({ url: "", hasPrompt: false, error: "page-closed" });
+          continue;
+        }
         await p.goto(CHATGPT_URL, {
           waitUntil: "domcontentloaded",
           timeout: 60_000,
@@ -797,7 +817,7 @@ export class ChatGptDriver {
         });
       } catch (e) {
         results.push({
-          url: p.url?.() || "",
+          url: "",
           hasPrompt: false,
           error: e instanceof Error ? e.message : String(e),
         });
@@ -2007,6 +2027,8 @@ export class ChatGptDriver {
         : Number(process.env.CARTO_CHAT_EFFORT_LEVEL || 2); // 2 = Medium/Moyen
     const aliases = this.effortAliases(TARGET);
     const targetAttr = this.effortAttrForLevel(TARGET);
+    const effortDeadline = Date.now() + 45_000;
+    const markerNow = String(this.activeEndMarker || "").trim();
     console.log(
       `[carto-chat-vps] ensureEffort target=${TARGET} (${aliases.join("/")}) env=${process.env.CARTO_CHAT_EFFORT_LEVEL || "default"} override=${Number.isFinite(fromArg) ? fromArg : "—"}`
     );
@@ -2032,6 +2054,15 @@ export class ChatGptDriver {
 
     for (let attempt = 1; attempt <= 4; attempt++) {
       try {
+        if (markerNow && this.isCancelled(markerNow)) {
+          throw new Error("Annulé");
+        }
+        if (Date.now() > effortDeadline) {
+          console.warn(
+            `[carto-chat-vps] ensureEffort timeout 45s target=${TARGET}`
+          );
+          return false;
+        }
         await this.page.keyboard.press("Escape").catch(() => {});
         await sleep(250);
 
@@ -2347,11 +2378,65 @@ export class ChatGptDriver {
   }
 
   /**
-   * Envoi prompt → réponse. 1 retry auto si Chrome/CDP meurt mid-run
-   * (locator.press / evaluate Target page closed).
+   * Erreurs récupérables par heal CDP + nouvel onglet + retry ask.
+   * Couvre aussi « Champ prompt introuvable » (souvent page morte / shell vide).
+   */
+  isRecoverableAskError(err) {
+    if (this.isClosedTargetError(err)) return true;
+    const msg = err instanceof Error ? err.message : String(err || "");
+    return /champ prompt.*introuvable|prompt.*introuvable|evaluate-failed|empty-shell|cdp down|chrome cdp/i.test(
+      msg
+    );
+  }
+
+  /** Page Playwright encore utilisable ? */
+  isPageUsable(page) {
+    try {
+      return Boolean(page) && !page.isClosed();
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Remplace un onglet slot mort (closed / crash) par un nouvel onglet chatgpt.com.
+   * Indispensable après « Target page has been closed ».
+   */
+  async ensureSlotPage(slot) {
+    if (!slot) return null;
+    if (this.isPageUsable(slot.page)) return slot.page;
+    if (!this.context) {
+      const healed = await this.ensureBrowserAlive({ force: true });
+      if (!healed.ok) {
+        throw new Error(healed.error || "Chrome CDP down — slot page");
+      }
+    }
+    console.warn(
+      `[carto-chat-vps] slot ${slot.id}: page morte → nouvel onglet`
+    );
+    const page = await this.context.newPage();
+    try {
+      await page.goto(CHATGPT_URL, {
+        waitUntil: "domcontentloaded",
+        timeout: 90_000,
+      });
+    } catch (e) {
+      console.warn(
+        `[carto-chat-vps] slot ${slot.id} goto après recreate:`,
+        e instanceof Error ? e.message : e
+      );
+    }
+    slot.page = page;
+    if (!pageAls.getStore()?.page) this._page = page;
+    return page;
+  }
+
+  /**
+   * Envoi prompt → réponse. Jusqu’à 3 tentatives si Chrome/CDP meurt
+   * ou si le composer disparaît (« Champ prompt introuvable »).
    */
   async ask(prompt, opts = {}) {
-    const maxAttempts = opts._noClosedRetry ? 1 : 2;
+    const maxAttempts = opts._noClosedRetry ? 1 : 3;
     let lastErr = null;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -2362,18 +2447,30 @@ export class ChatGptDriver {
         });
       } catch (e) {
         lastErr = e;
-        if (!this.isClosedTargetError(e) || attempt >= maxAttempts) throw e;
+        if (!this.isRecoverableAskError(e) || attempt >= maxAttempts) throw e;
         console.warn(
-          `[carto-chat-vps] ask: page fermée mid-run → heal+retry (${attempt}/${maxAttempts}):`,
+          `[carto-chat-vps] ask: récupérable → heal+retry (${attempt}/${maxAttempts}):`,
           e instanceof Error ? e.message : e
         );
         await this.ensureBrowserAlive({ force: true }).catch((he) => {
           console.warn(
-            "[carto-chat-vps] ask heal after closed:",
+            "[carto-chat-vps] ask heal:",
             he instanceof Error ? he.message : he
           );
         });
-        await delay(1200);
+        // Remplace les onglets déjà fermés avant le prochain acquireSlot.
+        for (const s of this.slots || []) {
+          if (s && !s.busy && !this.isPageUsable(s.page)) {
+            await this.ensureSlotPage(s).catch(() => {});
+          }
+        }
+        await this.recoverComposer({ timeoutMs: 12_000 }).catch((he) => {
+          console.warn(
+            "[carto-chat-vps] ask recoverComposer:",
+            he instanceof Error ? he.message : he
+          );
+        });
+        await delay(1500);
       }
     }
     throw lastErr || new Error("ask failed");
@@ -2415,6 +2512,9 @@ export class ChatGptDriver {
     const ownSlot = !opts.slot;
 
     try {
+      // Onglet déjà fermé (crash Chrome) → recreate avant ALS.
+      await this.ensureSlotPage(slot);
+
       return await pageAls.run(
         { page: slot.page, endMarker, slot },
         async () => {
@@ -2450,6 +2550,15 @@ export class ChatGptDriver {
           if (continueChat) {
             // Même fil : pas de Nouveau chat — on enchaîne sur l’onglet courant.
             box = await this.waitForPrompt(12_000);
+            if (!box) {
+              await this.ensureSlotPage(slot);
+              const recovered = await this.recoverComposer({
+                timeoutMs: 12_000,
+              });
+              box = recovered.hasPrompt
+                ? await this.findPromptHandle()
+                : null;
+            }
             if (!box) throw new Error("Champ prompt ChatGPT introuvable (continue)");
             await this.ensureHighEffort(effortLevel);
             box = (await this.findPromptHandle()) || box;
@@ -2463,6 +2572,7 @@ export class ChatGptDriver {
                 `[carto-chat-vps] slot ${slot.id}: prompt absent — retry accueil`
               );
               try {
+                await this.ensureSlotPage(slot);
                 await this.page.goto(CHATGPT_URL, {
                   waitUntil: "domcontentloaded",
                   timeout: 60_000,
@@ -2476,12 +2586,24 @@ export class ChatGptDriver {
               console.warn(
                 `[carto-chat-vps] slot ${slot.id}: prompt toujours absent — recoverComposer`
               );
-              const recovered = await this.recoverComposer({
+              let recovered = await this.recoverComposer({
                 timeoutMs: 15_000,
               });
               box = recovered.hasPrompt
                 ? await this.findPromptHandle()
                 : null;
+              if (!box) {
+                // Dernier filet local avant throw (ask() retentera après heal global).
+                console.warn(
+                  `[carto-chat-vps] slot ${slot.id}: heal CDP + recreate onglet`
+                );
+                await this.ensureBrowserAlive({ force: true }).catch(() => {});
+                await this.ensureSlotPage(slot);
+                recovered = await this.recoverComposer({ timeoutMs: 12_000 });
+                box = recovered.hasPrompt
+                  ? await this.findPromptHandle()
+                  : null;
+              }
               if (!box) {
                 const blocked =
                   recovered.pages?.find((p) => p.blocked?.blocked)?.blocked ||

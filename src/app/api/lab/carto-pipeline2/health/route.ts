@@ -30,7 +30,12 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const health = await cartoChatVpsHealth({ kind: "carto" });
+    // preferLight : GET /jobs (sans CDP) — /health Contabo peut hang pendant un ask.
+    const health = await cartoChatVpsHealth({
+      kind: "carto",
+      preferLight: true,
+      timeoutMs: 8_000,
+    });
     return NextResponse.json({ configured: true, ...health });
   } catch (e) {
     return NextResponse.json(

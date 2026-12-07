@@ -1,6 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+export type CartoAwaitingSourceKind = "pipeline" | "projet" | "gift";
+type SourceFilter = "all" | CartoAwaitingSourceKind;
 
 export type CartoAwaitingLaunchItem = {
   key: string;
@@ -8,6 +11,7 @@ export type CartoAwaitingLaunchItem = {
   marqueId: string | null;
   marketsNeeded?: Array<"FR" | "BE">;
   sourceLabel?: string;
+  sources?: CartoAwaitingSourceKind[];
   emailableCount?: number;
   emailableFr?: number;
   emailableBe?: number;
@@ -19,6 +23,16 @@ export type CartoAwaitingLaunchTarget = {
   market: "FR" | "BENELUX" | "BOTH";
   marqueId: string | null;
 };
+
+const SOURCE_FILTERS: Array<{
+  id: SourceFilter;
+  label: string;
+}> = [
+  { id: "all", label: "Tous" },
+  { id: "pipeline", label: "Pipeline indiv" },
+  { id: "projet", label: "Projet" },
+  { id: "gift", label: "Gift" },
+];
 
 function marketFromItem(
   item: CartoAwaitingLaunchItem
@@ -38,6 +52,19 @@ function marketBadge(item: CartoAwaitingLaunchItem): string {
   return "🇫🇷 FR";
 }
 
+function itemSources(item: CartoAwaitingLaunchItem): CartoAwaitingSourceKind[] {
+  if (Array.isArray(item.sources) && item.sources.length > 0) {
+    return item.sources;
+  }
+  // Fallback si l’API ne renvoie que sourceLabel
+  const label = String(item.sourceLabel || "").toLowerCase();
+  const out: CartoAwaitingSourceKind[] = [];
+  if (/pipeline/.test(label)) out.push("pipeline");
+  if (/projet|outreach|campagne/.test(label)) out.push("projet");
+  if (/gift|gifting/.test(label)) out.push("gift");
+  return out;
+}
+
 type Props = {
   launchingKey?: string | null;
   disabled?: boolean;
@@ -52,6 +79,7 @@ export function CartoAwaitingLaunchPanel({
   const [items, setItems] = useState<CartoAwaitingLaunchItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -78,6 +106,26 @@ export function CartoAwaitingLaunchPanel({
     void load();
   }, [load]);
 
+  const sourceCounts = useMemo(() => {
+    const counts: Record<CartoAwaitingSourceKind, number> = {
+      pipeline: 0,
+      projet: 0,
+      gift: 0,
+    };
+    for (const item of items) {
+      const sources = itemSources(item);
+      if (sources.includes("pipeline")) counts.pipeline += 1;
+      if (sources.includes("projet")) counts.projet += 1;
+      if (sources.includes("gift")) counts.gift += 1;
+    }
+    return counts;
+  }, [items]);
+
+  const filteredItems = useMemo(() => {
+    if (sourceFilter === "all") return items;
+    return items.filter((item) => itemSources(item).includes(sourceFilter));
+  }, [items, sourceFilter]);
+
   return (
     <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/50 p-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
@@ -100,6 +148,37 @@ export function CartoAwaitingLaunchPanel({
         </button>
       </div>
 
+      <div className="flex flex-wrap gap-1.5 rounded-xl bg-white p-1 ring-1 ring-sky-200/80">
+        {SOURCE_FILTERS.map((f) => {
+          const active = sourceFilter === f.id;
+          const count =
+            f.id === "all"
+              ? items.length
+              : sourceCounts[f.id];
+          return (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setSourceFilter(f.id)}
+              className={`min-w-[6.5rem] flex-1 rounded-lg px-3 py-2 text-left text-sm font-semibold transition ${
+                active
+                  ? "bg-sky-900 text-white shadow-sm"
+                  : "text-sky-900/70 hover:bg-sky-50"
+              }`}
+            >
+              {f.label}
+              <span
+                className={`ml-1.5 text-xs tabular-nums ${
+                  active ? "opacity-75" : "opacity-60"
+                }`}
+              >
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       {error ? (
         <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
           {error}
@@ -108,13 +187,15 @@ export function CartoAwaitingLaunchPanel({
 
       {loading && items.length === 0 ? (
         <p className="py-6 text-center text-sm text-sky-900/70">Chargement…</p>
-      ) : items.length === 0 ? (
+      ) : filteredItems.length === 0 ? (
         <p className="rounded-lg border border-dashed border-sky-200 bg-white/70 px-4 py-6 text-center text-sm text-sky-900/80">
-          File vide — rien à lancer pour le moment.
+          {items.length === 0
+            ? "File vide — rien à lancer pour le moment."
+            : "Aucune marque pour ce filtre."}
         </p>
       ) : (
         <ul className="max-h-[28rem] space-y-1.5 overflow-y-auto">
-          {items.map((item) => {
+          {filteredItems.map((item) => {
             const busy = launchingKey === item.key;
             return (
               <li
@@ -150,8 +231,12 @@ export function CartoAwaitingLaunchPanel({
       )}
       {items.length > 0 ? (
         <p className="text-xs text-sky-900/70">
-          {items.length} marque{items.length > 1 ? "s" : ""} — tu peux en
-          lancer plusieurs (max 15 Contabo).
+          {sourceFilter === "all"
+            ? `${items.length} marque${items.length > 1 ? "s" : ""}`
+            : `${filteredItems.length} / ${items.length} marque${
+                items.length > 1 ? "s" : ""
+              }`}{" "}
+          — tu peux en lancer plusieurs (max Contabo).
         </p>
       ) : null}
     </div>

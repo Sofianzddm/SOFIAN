@@ -35,6 +35,8 @@ rsync -avz \
   "$ROOT/scripts/carto-chat-vps/worker.mjs" \
   "$ROOT/scripts/carto-chat-vps/ecosystem.config.cjs" \
   "$ROOT/scripts/carto-chat-vps/ensure-chrome-cdp.sh" \
+  "$ROOT/scripts/carto-chat-vps/install-cron-ensure-cdp.sh" \
+  "$ROOT/scripts/carto-chat-vps/safe-restart-carto-chat.sh" \
   "$HOST:$REMOTE/"
 
 ssh -o ControlPath="$CTRL" "$HOST" \
