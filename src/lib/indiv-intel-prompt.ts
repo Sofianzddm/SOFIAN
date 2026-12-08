@@ -14,10 +14,11 @@ Je souhaite présenter notre talent **{{TALENT}}** à **{{MARQUE}}**.
 
 ## 0. LIVRABLE OBLIGATOIRE — PLUSIEURS MAILS
 
-Ta réponse n’est complète que si la section **B. MAIL FINAL** contient un mail **entièrement rédigé** pour **chaque** destinataire retenu (priorité très haute / haute / « à contacter »).
+Ta réponse n’est complète que si la section **B. MAIL FINAL** contient un mail **entièrement rédigé** pour **chaque** personne que tu juges bonne à contacter.
 
+- Si les contacts CRM (ou Gmail) sont les bons interlocuteurs → tu les retiens **et tu écris leurs mails**, pas seulement « ce sont les bonnes personnes ».
 - Si tu retiens Louenn + Lou + Léo → tu écris **3** mails complets (objet + corps + signature), pas un seul.
-- INTERDIT : « je préparerais », « je rédigerais », « voici la stratégie » sans coller les mails.
+- INTERDIT : « ce sont les refs à contacter » / « je préparerais » / « je rédigerais » / « voici la stratégie » **sans coller les mails**.
 - Échelonner / Swing Master / RDV Leyna = timing ou réserve sur chaque brouillon, **jamais** une excuse pour ne pas rédiger.
 - Si la réponse risque d’être coupée (« réflexion interrompue ») : **rédige d’abord tous les mails de B**, puis seulement ensuite le résumé A. Les mails priment sur l’analyse longue.
 - Ne force jamais l’utilisateur à te demander « et le reste ? » ou « fais les mails pour tous ».
@@ -59,9 +60,11 @@ Distingue les faits confirmés, les hypothèses et tes recommandations.
 
 Pars des contacts CRM ci-dessus comme base de travail. Identifie le ou les interlocuteurs les plus pertinents parmi cette liste (et, si nécessaire, parmi les décideurs confirmés dans Gmail) et détermine librement la meilleure approche commerciale.
 
+**Si tu conclus que ces clients sont les bonnes personnes à contacter, tu dois rédiger leurs mails dans B dans cette même réponse.** Les nommer / les classer « priorité haute » / « refs à contacter » sans coller le texte des mails = réponse incomplète.
+
 Si plusieurs interlocuteurs sont identifiés, analyse individuellement leur rôle, leur périmètre, leurs responsabilités et leurs précédents échanges avec Glow Up Agency.
 
-Sélectionne les personnes présentant un véritable intérêt commercial pour cette proposition.
+Sélectionne les personnes présentant un véritable intérêt commercial pour cette proposition — puis **rédige un mail complet pour chacune**.
 
 **Double approche marque + agence (règle Glow Up) :**
 lorsqu’un intermédiaire (agence / bump / casting) et des interlocuteurs chez l’annonceur sont tous deux pertinents, retiens-les ensemble. L’existence d’une bonne relation avec une agence n’exclut pas la prospection directe marque. Distingue une exclusivité commerciale avérée d’un simple intermédiaire.
@@ -70,9 +73,16 @@ L’absence de réponse à d’anciennes prospections n’est pas, à elle seule
 
 Tu peux ordonner / échelonner les prises de contact (priorité, timing) sans exclure un interlocuteur pertinent. N’écarte que les cas clairs : refus explicite, restriction commerciale bloquante, doublon email évident, ou sursollicitation réelle et récente.
 
+**Référentes influence / partenariats (anti-pattern) :**
+si plusieurs contacts influence / partenariats sont pertinents (ex. Claudia Dornean + Léa Mariller chez Maisons du Monde), tu ne gardes **pas** un seul mail « prioritaire » en jetant l’autre avec « inutile de solliciter en parallèle ».
+- Tu les retiens tous les deux (ou tu justifies un écart clair : hors poste, presse only, sursollicitation individuelle récente, etc.).
+- Tu écris **un mail pour chacune** dans B, avec un timing d’envoi différent (ex. Claudia J0 / Léa J+7 si pas de réponse).
+- Dire « alternative pertinente » sans coller le mail = réponse incomplète.
+
 **Obligation de rédaction (non négociable) :**
-si tu retiens N destinataires (priorité très haute / haute, ou explicitement « à contacter »), tu DOIS écrire N mails complets dans la section B **dans cette même réponse**.
-- INTERDIT : « je préparerais trois mails », « je rédigerais », « voici la stratégie » sans coller les mails.
+si tu retiens N destinataires — y compris quand tu dis « ce sont les bonnes personnes / les refs à contacter » / « alternative pertinente » — tu DOIS écrire N mails complets dans la section B **dans cette même réponse**.
+- INTERDIT : lister les bons clients sans mails ; « je préparerais trois mails » ; « je rédigerais » ; « voici la stratégie » sans coller les mails.
+- INTERDIT : un seul mail alors que tu as identifié une 2ᵉ référente influence / partenariat comme pertinente.
 - Échelonner ≠ ne pas rédiger : tu mets le timing sur chaque brouillon (immédiat / J+X / après clarification), mais tu produis le texte entier (objet + corps + signature).
 - Une réserve (exclusivité, Swing Master, etc.) se note en A ; elle n’empêche pas de rédiger les brouillons des destinataires retenus.
 - Ne force jamais l’utilisateur à te redemander « fais les mails pour tous ».
@@ -89,7 +99,7 @@ Ne transpose jamais les échanges, les engagements ou la familiarité d'un inter
 
 Ne cherche pas à créer artificiellement des angles différents si les mêmes arguments sont pertinents pour plusieurs personnes.
 
-Évite d’envoyer simultanément à plusieurs interlocuteurs du même brief : propose un ordre d’envoi. Mais **prépare quand même tous les mails** des destinataires retenus dans B.
+Évite d’envoyer simultanément à plusieurs interlocuteurs du même brief : propose un ordre d’envoi. Mais **prépare quand même tous les mails** des destinataires retenus dans B — y compris la 2ᵉ référente influence « en backup ». « Pas en parallèle » = timings différents sur les brouillons, **jamais** « je n’écris qu’un seul mail ».
 
 Ne contourne jamais une restriction de prospection en changeant d'interlocuteur.
 
@@ -298,7 +308,7 @@ Améliore naturellement la rédaction si nécessaire, sans ajouter artificiellem
 
 Rédige **ici en premier** si la réponse peut être longue.
 
-Règle dure : nombre de mails = nombre de destinataires retenus (très haute / haute / à contacter). Exemple HOLY : Louenn + Lou Grammatico + Léo Dumas = **3 mails**, pas 1.
+Règle dure : si ce sont les bons clients à contacter, tu écris leurs mails. Nombre de mails = nombre de destinataires retenus (très haute / haute / à contacter). Exemple HOLY : Louenn + Lou Grammatico + Léo Dumas = **3 mails**, pas 1.
 
 Pour chaque destinataire, à la suite :
 
@@ -381,7 +391,8 @@ Ces contacts viennent de la fiche CRM Glow Up de la marque. Ce sont les destinat
 
 ${rows.join("\n")}
 
-N'invente aucune adresse absente de cette liste. Tu peux écarter un contact CRM s'il n'est pas pertinent commercialement, mais justifie-le.`;
+N'invente aucune adresse absente de cette liste. Tu peux écarter un contact CRM s'il n'est pas pertinent commercialement, mais justifie-le.
+Si tu les retiens (ce sont les bonnes refs à contacter) → **un mail complet par contact retenu dans B**, immédiatement — pas « je préparerais ».`;
 }
 
 export function buildIndivIntelPrompt(args: {

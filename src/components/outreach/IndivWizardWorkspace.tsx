@@ -369,14 +369,15 @@ export function IndivWizardWorkspace(props: {
 
   const activeTab = clientTabs.find((t) => t.email === activeEmail) || null;
 
+  // Jamais réutiliser le brouillon d’un autre contact quand plusieurs sont cochés.
   const displayDraft =
-    activeTab && activeTab.subject && activeTab.bodyHtml
+    activeTab?.hasDraft
       ? { subject: activeTab.subject, bodyHtml: activeTab.bodyHtml }
-      : clientTabs.length <= 1
+      : clientTabs.length <= 1 &&
+          props.draft?.subject?.trim() &&
+          props.draft?.bodyHtml?.trim()
         ? props.draft
-        : activeTab
-          ? { subject: activeTab.subject, bodyHtml: activeTab.bodyHtml }
-          : null;
+        : null;
 
   const hasSendableDraft = Boolean(
     displayDraft?.subject?.trim() && displayDraft?.bodyHtml?.trim()

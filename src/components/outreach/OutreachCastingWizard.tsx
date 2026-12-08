@@ -592,6 +592,10 @@ export default function OutreachCastingWizard({
   const [editBodyHtml, setEditBodyHtml] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
   const [sentKeys, setSentKeys] = useState<string[]>([]);
+  /** Emails déjà planifiés / envoyés par marque (envoi multi-brouillons). */
+  const [sentEmailsByBrand, setSentEmailsByBrand] = useState<
+    Record<string, string[]>
+  >({});
   /** Dès qu’un fit marque est done → rédaction (client outreach / serveur indiv). */
   const [autoWriteAfterFit, setAutoWriteAfterFit] = useState(true);
   const [autoWriteQueueLen, setAutoWriteQueueLen] = useState(0);
@@ -5677,25 +5681,37 @@ export default function OutreachCastingWizard({
                   setEditingDraftKey(null);
                   return;
                 }
-                const activeEmail =
+                const activeEmail = String(
                   activeRecipientByBrand[current.groupKey] ||
-                  current.targets.find((t) =>
-                    String(t.email || "").includes("@")
-                  )?.email ||
-                  "";
+                    current.targets.find((t) =>
+                      String(t.email || "").includes("@")
+                    )?.email ||
+                    ""
+                )
+                  .trim()
+                  .toLowerCase();
                 const multi =
                   recipientDraftsByBrand[current.groupKey] || [];
                 const hit = multi.find(
-                  (d) =>
-                    d.email.toLowerCase() ===
-                    String(activeEmail).trim().toLowerCase()
+                  (d) => d.email.toLowerCase() === activeEmail
                 );
+                const selectedCount = (
+                  selectedEmailsByBrand[current.groupKey] ||
+                  current.targets
+                    .map((t) => String(t.email || "").trim())
+                    .filter((e) => e.includes("@"))
+                ).length;
+                // Multi-destinataires : ne pas préremplir avec le mail d’un autre contact.
+                const seedFromShared =
+                  selectedCount <= 1 && !hit
+                    ? currentDraft
+                    : null;
                 setEditingDraftKey(current.groupKey);
                 setEditSubject(
-                  hit?.subject || currentDraft?.subject || ""
+                  hit?.subject || seedFromShared?.subject || ""
                 );
                 setEditBodyHtml(
-                  hit?.bodyHtml || currentDraft?.bodyHtml || ""
+                  hit?.bodyHtml || seedFromShared?.bodyHtml || ""
                 );
                 setIndivStep("compose");
               }}
@@ -5708,16 +5724,13 @@ export default function OutreachCastingWizard({
                     const bodyHtml =
                       normalizeEditorHtmlForEmail(editBodyHtml) ||
                       editBodyHtml.trim();
-                    await onSaveDraft(current, subject, bodyHtml);
-                    setLocalDrafts((prev) => ({
-                      ...prev,
-                      [current.groupKey]: {
-                        ...prev[current.groupKey],
-                        subject,
-                        bodyHtml,
-                        chatVps: prev[current.groupKey]?.chatVps || null,
-                      },
-                    }));
+                    if (!subject || !bodyHtml) {
+                      onFlash?.(
+                        "error",
+                        "Objet et corps requis pour enregistrer ce mail."
+                      );
+                      return;
+                    }
                     const activeEmail = String(
                       activeRecipientByBrand[current.groupKey] ||
                         current.targets.find((t) =>
@@ -5727,35 +5740,53 @@ export default function OutreachCastingWizard({
                     )
                       .trim()
                       .toLowerCase();
+                    const target = current.targets.find(
+                      (t) =>
+                        String(t.email || "")
+                          .trim()
+                          .toLowerCase() === activeEmail
+                    );
+                    const list = [
+                      ...(recipientDraftsByBrand[current.groupKey] || []),
+                    ];
                     if (activeEmail.includes("@")) {
-                      const target = current.targets.find(
-                        (t) =>
-                          String(t.email || "")
-                            .trim()
-                            .toLowerCase() === activeEmail
+                      const idx = list.findIndex(
+                        (d) => d.email.toLowerCase() === activeEmail
                       );
-                      setRecipientDraftsByBrand((prev) => {
-                        const list = [...(prev[current.groupKey] || [])];
-                        const idx = list.findIndex(
-                          (d) => d.email.toLowerCase() === activeEmail
-                        );
-                        const row = {
-                          email: activeEmail,
-                          name:
-                            [target?.firstname, target?.lastname]
-                              .filter(Boolean)
-                              .join(" ")
-                              .trim() || activeEmail.split("@")[0],
-                          subject,
-                          bodyHtml,
-                          canSendCandidate: true,
-                          needsManualReview: false,
-                        };
-                        if (idx >= 0) list[idx] = { ...list[idx], ...row };
-                        else list.push(row);
-                        return { ...prev, [current.groupKey]: list };
-                      });
+                      const row = {
+                        email: activeEmail,
+                        name:
+                          [target?.firstname, target?.lastname]
+                            .filter(Boolean)
+                            .join(" ")
+                            .trim() || activeEmail.split("@")[0],
+                        subject,
+                        bodyHtml,
+                        canSendCandidate: true,
+                        needsManualReview: false,
+                      };
+                      if (idx >= 0) list[idx] = { ...list[idx], ...row };
+                      else list.push(row);
+                      setRecipientDraftsByBrand((prev) => ({
+                        ...prev,
+                        [current.groupKey]: list,
+                      }));
                     }
+                    await onSaveDraft(current, subject, bodyHtml, {
+                      recipientDrafts: list,
+                      ...(activeEmail.includes("@")
+                        ? { activeRecipientEmail: activeEmail }
+                        : {}),
+                    });
+                    setLocalDrafts((prev) => ({
+                      ...prev,
+                      [current.groupKey]: {
+                        ...prev[current.groupKey],
+                        subject,
+                        bodyHtml,
+                        chatVps: prev[current.groupKey]?.chatVps || null,
+                      },
+                    }));
                     setEditingDraftKey(null);
                     onFlash?.(
                       "success",
@@ -5819,15 +5850,27 @@ export default function OutreachCastingWizard({
                         }
                         setSendingKey(current.groupKey);
                         try {
+                          const emailNorm = String(activeEmail)
+                            .trim()
+                            .toLowerCase();
                           await onSendBrand(current.groupKey, draft, {
-                            recipientEmail: String(activeEmail)
-                              .trim()
-                              .toLowerCase(),
+                            recipientEmail: emailNorm,
                           });
-                          setSentKeys((prev) =>
-                            prev.includes(current.groupKey)
-                              ? prev
-                              : [...prev, current.groupKey]
+                          setSentEmailsByBrand((prev) => {
+                            const cur = new Set(
+                              (prev[current.groupKey] || []).map((e) =>
+                                e.toLowerCase()
+                              )
+                            );
+                            cur.add(emailNorm);
+                            return {
+                              ...prev,
+                              [current.groupKey]: Array.from(cur),
+                            };
+                          });
+                          onFlash?.(
+                            "success",
+                            `Envoi planifié → ${emailNorm}`
                           );
                         } catch (e) {
                           onFlash?.(
@@ -5872,14 +5915,22 @@ export default function OutreachCastingWizard({
                         }
                         setSendingKey(current.groupKey);
                         try {
+                          const emailNorm = email.toLowerCase();
                           await onSendBrand(current.groupKey, draft, {
-                            recipientEmail: email.toLowerCase(),
+                            recipientEmail: emailNorm,
                           });
-                          setSentKeys((prev) =>
-                            prev.includes(current.groupKey)
-                              ? prev
-                              : [...prev, current.groupKey]
-                          );
+                          setSentEmailsByBrand((prev) => {
+                            const cur = new Set(
+                              (prev[current.groupKey] || []).map((e) =>
+                                e.toLowerCase()
+                              )
+                            );
+                            cur.add(emailNorm);
+                            return {
+                              ...prev,
+                              [current.groupKey]: Array.from(cur),
+                            };
+                          });
                           onFlash?.(
                             "success",
                             `Envoi planifié → ${email}`
@@ -5930,13 +5981,21 @@ export default function OutreachCastingWizard({
                 activeRecipientByBrand[current.groupKey] || null
               }
               onActiveRecipientChange={(email) => {
+                const nextEmail = String(email || "")
+                  .trim()
+                  .toLowerCase();
                 setActiveRecipientByBrand((prev) => ({
                   ...prev,
-                  [current.groupKey]: email,
+                  [current.groupKey]: nextEmail,
                 }));
                 const d = (recipientDraftsByBrand[current.groupKey] || []).find(
-                  (x) => x.email === email
+                  (x) => x.email.toLowerCase() === nextEmail
                 );
+                if (editingDraftKey === current.groupKey) {
+                  // Changement d’onglet en édition → charger CE contact (vide si pas encore de mail).
+                  setEditSubject(d?.subject || "");
+                  setEditBodyHtml(d?.bodyHtml || "");
+                }
                 if (d?.subject && d?.bodyHtml) {
                   setLocalDrafts((prev) => ({
                     ...prev,
@@ -7610,17 +7669,51 @@ export default function OutreachCastingWizard({
               </button>
               <div className="min-w-0 flex-1 px-2 text-center">
                 <p className="m-0 text-[11px] text-slate-500">
-                  {serverDraftRunning
-                    ? `Analyse / rédaction · ${serverDraftCurrent || "…"} · ${serverDraftDone}/${serverDraftTotal}`
-                    : fitRunning
-                      ? `Fit · ${fitCurrent || "…"}`
-                      : currentDraft
-                        ? current.targets.some((t) =>
-                            String(t.email || "").includes("@")
-                          )
-                          ? "Brouillon prêt — envoi au contact actif"
-                          : "Brouillon prêt — coche un contact à droite"
-                        : "Rédige ou génère un mail, puis envoie"}
+                  {(() => {
+                    if (serverDraftRunning) {
+                      return `Analyse / rédaction · ${serverDraftCurrent || "…"} · ${serverDraftDone}/${serverDraftTotal}`;
+                    }
+                    if (fitRunning) {
+                      return `Fit · ${fitCurrent || "…"}`;
+                    }
+                    if (!current) return "Rédige ou génère un mail, puis envoie";
+                    const selected = (
+                      selectedEmailsByBrand[current.groupKey] ||
+                      current.targets
+                        .map((t) =>
+                          String(t.email || "")
+                            .trim()
+                            .toLowerCase()
+                        )
+                        .filter((e) => e.includes("@"))
+                    ).map((e) => e.toLowerCase());
+                    const sentSet = new Set(
+                      (sentEmailsByBrand[current.groupKey] || []).map((e) =>
+                        e.toLowerCase()
+                      )
+                    );
+                    const multi =
+                      recipientDraftsByBrand[current.groupKey] || [];
+                    const ready = multi.filter(
+                      (d) =>
+                        selected.includes(d.email.toLowerCase()) &&
+                        d.subject?.trim() &&
+                        d.bodyHtml?.trim() &&
+                        !sentSet.has(d.email.toLowerCase())
+                    );
+                    if (ready.length > 1) {
+                      return `${ready.length} brouillons prêts — envoi des mails rédigés`;
+                    }
+                    if (ready.length === 1) {
+                      return `Brouillon prêt — envoi → ${ready[0].name || ready[0].email.split("@")[0]}`;
+                    }
+                    if (currentDraft) {
+                      return selected.length
+                        ? "Enregistre un mail distinct par contact (Modifier → Enregistrer)"
+                        : "Brouillon prêt — coche un contact à droite";
+                    }
+                    return "Rédige ou génère un mail, puis envoie";
+                  })()}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -7652,84 +7745,172 @@ export default function OutreachCastingWizard({
                     )}
                   </button>
                 ) : null}
-                {onSendBrand &&
-                current &&
-                currentDraft &&
-                !sentKeys.includes(current.groupKey) ? (
+                {onSendBrand && current
+                  ? (() => {
+                      const selected = (
+                        selectedEmailsByBrand[current.groupKey] ||
+                        current.targets
+                          .map((t) =>
+                            String(t.email || "")
+                              .trim()
+                              .toLowerCase()
+                          )
+                          .filter((e) => e.includes("@"))
+                      ).map((e) => e.toLowerCase());
+                      const sentSet = new Set(
+                        (sentEmailsByBrand[current.groupKey] || []).map((e) =>
+                          e.toLowerCase()
+                        )
+                      );
+                      const multi =
+                        recipientDraftsByBrand[current.groupKey] || [];
+                      const readyFromMulti = multi.filter(
+                        (d) =>
+                          selected.includes(d.email.toLowerCase()) &&
+                          d.subject?.trim() &&
+                          d.bodyHtml?.trim() &&
+                          !sentSet.has(d.email.toLowerCase())
+                      );
+                      const canFallbackSingle =
+                        readyFromMulti.length === 0 &&
+                        selected.length === 1 &&
+                        Boolean(currentDraft?.subject?.trim()) &&
+                        Boolean(currentDraft?.bodyHtml?.trim()) &&
+                        !sentSet.has(selected[0]);
+                      const hasSomethingToSend =
+                        readyFromMulti.length > 0 || canFallbackSingle;
+                      if (!hasSomethingToSend) return null;
+                      return (
                   <button
                     type="button"
                     disabled={
                       Boolean(writingOneKey) ||
                       sendingKey === current.groupKey ||
-                      editingDraftKey === current.groupKey ||
-                      !current.targets.some((t) =>
-                        String(t.email || "").includes("@")
-                      )
+                      editingDraftKey === current.groupKey
                     }
                     onClick={() => {
                       const brand = current;
-                      const draft = currentDraft;
-                      if (!brand || !draft) return;
-                      const selected =
+                      if (!brand) return;
+                      const selectedEmails = (
                         selectedEmailsByBrand[brand.groupKey] ||
                         brand.targets
-                          .map((t) => String(t.email || "").trim().toLowerCase())
-                          .filter((e) => e.includes("@"));
-                      const active = String(
-                        activeRecipientByBrand[brand.groupKey] ||
-                          selected[0] ||
-                          brand.targets.find((t) =>
-                            String(t.email || "").includes("@")
-                          )?.email ||
-                          ""
-                      )
-                        .trim()
-                        .toLowerCase();
-                      if (!active.includes("@")) {
+                          .map((t) =>
+                            String(t.email || "")
+                              .trim()
+                              .toLowerCase()
+                          )
+                          .filter((e) => e.includes("@"))
+                      ).map((e) => e.toLowerCase());
+                      if (selectedEmails.length === 0) {
                         onFlash?.(
                           "error",
                           "Coche un contact client avant d’envoyer."
                         );
                         return;
                       }
-                      // Priorité : brouillon du contact actif (mail distinct).
-                      const multi =
-                        recipientDraftsByBrand[brand.groupKey] || [];
-                      const hit = multi.find(
-                        (d) => d.email.toLowerCase() === active
+                      const already = new Set(
+                        (sentEmailsByBrand[brand.groupKey] || []).map((e) =>
+                          e.toLowerCase()
+                        )
                       );
-                      const sendDraft = hit
-                        ? { subject: hit.subject, bodyHtml: hit.bodyHtml }
-                        : {
-                            subject: draft.subject,
-                            bodyHtml: draft.bodyHtml,
-                          };
+                      const multiDrafts =
+                        recipientDraftsByBrand[brand.groupKey] || [];
+                      let toSend = multiDrafts
+                        .filter(
+                          (d) =>
+                            selectedEmails.includes(d.email.toLowerCase()) &&
+                            d.subject?.trim() &&
+                            d.bodyHtml?.trim() &&
+                            !already.has(d.email.toLowerCase())
+                        )
+                        .map((d) => ({
+                          email: d.email.toLowerCase(),
+                          subject: d.subject,
+                          bodyHtml: d.bodyHtml,
+                        }));
                       if (
-                        !sendDraft.subject?.trim() ||
-                        !sendDraft.bodyHtml?.trim()
+                        toSend.length === 0 &&
+                        selectedEmails.length === 1 &&
+                        currentDraft?.subject?.trim() &&
+                        currentDraft?.bodyHtml?.trim()
                       ) {
+                        toSend = [
+                          {
+                            email: selectedEmails[0],
+                            subject: currentDraft.subject,
+                            bodyHtml: currentDraft.bodyHtml,
+                          },
+                        ];
+                      }
+                      if (toSend.length === 0) {
                         onFlash?.(
                           "error",
-                          "Brouillon manquant pour ce contact."
+                          "Enregistre un brouillon pour chaque contact (onglet → Modifier → Enregistrer)."
                         );
                         return;
                       }
                       void (async () => {
                         setSendingKey(brand.groupKey);
+                        const okEmails: string[] = [];
                         try {
-                          await onSendBrand(brand.groupKey, sendDraft, {
-                            recipientEmail: active,
-                          });
-                          setSentKeys((prev) =>
-                            prev.includes(brand.groupKey)
-                              ? prev
-                              : [...prev, brand.groupKey]
+                          for (const item of toSend) {
+                            await onSendBrand(
+                              brand.groupKey,
+                              {
+                                subject: item.subject,
+                                bodyHtml: item.bodyHtml,
+                              },
+                              { recipientEmail: item.email }
+                            );
+                            okEmails.push(item.email);
+                          }
+                          const finalSent = new Set(
+                            [
+                              ...(sentEmailsByBrand[brand.groupKey] || []),
+                              ...okEmails,
+                            ].map((e) => e.toLowerCase())
                           );
+                          setSentEmailsByBrand((prev) => ({
+                            ...prev,
+                            [brand.groupKey]: Array.from(finalSent),
+                          }));
+                          const remainingReady = multiDrafts.filter(
+                            (d) =>
+                              selectedEmails.includes(d.email.toLowerCase()) &&
+                              d.subject?.trim() &&
+                              d.bodyHtml?.trim() &&
+                              !finalSent.has(d.email.toLowerCase())
+                          );
+                          if (remainingReady.length === 0) {
+                            setSentKeys((prev) =>
+                              prev.includes(brand.groupKey)
+                                ? prev
+                                : [...prev, brand.groupKey]
+                            );
+                          }
                           onFlash?.(
                             "success",
-                            `Envoi programmé → ${active}`
+                            toSend.length > 1
+                              ? `${toSend.length} envois planifiés (${toSend
+                                  .map((t) => t.email.split("@")[0])
+                                  .join(", ")})`
+                              : `Envoi programmé → ${toSend[0].email}`
                           );
                         } catch (e) {
+                          if (okEmails.length > 0) {
+                            setSentEmailsByBrand((prev) => {
+                              const cur = new Set(
+                                (prev[brand.groupKey] || []).map((x) =>
+                                  x.toLowerCase()
+                                )
+                              );
+                              for (const eOk of okEmails) cur.add(eOk);
+                              return {
+                                ...prev,
+                                [brand.groupKey]: Array.from(cur),
+                              };
+                            });
+                          }
                           onFlash?.(
                             "error",
                             e instanceof Error
@@ -7743,18 +7924,22 @@ export default function OutreachCastingWizard({
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
                     style={{ background: OLD_ROSE }}
-                    title="Envoie le mail du contact actif depuis Joey / Leyna"
+                    title="Envoie chaque brouillon enregistré (un mail distinct par contact)"
                   >
                     {sendingKey === current.groupKey ? (
                       <>
                         <Loader2 className="h-4 w-4 animate-spin" />
                         Envoi…
                       </>
+                    ) : readyFromMulti.length > 1 ? (
+                      `Contrôler et envoyer (${readyFromMulti.length})`
                     ) : (
                       "Contrôler et envoyer"
                     )}
                   </button>
-                ) : null}
+                      );
+                    })()
+                  : null}
                 <button
                   type="button"
                   onClick={() => {
