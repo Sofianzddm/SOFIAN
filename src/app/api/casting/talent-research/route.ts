@@ -185,7 +185,9 @@ function buildPrompt(args: {
       ? "7) sourcesUsed — Ex. « CRM ; Instagram scrapé ; web ; X ; angle strategy »."
       : "7) sourcesUsed — Ex. « CRM ; Instagram scrapé ; web ; X ; brief projet ».";
     const writeFor = talentProspecting
-      ? "- Écris en français, concret, utile pour rédiger un mail de PROSPECTION TALENT."
+      ? `- Écris en français, concret, utile pour rédiger un mail de PROSPECTION TALENT (pipeline indiv).
+- Ton BD / sales : faits observables, pas de formulations IA (« résonne avec », « synergie », « univers singulier », « adéquation avec votre univers », « storytelling », « communauté engagée » sans chiffre).
+- whyRelevant = 1 raison business claire qu’un commercial pourrait dire à l’oral — pas une analyse stratégique.`
       : "- Écris en français, concret, utile pour rédiger un mail de pitch PROJET.";
     const prioritize = talentProspecting
       ? "- Priorise les faits observables + l'angle strategy (si dispo) sur les niches CRM génériques."

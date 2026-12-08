@@ -450,6 +450,7 @@ model User {
   castingOutreachDraftJobs CastingOutreachDraftJob[]
   castingProjectDraftJobs CastingProjectDraftJob[]
   cartoChatBatchJobs CartoChatBatchJob[]
+  salesWritingExamples SalesWritingExample[]
 
   @@map("users")
 }
@@ -855,6 +856,8 @@ model Marque {
   demandesEntrantes    DemandeEntrante[]
   outreachTargets      OutreachTarget[]
   cartoFiles           MarqueCartoFile[]
+  /// Synthèse historique commercial Gmail (pipeline indiv · Leyna) — TTL 48h.
+  commercialHistoryCaches MarqueCommercialHistoryCache[]
   // Agences qui ont contacté / représenté cette marque (lien CRM, sans enroll).
   partners             MarquePartner[]
 
@@ -3570,6 +3573,7 @@ model ContactMission {
   createdBy            User                       @relation("ContactMissionCreatedBy", fields: [createdById], references: [id])
   createdAt            DateTime                   @default(now())
   updatedAt            DateTime                   @updatedAt
+  indivProspectingMetric IndivProspectingMetric?
 
   @@index([campaignId, stage, createdAt])
   @@index([talentId])
@@ -3582,6 +3586,34 @@ model ContactMission {
   @@index([waveClusterId])
   @@index([recontactHoldUntil])
   @@map("contact_missions")
+}
+
+/// Performance commerciale pipeline indiv — comparaison prompts (ex. indiv-sales-v2).
+model IndivProspectingMetric {
+  id              String          @id @default(cuid())
+  missionId       String          @unique
+  mission         ContactMission  @relation(fields: [missionId], references: [id], onDelete: Cascade)
+  promptVersion   String
+  senderEmail     String?
+  senderVoice     String?
+  talentId        String?
+  talentName      String?
+  marqueId        String?
+  brandName       String
+  draftedAt       DateTime?
+  sentAt          DateTime?
+  repliedAt       DateTime?
+  positiveReply   Boolean         @default(false)
+  briefReceived   Boolean         @default(false)
+  meetingBooked   Boolean         @default(false)
+  collabSigned    Boolean         @default(false)
+  revenueEur      Decimal?        @db.Decimal(12, 2)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([promptVersion, sentAt])
+  @@index([senderVoice, sentAt])
+  @@map("indiv_prospecting_metrics")
 }
 
 model TalentProspectingCampaign {
@@ -5783,6 +5815,43 @@ model RhTaskEvent {
   @@map("rh_task_events")
 }
 
+/// Synthèse historique commercial Gmail Leyna — pipeline indiv uniquement.
+/// TTL applicatif 48h ; invalidée si un échange plus récent apparaît.
+model MarqueCommercialHistoryCache {
+  id String @id @default(cuid())
+
+  marqueId String
+  marque   Marque @relation(fields: [marqueId], references: [id], onDelete: Cascade)
+
+  brandName String
+  /// Talent pour lequel la synthèse a été contextualisée (info).
+  talentName String?
+
+  /// "global" = intelligence marque ; sinon hash talent×destinataires.
+  contextKey String @default("global")
+  /// global | context
+  scope      String @default("global")
+
+  analyzedAt            DateTime @default(now())
+  /// Max lastExchangeAt observé à l’analyse — invalide si un fil plus récent apparaît.
+  latestExchangeAt      DateTime?
+  exchangeRefs          Json?
+  /// Synthèse structurée (faits / conclusion BD / consignes rédaction).
+  synthesis             Json
+  /// empty | ok | failed | none | partial
+  scanStatus            String   @default("empty")
+  source                String   @default("chatgpt")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([marqueId, contextKey])
+  @@index([analyzedAt])
+  @@index([brandName])
+  @@index([marqueId, scope])
+  @@map("marque_commercial_history_caches")
+}
+
 /// Cache analyse marque (brand-research xAI) — TTL applicatif 7 jours.
 /// Évite de re-payer Grok (web_search + x_search + reasoning) pour la même marque.
 model BrandResearchCache {
@@ -5921,6 +5990,37 @@ model CastingIndivDraftItem {
   @@unique([jobId, missionId])
   @@index([jobId, status, sortOrder])
   @@map("casting_indiv_draft_items")
+}
+
+/// Exemples Writing Library (Sales Writing Agent) — feedback humain explicite uniquement.
+/// Les mails envoyés ne sont PAS automatiquement des références validées.
+model SalesWritingExample {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  language String // fr | en
+  voice    String // leyna | joey
+  brandName  String?
+  talentName String?
+  missionId  String?
+
+  initialDraft      String @db.Text
+  correctedDraft    String @db.Text
+  note              String? @db.Text
+  correctionComment String? @db.Text
+  styleLessons      String[] @default([])
+
+  approved Boolean @default(true)
+  /// manual_feedback uniquement — jamais auto depuis envoi
+  source   String  @default("manual_feedback")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([approved, language, voice, updatedAt])
+  @@index([userId, updatedAt])
+  @@map("sales_writing_examples")
 }
 
 /// Job serveur rédaction Casting Outreach (marque → talent → Leyna → mail) — VPS.
@@ -6263,6 +6363,12 @@ model BureauDailyPlanItem {
   action   BureauAction?    @relation(fields: [actionId], references: [id], onDelete: SetNull)
   title    String
   why      String?
+  /// DO | DELEGATE | DECIDE | STRATEGY
+  mode     String           @default("DO")
+  /// Qui doit s'en charger (Sofian ou prénom/rôle équipe)
+  assigneeHint String?
+  /// Boîte concernée (nom libre)
+  ventureHint  String?
   sortOrder Int             @default(0)
   doneAt   DateTime?
 
@@ -6272,4 +6378,23 @@ model BureauDailyPlanItem {
   @@index([planId, sortOrder])
   @@index([actionId])
   @@map("bureau_daily_plan_items")
+}
+
+/// Notes poussées par ChatGPT (mémoire / brief oral / ce qu'on s'est dit)
+model BureauInboxNote {
+  id     String @id @default(cuid())
+  /// CONVERSATION | BRIEF | STRATEGY | IN_PROGRESS
+  kind   String @default("CONVERSATION")
+  body   String @db.Text
+  /// Jour civil Paris auquel rattacher la note (optionnel)
+  dayYmd String?
+  source String @default("chatgpt")
+  meta   Json   @default("{}")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([dayYmd, createdAt])
+  @@index([createdAt])
+  @@map("bureau_inbox_notes")
 }

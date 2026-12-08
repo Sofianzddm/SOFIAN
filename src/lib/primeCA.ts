@@ -43,11 +43,11 @@ export async function getCASalesMensuel(mois: number, annee: number): Promise<nu
 }
 
 // Prime Head of Sales : paliers marginaux sur le C.A du mois.
-// - 3 % sur la tranche de C.A de 0 à 35 000 €
-// - 3,5 % sur la partie du C.A au-dessus de 35 000 €
+// - 2 % sur la tranche de C.A de 0 à 35 000 €
+// - 2,5 % sur la partie du C.A au-dessus de 35 000 €
 export const HEAD_OF_SALES_SEUIL = 35000;
-export const HEAD_OF_SALES_TAUX_BAS = 0.03;
-export const HEAD_OF_SALES_TAUX_HAUT = 0.035;
+export const HEAD_OF_SALES_TAUX_BAS = 0.02;
+export const HEAD_OF_SALES_TAUX_HAUT = 0.025;
 
 export type PrimeHeadOfSales = {
   ca: number;

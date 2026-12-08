@@ -4,27 +4,34 @@ const DEFAULT_VENTURES = [
   {
     name: "Glow Up",
     slug: "glow-up",
-    color: "#C45B7A",
+    color: "#111111",
     notes: "Agence influence / casting / ops",
     sortOrder: 0,
   },
   {
-    name: "Marque vêtements",
-    slug: "marque-vetements",
-    color: "#2F4F4F",
-    notes: "Marque perso",
+    name: "SDS Pilates",
+    slug: "sds-pilates",
+    color: "#333333",
+    notes: "Studio pilates",
     sortOrder: 1,
   },
   {
-    name: "Studio pilates",
-    slug: "studio-pilates",
-    color: "#6B8E6B",
-    notes: "Studio pilates",
+    name: "Sds MOVES",
+    slug: "sds-moves",
+    color: "#555555",
+    notes: "Marque / mouvement",
     sortOrder: 2,
+  },
+  {
+    name: "Soleil du sud",
+    slug: "soleil-du-sud",
+    color: "#777777",
+    notes: "Soleil du sud",
+    sortOrder: 3,
   },
 ] as const;
 
-/** Crée les 3 boîtes par défaut si la table est vide. */
+/** Crée les boîtes par défaut si la table est vide. */
 export async function ensureDefaultVentures(): Promise<void> {
   const count = await prisma.bureauVenture.count();
   if (count > 0) return;

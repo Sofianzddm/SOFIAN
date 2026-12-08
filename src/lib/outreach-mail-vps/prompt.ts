@@ -7,6 +7,10 @@ import {
   IDENTITY_LABEL_BAN_FR,
   scrubIdentityLabels,
 } from "@/lib/identity-label-ban";
+import {
+  GLOWUP_SALES_ANTI_IA_BANS_FR,
+  GLOWUP_SALES_COPYWRITING_PROMPT_FR,
+} from "@/lib/glowup-sales-copywriting-prompt";
 
 export type OutreachMailVpsTalent = {
   name: string;
@@ -310,12 +314,16 @@ function branchesAbcBlock(): string {
 
 /** Anti-IA : écrire comme une vraie BD, pas comme un LLM. */
 function humanToneBlock(): string {
-  return `## TON HUMAIN (NON NÉGOCIABLE — anti « mail IA »)
+  return `## IDENTITÉ SALES GLOW UP (référence ton)
+${GLOWUP_SALES_COPYWRITING_PROMPT_FR}
+
+## TON HUMAIN (NON NÉGOCIABLE — anti « mail IA »)
 Écris comme une business developer qui envoie un vrai mail, **pas** comme ChatGPT.
 - Phrases courtes / mixtes. Une idée par phrase. Tutoiement/vouvoiement naturel.
 - Ancres **concrètes** (lancement, date, format, nom d’activation) — pas de blabla.
 - Talents : 1 phrase simple « ce qu’iel fait + pourquoi pour la marque » — oral, pas fiche CRM.
 - CTA call : simple et direct (priorités / façon de fonctionner).
+- ${GLOWUP_SALES_ANTI_IA_BANS_FR}
 
 ### INTERDIT (sonne IA / corporate)
 - « C'est justement… », « En réfléchissant à… », « Ce qui m'intéresse : », « Dans la continuité de… »
@@ -325,6 +333,7 @@ function humanToneBlock(): string {
 - Paragraphe thesis en gras au milieu ; listes trop symétriques / calquées
 - Emojis (🏡💛🌿✨) ; points médians décoratifs excessifs
 - Recopier la structure mot à mot de l’exemple gold
+- Invites profil redondantes (« tu peux retrouver son profil ») si le lien est déjà un hyperlien
 
 ### INTERDIT ABSOLU — vieux template casting (REJET AUTO)
 - media kit(s), moodboard, estimations de performance / reach

@@ -22,12 +22,42 @@ import {
   Mail,
   Bell,
   Languages,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { formatMontant } from "@/lib/devises";
 
 // Types
 type TabType = "invoices" | "quotes" | "relances" | "avoirs";
-type PeriodType = "3m" | "6m" | "year" | "all";
+type PeriodType = "3m" | "6m" | "year" | "jan-oct" | "jan-nov" | "all";
+
+/** Statuts masqués par défaut (factures / avoirs) — visibles via le bouton dédié */
+const HIDDEN_DOC_STATUTS = new Set(["BROUILLON", "ANNULE"]);
+/** Idem pour les devis (Quote status) */
+const HIDDEN_QUOTE_STATUSES = new Set(["DRAFT", "CANCELLED"]);
+
+/** Plage de dates pour le filtre période. `to` exclusif (null = pas de borne haute). */
+function getPeriodRange(period: PeriodType, now = new Date()): { from: Date | null; to: Date | null } {
+  const y = now.getFullYear();
+  if (period === "all") return { from: null, to: null };
+  if (period === "3m") return { from: new Date(y, now.getMonth() - 3, 1), to: null };
+  if (period === "6m") return { from: new Date(y, now.getMonth() - 6, 1), to: null };
+  if (period === "jan-oct") return { from: new Date(y, 0, 1), to: new Date(y, 10, 1) }; // 1 jan → 31 oct
+  if (period === "jan-nov") return { from: new Date(y, 0, 1), to: new Date(y, 11, 1) }; // 1 jan → 30 nov
+  // year
+  return { from: new Date(y, 0, 1), to: null };
+}
+
+function inPeriodRange(dateValue: string | null | undefined, period: PeriodType, now = new Date()): boolean {
+  if (period === "all") return true;
+  if (!dateValue) return false;
+  const d = new Date(dateValue);
+  if (Number.isNaN(d.getTime())) return false;
+  const { from, to } = getPeriodRange(period, now);
+  if (from && d < from) return false;
+  if (to && d >= to) return false;
+  return true;
+}
 
 function toMonthKey(dateValue: string | null | undefined): string | null {
   if (!dateValue) return null;
@@ -179,6 +209,8 @@ function documentToQuoteInfo(d: {
 const PERIOD_OPTIONS: { value: PeriodType; label: string }[] = [
   { value: "3m", label: "3 mois" },
   { value: "6m", label: "6 mois" },
+  { value: "jan-oct", label: "Janvier → Octobre" },
+  { value: "jan-nov", label: "Janvier → Novembre" },
   { value: "year", label: "Cette année" },
   { value: "all", label: "Tout" },
 ];
@@ -221,6 +253,16 @@ export default function FacturesPage() {
   const [period, setPeriod] = useState<PeriodType>((searchParams.get("period") as PeriodType) || "all");
   const [monthFilter, setMonthFilter] = useState(searchParams.get("month") || "all");
   const [statutFilter, setStatutFilter] = useState(searchParams.get("statut") || "all");
+  /** false = masque brouillons & annulés (défaut à l'ouverture) */
+  const [showBrouillonsAnnules, setShowBrouillonsAnnules] = useState(
+    searchParams.get("inactifs") === "1" ||
+      searchParams.get("statut") === "BROUILLON" ||
+      searchParams.get("statut") === "ANNULE" ||
+      searchParams.get("statut") === "DRAFT" ||
+      searchParams.get("statut") === "CANCELLED"
+  );
+  /** false = masque les factures EXT-* (Evoliz / externes) par défaut */
+  const [showExternes, setShowExternes] = useState(searchParams.get("ext") === "1");
   const [page, setPage] = useState(Number(searchParams.get("page")) || 1);
   const [perPage, setPerPage] = useState(Number(searchParams.get("perPage")) || 10);
   const [sortBy, setSortBy] = useState<string>("date");
@@ -251,6 +293,8 @@ export default function FacturesPage() {
     if (period !== "all") u.set("period", period);
     if (monthFilter !== "all") u.set("month", monthFilter);
     if (statutFilter !== "all") u.set("statut", statutFilter);
+    if (showBrouillonsAnnules) u.set("inactifs", "1");
+    if (showExternes) u.set("ext", "1");
     if (page > 1) u.set("page", String(page));
     if (perPage !== 10) u.set("perPage", String(perPage));
     const queryString = u.toString();
@@ -258,7 +302,7 @@ export default function FacturesPage() {
     if (typeof window !== "undefined" && window.location.search !== (queryString ? `?${queryString}` : "")) {
       router.replace(next);
     }
-  }, [tab, debouncedSearch, period, monthFilter, statutFilter, page, perPage, router]);
+  }, [tab, debouncedSearch, period, monthFilter, statutFilter, showBrouillonsAnnules, showExternes, page, perPage, router]);
 
   useEffect(() => {
     if (status === "loading") return;
@@ -411,14 +455,16 @@ export default function FacturesPage() {
     let list = docs.filter((d) => String(d.type).toUpperCase() === "FACTURE");
     const now = new Date();
     if (period !== "all") {
-      let from: Date;
-      if (period === "3m") from = new Date(now.getFullYear(), now.getMonth() - 3, 1);
-      else if (period === "6m") from = new Date(now.getFullYear(), now.getMonth() - 6, 1);
-      else from = new Date(now.getFullYear(), 0, 1);
-      list = list.filter((d) => new Date(d.dateDocument || d.dateEmission || d.createdAt) >= from);
+      list = list.filter((d) => inPeriodRange(d.dateEmission || d.dateDocument || d.createdAt, period, now));
     }
     if (monthFilter !== "all") {
-      list = list.filter((d) => toMonthKey(d.dateDocument || d.dateEmission || d.createdAt) === monthFilter);
+      list = list.filter((d) => toMonthKey(d.dateEmission || d.dateDocument || d.createdAt) === monthFilter);
+    }
+    if (!showBrouillonsAnnules) {
+      list = list.filter((d) => !HIDDEN_DOC_STATUTS.has(d.statut));
+    }
+    if (!showExternes) {
+      list = list.filter((d) => !String(d.reference || "").toUpperCase().startsWith("EXT"));
     }
     if (statutFilter !== "all") {
       if (statutFilter === "EN_RETARD") {
@@ -445,7 +491,7 @@ export default function FacturesPage() {
       );
     }
     return list;
-  }, [documents, period, monthFilter, statutFilter, debouncedSearch]);
+  }, [documents, period, monthFilter, statutFilter, showBrouillonsAnnules, showExternes, debouncedSearch]);
 
   const facturesSorted = useMemo(() => {
     const arr = [...facturesFiltered];
@@ -602,14 +648,13 @@ export default function FacturesPage() {
     let list = [...(quotesData?.quotes ?? [])];
     const now = new Date();
     if (period !== "all") {
-      let from: Date;
-      if (period === "3m") from = new Date(now.getFullYear(), now.getMonth() - 3, 1);
-      else if (period === "6m") from = new Date(now.getFullYear(), now.getMonth() - 6, 1);
-      else from = new Date(now.getFullYear(), 0, 1);
-      list = list.filter((q) => new Date(q.issueDate) >= from);
+      list = list.filter((q) => inPeriodRange(q.issueDate, period, now));
     }
     if (monthFilter !== "all") {
       list = list.filter((q) => toMonthKey(q.issueDate) === monthFilter);
+    }
+    if (!showBrouillonsAnnules) {
+      list = list.filter((q) => !HIDDEN_QUOTE_STATUSES.has(q.status));
     }
     if (statutFilter !== "all") {
       list = list.filter((q) => q.status === statutFilter);
@@ -625,7 +670,7 @@ export default function FacturesPage() {
       );
     }
     return list;
-  }, [quotesData, period, monthFilter, statutFilter, debouncedSearch]);
+  }, [quotesData, period, monthFilter, statutFilter, showBrouillonsAnnules, debouncedSearch]);
 
   const availableInvoiceMonths = useMemo(() => {
     const docs = Array.isArray(documents) ? documents : [];
@@ -688,14 +733,13 @@ export default function FacturesPage() {
     const now = new Date();
     const dateOf = (a: AvoirInfo) => a.dateEmission || a.dateDocument || a.createdAt;
     if (period !== "all") {
-      let from: Date;
-      if (period === "3m") from = new Date(now.getFullYear(), now.getMonth() - 3, 1);
-      else if (period === "6m") from = new Date(now.getFullYear(), now.getMonth() - 6, 1);
-      else from = new Date(now.getFullYear(), 0, 1);
-      list = list.filter((a) => new Date(dateOf(a)) >= from);
+      list = list.filter((a) => inPeriodRange(dateOf(a), period, now));
     }
     if (monthFilter !== "all") {
       list = list.filter((a) => toMonthKey(dateOf(a)) === monthFilter);
+    }
+    if (!showBrouillonsAnnules) {
+      list = list.filter((a) => !HIDDEN_DOC_STATUTS.has(a.statut));
     }
     if (statutFilter !== "all") {
       list = list.filter((a) => a.statut === statutFilter);
@@ -711,7 +755,7 @@ export default function FacturesPage() {
       );
     }
     return list;
-  }, [avoirs, period, monthFilter, statutFilter, debouncedSearch]);
+  }, [avoirs, period, monthFilter, statutFilter, showBrouillonsAnnules, debouncedSearch]);
 
   const avoirsSorted = useMemo(() => {
     const arr = [...avoirsFiltered];
@@ -1112,6 +1156,57 @@ export default function FacturesPage() {
                 </option>
               ))}
             </select>
+            {isInvoices && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowExternes((v) => !v);
+                  setPage(1);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-2.5 rounded-lg text-sm border transition-colors ${
+                  showExternes
+                    ? "border-[#1A1110] bg-[#1A1110] text-white"
+                    : "border-gray-200 text-gray-600 hover:bg-gray-50"
+                }`}
+                title={
+                  showExternes
+                    ? "Masquer les factures externes (EXT)"
+                    : "Afficher aussi les factures externes (EXT / Evoliz)"
+                }
+              >
+                {showExternes ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                Externes
+              </button>
+            )}
+            {!isRelances && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showBrouillonsAnnules;
+                  setShowBrouillonsAnnules(next);
+                  if (
+                    !next &&
+                    (HIDDEN_DOC_STATUTS.has(statutFilter) || HIDDEN_QUOTE_STATUSES.has(statutFilter))
+                  ) {
+                    setStatutFilter("all");
+                  }
+                  setPage(1);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-2.5 rounded-lg text-sm border transition-colors ${
+                  showBrouillonsAnnules
+                    ? "border-[#1A1110] bg-[#1A1110] text-white"
+                    : "border-gray-200 text-gray-600 hover:bg-gray-50"
+                }`}
+                title={
+                  showBrouillonsAnnules
+                    ? "Masquer brouillons et annulés"
+                    : "Afficher aussi les brouillons et annulés"
+                }
+              >
+                {showBrouillonsAnnules ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                Brouillons & annulés
+              </button>
+            )}
             <button
               onClick={() => setAdvancedOpen((o) => !o)}
               className="flex items-center gap-1.5 px-3 py-2.5 border border-gray-200 rounded-lg text-sm text-gray-600 hover:bg-gray-50"
@@ -1125,20 +1220,31 @@ export default function FacturesPage() {
               <select
                 value={statutFilter}
                 onChange={(e) => {
-                  setStatutFilter(e.target.value);
+                  const v = e.target.value;
+                  setStatutFilter(v);
+                  if (
+                    HIDDEN_DOC_STATUTS.has(v) ||
+                    HIDDEN_QUOTE_STATUSES.has(v)
+                  ) {
+                    setShowBrouillonsAnnules(true);
+                  }
                   setPage(1);
                 }}
                 className="px-4 py-2 border border-gray-200 rounded-lg text-sm bg-white"
               >
                 {isInvoices ? (
                   <>
-                    <option value="all">Tout</option>
+                    <option value="all">{showBrouillonsAnnules ? "Tout" : "Actifs (hors brouillon/annulé)"}</option>
                     <option value="VALIDE">Enregistré</option>
-                    <option value="BROUILLON">Brouillon</option>
                     <option value="ENVOYE">Envoyé</option>
                     {role === "ADMIN" && <option value="PAYE">Payé</option>}
                     <option value="EN_RETARD">En retard</option>
-                    <option value="ANNULE">Annulé</option>
+                    {showBrouillonsAnnules && (
+                      <>
+                        <option value="BROUILLON">Brouillon</option>
+                        <option value="ANNULE">Annulé</option>
+                      </>
+                    )}
                   </>
                 ) : isRelances ? (
                   <>
@@ -1151,15 +1257,14 @@ export default function FacturesPage() {
                   </>
                 ) : isAvoirs ? (
                   <>
-                    <option value="all">Tout</option>
+                    <option value="all">{showBrouillonsAnnules ? "Tout" : "Actifs (hors brouillon/annulé)"}</option>
                     <option value="VALIDE">Enregistré</option>
                     <option value="ENVOYE">Envoyé</option>
-                    <option value="ANNULE">Annulé</option>
+                    {showBrouillonsAnnules && <option value="ANNULE">Annulé</option>}
                   </>
                 ) : (
                   <>
-                    <option value="all">Tout</option>
-                    <option value="DRAFT">Brouillon</option>
+                    <option value="all">{showBrouillonsAnnules ? "Tout" : "Actifs (hors brouillon/annulé)"}</option>
                     <option value="REGISTERED">Enregistré</option>
                     <option value="SENT">Envoyé</option>
                     <option value="VIEWED">Vu</option>
@@ -1167,7 +1272,12 @@ export default function FacturesPage() {
                     <option value="DECLINED">Refusé</option>
                     <option value="EXPIRED">Expiré</option>
                     <option value="INVOICED">Facturé</option>
-                    <option value="CANCELLED">Annulé</option>
+                    {showBrouillonsAnnules && (
+                      <>
+                        <option value="DRAFT">Brouillon</option>
+                        <option value="CANCELLED">Annulé</option>
+                      </>
+                    )}
                   </>
                 )}
               </select>

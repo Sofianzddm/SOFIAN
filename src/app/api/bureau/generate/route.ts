@@ -31,6 +31,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       ok: true,
       usedAi: result.usedAi,
+      strategyOutlook: result.strategyOutlook,
+      delegations: result.delegations,
       plan: {
         id: result.plan.id,
         dayYmd: result.plan.dayYmd,
@@ -42,6 +44,9 @@ export async function POST(request: NextRequest) {
           id: it.id,
           title: it.title,
           why: it.why,
+          mode: it.mode,
+          assigneeHint: it.assigneeHint,
+          ventureHint: it.ventureHint,
           sortOrder: it.sortOrder,
           doneAt: it.doneAt?.toISOString() ?? null,
           actionId: it.actionId,

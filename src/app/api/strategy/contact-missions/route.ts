@@ -708,6 +708,16 @@ export async function PATCH(request: NextRequest) {
       draftContext?: string | null;
       /** Motif si rédaction auto bloquée (ex. REVUE NÉGO) — stocké dans castingResearchSnapshot. */
       draftFailureReason?: string | null;
+      /** Acquitte la revue QC indiv → autorise planif/envoi. */
+      acknowledgeIndivQcReview?: boolean;
+      /**
+       * Validation humaine commerciale explicite (gates CI).
+       * Requis pour « Prêt à envoyer » si requiresHumanApproval.
+       */
+      acknowledgeCommercialSend?: boolean;
+      commercialSendJustification?: string | null;
+      /** Snapshot casting (merge / remplacement partiel côté client). */
+      castingResearchSnapshot?: Record<string, unknown> | null;
     };
     const missionId = String(body.missionId || "").trim();
     const nextTargetBrand =
@@ -757,7 +767,10 @@ export async function PATCH(request: NextRequest) {
       !marqueIdProvided &&
       body.draftPrepBrief === undefined &&
       body.draftFailureReason === undefined &&
-      !draftContextProvided
+      !draftContextProvided &&
+      body.acknowledgeIndivQcReview !== true &&
+      body.acknowledgeCommercialSend !== true &&
+      body.castingResearchSnapshot === undefined
     ) {
       return NextResponse.json({ error: "Aucune mise à jour fournie." }, { status: 400 });
     }
@@ -820,20 +833,208 @@ export async function PATCH(request: NextRequest) {
     let castingResearchSnapshotPatch:
       | Record<string, unknown>
       | undefined;
+    const prevSnap =
+      currentMission.castingResearchSnapshot &&
+      typeof currentMission.castingResearchSnapshot === "object" &&
+      !Array.isArray(currentMission.castingResearchSnapshot)
+        ? (currentMission.castingResearchSnapshot as Record<string, unknown>)
+        : {};
     if (body.draftFailureReason !== undefined) {
-      const prev =
-        currentMission.castingResearchSnapshot &&
-        typeof currentMission.castingResearchSnapshot === "object" &&
-        !Array.isArray(currentMission.castingResearchSnapshot)
-          ? (currentMission.castingResearchSnapshot as Record<string, unknown>)
-          : {};
       const reason = String(body.draftFailureReason || "").trim().slice(0, 600);
       castingResearchSnapshotPatch = {
-        ...prev,
+        ...prevSnap,
+        ...(castingResearchSnapshotPatch || {}),
         draftFailure: reason
           ? { reason, at: new Date().toISOString() }
           : null,
       };
+    }
+    if (body.acknowledgeIndivQcReview === true) {
+      castingResearchSnapshotPatch = {
+        ...prevSnap,
+        ...(castingResearchSnapshotPatch || {}),
+        needsManualReview: false,
+        manualReviewAcknowledged: true,
+        manualReviewAcknowledgedAt: new Date().toISOString(),
+        manualReviewAcknowledgedBy: session.user.id,
+        draftFailure: null,
+      };
+    }
+    if (body.acknowledgeCommercialSend === true) {
+      const justification = String(body.commercialSendJustification || "").trim();
+      if (justification.length < 5) {
+        return NextResponse.json(
+          {
+            error:
+              "Justification obligatoire (min. 5 caractères) pour valider l’envoi commercial.",
+            code: "INDIV_COMMERCIAL_JUSTIFICATION_REQUIRED",
+          },
+          { status: 400 }
+        );
+      }
+      const {
+        resolveCommercialSendGatesFromSnapshot,
+        buildCommercialApprovalRecord,
+        appendCommercialApprovalToSnap,
+        assertCanDraftCommercial,
+      } = await import("@/lib/commercial-intelligence-agent/send-gates");
+      const baseSnap = {
+        ...prevSnap,
+        ...(castingResearchSnapshotPatch || {}),
+      };
+      const gatesBefore = resolveCommercialSendGatesFromSnapshot(baseSnap);
+      const draftOk = assertCanDraftCommercial(gatesBefore);
+      if (!draftOk.ok) {
+        return NextResponse.json(
+          {
+            error:
+              draftOk.error ||
+              "Validation humaine impossible : blocage commercial absolu (opt-out / BLOCK).",
+            code: draftOk.code,
+            blockingReasons: gatesBefore.blockingReasons,
+          },
+          { status: 400 }
+        );
+      }
+      const ci =
+        baseSnap.commercialIntelligence &&
+        typeof baseSnap.commercialIntelligence === "object"
+          ? (baseSnap.commercialIntelligence as Record<string, unknown>)
+          : {};
+      const ctx = (ci.context || {}) as Record<string, unknown>;
+      const glo = (ci.global || {}) as Record<string, unknown>;
+      const approval = buildCommercialApprovalRecord({
+        userId: session.user.id,
+        userEmail: session.user.email || null,
+        userName: session.user.name || null,
+        justification,
+        decision: String(ctx.decision || glo.decision || gatesBefore.decision || ""),
+        pressure: String(
+          ctx.commercialPressure || glo.commercialPressure || ""
+        ),
+      });
+      castingResearchSnapshotPatch = appendCommercialApprovalToSnap(
+        baseSnap,
+        approval
+      );
+    }
+    if (body.castingResearchSnapshot !== undefined) {
+      const incoming =
+        body.castingResearchSnapshot &&
+        typeof body.castingResearchSnapshot === "object" &&
+        !Array.isArray(body.castingResearchSnapshot)
+          ? body.castingResearchSnapshot
+          : {};
+      castingResearchSnapshotPatch = {
+        ...prevSnap,
+        ...incoming,
+        ...(castingResearchSnapshotPatch || {}),
+      };
+    }
+    // Édition manuelle du corps → préserver lors des regen masse.
+    if (body.draftEmailBody !== undefined && draftEmailBody) {
+      try {
+        const { hashDraftBody } = await import("@/lib/indiv-sales-copy");
+        const genHash = String(prevSnap.generatedBodyHash || "").trim();
+        const nowHash = hashDraftBody(draftEmailBody);
+        if (genHash && nowHash !== genHash) {
+          castingResearchSnapshotPatch = {
+            ...prevSnap,
+            ...(castingResearchSnapshotPatch || {}),
+            draftManuallyEdited: true,
+            draftManuallyEditedAt: new Date().toISOString(),
+            draftManuallyEditedBy: session.user.id,
+          };
+        }
+      } catch {
+        /* soft */
+      }
+    }
+
+    // Gates CI déterministes — Prêt à envoyer / envoi (INDIV Leyna).
+    const readyOrSendStage =
+      stageProvided &&
+      (nextStage === "DRAFTED_FOR_VALIDATION" ||
+        nextStage === "TO_SEND" ||
+        nextStage === "SENT");
+    if (readyOrSendStage || (draftProvided && stageProvided && nextStage === "DRAFTED_FOR_VALIDATION")) {
+      const {
+        isIndivCommercialMissionSnap,
+        resolveCommercialSendGatesFromSnapshot,
+        assertCanSendCommercial,
+        assertCanDraftCommercial,
+      } = await import("@/lib/commercial-intelligence-agent/send-gates");
+      const gateSnap = {
+        ...prevSnap,
+        ...(castingResearchSnapshotPatch || {}),
+      };
+      if (isIndivCommercialMissionSnap(gateSnap)) {
+        const gates = resolveCommercialSendGatesFromSnapshot(gateSnap);
+        if (draftProvided) {
+          const draftOk = assertCanDraftCommercial(gates);
+          if (!draftOk.ok) {
+            return NextResponse.json(
+              {
+                error: draftOk.error,
+                code: draftOk.code,
+                blockingReasons: gates.blockingReasons,
+                canDraft: gates.canDraft,
+                canSend: gates.canSend,
+                requiresHumanApproval: gates.requiresHumanApproval,
+              },
+              { status: 400 }
+            );
+          }
+        }
+        if (
+          nextStage === "DRAFTED_FOR_VALIDATION" ||
+          nextStage === "TO_SEND" ||
+          nextStage === "SENT"
+        ) {
+          const sendOk = assertCanSendCommercial(gates);
+          if (!sendOk.ok) {
+            return NextResponse.json(
+              {
+                error: sendOk.error,
+                code: sendOk.code,
+                requiresHumanApproval: sendOk.requiresHumanApproval === true,
+                blockingReasons: sendOk.blockingReasons || gates.blockingReasons,
+                cooldownUntil: sendOk.cooldownUntil ?? gates.cooldownUntil,
+                canDraft: gates.canDraft,
+                canSend: gates.canSend,
+              },
+              { status: 400 }
+            );
+          }
+        }
+      }
+    } else if (draftProvided) {
+      const {
+        isIndivCommercialMissionSnap,
+        resolveCommercialSendGatesFromSnapshot,
+        assertCanDraftCommercial,
+      } = await import("@/lib/commercial-intelligence-agent/send-gates");
+      const gateSnap = {
+        ...prevSnap,
+        ...(castingResearchSnapshotPatch || {}),
+      };
+      if (isIndivCommercialMissionSnap(gateSnap)) {
+        const gates = resolveCommercialSendGatesFromSnapshot(gateSnap);
+        const draftOk = assertCanDraftCommercial(gates);
+        if (!draftOk.ok) {
+          return NextResponse.json(
+            {
+              error: draftOk.error,
+              code: draftOk.code,
+              blockingReasons: gates.blockingReasons,
+              canDraft: false,
+              canSend: false,
+              requiresHumanApproval: gates.requiresHumanApproval,
+            },
+            { status: 400 }
+          );
+        }
+      }
     }
 
     // Vague Strategy en cours → Casting ne peut ni rédiger ni avancer l'envoi.

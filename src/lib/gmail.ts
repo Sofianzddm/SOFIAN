@@ -835,3 +835,282 @@ export async function fetchThreadClientReplies(
 
   return replies;
 }
+
+/** Message résumé pour agent Commercial Intelligence (search paginé). */
+export type GmailSearchHit = {
+  id: string;
+  threadId: string;
+  internalDate: number | null;
+  date: string | null;
+  from: string;
+  to: string;
+  subject: string;
+  snippet: string;
+};
+
+export type GmailSearchPage = {
+  messages: GmailSearchHit[];
+  nextPageToken: string | null;
+  resultSizeEstimate: number | null;
+};
+
+/**
+ * Recherche Gmail paginée (syntaxe `q`) — Commercial Intelligence Agent.
+ * Pas de plafond artificiel à 50 : maxResults plafonné à 500 (limite API).
+ */
+export async function searchGmailMessages(args: {
+  mailboxEmail: string;
+  query: string;
+  maxResults?: number;
+  pageToken?: string | null;
+}): Promise<GmailSearchPage> {
+  const accessToken = await getValidAccessToken(args.mailboxEmail);
+  const q = String(args.query || "").trim();
+  if (!q) {
+    return { messages: [], nextPageToken: null, resultSizeEstimate: null };
+  }
+  const maxResults = Math.min(500, Math.max(1, Number(args.maxResults) || 50));
+  const params = new URLSearchParams({
+    q,
+    maxResults: String(maxResults),
+  });
+  const pageToken = String(args.pageToken || "").trim();
+  if (pageToken) params.set("pageToken", pageToken);
+
+  const listUrl = `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params}`;
+  const listRes = await fetch(listUrl, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const listJson = (await listRes.json().catch(() => null)) as {
+    messages?: { id: string; threadId: string }[];
+    nextPageToken?: string;
+    resultSizeEstimate?: number;
+    error?: { message?: string };
+  } | null;
+  if (!listRes.ok) {
+    throw new Error(
+      listJson?.error?.message || `Gmail search a échoué (${listRes.status})`
+    );
+  }
+
+  const raw = listJson?.messages || [];
+  const enriched = await Promise.all(
+    raw.map(async (m) => {
+      try {
+        const r = await fetch(
+          `https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(
+            m.id
+          )}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`,
+          { headers: { Authorization: `Bearer ${accessToken}` } }
+        );
+        const j = (await r.json().catch(() => null)) as {
+          id?: string;
+          threadId?: string;
+          snippet?: string;
+          internalDate?: string;
+          payload?: { headers?: { name?: string; value?: string }[] };
+        } | null;
+        const headers = j?.payload?.headers || [];
+        const header = (name: string) =>
+          headers.find((h) => (h.name || "").toLowerCase() === name)?.value ||
+          "";
+        const internalDate = j?.internalDate ? Number(j.internalDate) : NaN;
+        const dateHeader = header("date");
+        return {
+          id: String(j?.id || m.id),
+          threadId: String(j?.threadId || m.threadId),
+          internalDate: Number.isFinite(internalDate) ? internalDate : null,
+          date: dateHeader
+            ? new Date(dateHeader).toISOString()
+            : Number.isFinite(internalDate)
+              ? new Date(internalDate).toISOString()
+              : null,
+          from: header("from"),
+          to: header("to"),
+          subject: header("subject"),
+          snippet: String(j?.snippet || "").trim(),
+        } satisfies GmailSearchHit;
+      } catch {
+        return {
+          id: m.id,
+          threadId: m.threadId,
+          internalDate: null,
+          date: null,
+          from: "",
+          to: "",
+          subject: "",
+          snippet: "",
+        } satisfies GmailSearchHit;
+      }
+    })
+  );
+
+  return {
+    messages: enriched,
+    nextPageToken: listJson?.nextPageToken?.trim() || null,
+    resultSizeEstimate:
+      typeof listJson?.resultSizeEstimate === "number"
+        ? listJson.resultSizeEstimate
+        : null,
+  };
+}
+
+/**
+ * Comptage exact + dédupliqué des message ids pour une query Gmail.
+ * Pagine jusqu’à épuisement (plafond de sécurité configurable).
+ */
+export async function countGmailMessages(args: {
+  mailboxEmail: string;
+  query: string;
+  /** Sécurité anti-boucle (défaut 20 000). */
+  hardCap?: number;
+}): Promise<{ count: number; truncated: boolean }> {
+  const accessToken = await getValidAccessToken(args.mailboxEmail);
+  const q = String(args.query || "").trim();
+  if (!q) return { count: 0, truncated: false };
+  const hardCap = Math.max(1, Number(args.hardCap) || 20_000);
+  const seen = new Set<string>();
+  let pageToken: string | null = null;
+  let truncated = false;
+
+  for (;;) {
+    const params = new URLSearchParams({
+      q,
+      maxResults: "500",
+      fields: "messages(id),nextPageToken",
+    });
+    if (pageToken) params.set("pageToken", pageToken);
+    const url = `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    const json = (await res.json().catch(() => null)) as {
+      messages?: { id?: string }[];
+      nextPageToken?: string;
+      error?: { message?: string };
+    } | null;
+    if (!res.ok) {
+      throw new Error(
+        json?.error?.message || `Gmail count a échoué (${res.status})`
+      );
+    }
+    for (const m of json?.messages || []) {
+      const id = String(m.id || "").trim();
+      if (!id) continue;
+      seen.add(id);
+      if (seen.size >= hardCap) {
+        truncated = true;
+        return { count: seen.size, truncated };
+      }
+    }
+    pageToken = json?.nextPageToken?.trim() || null;
+    if (!pageToken) break;
+  }
+
+  return { count: seen.size, truncated: false };
+}
+
+export type GmailThreadMessage = {
+  id: string;
+  threadId: string;
+  from: string;
+  to: string;
+  cc: string;
+  date: string | null;
+  subject: string;
+  body: string;
+  snippet: string;
+  isOwn: boolean;
+  isBounce: boolean;
+};
+
+/**
+ * Lit un thread Gmail complet (format=full), corps nettoyés.
+ */
+export async function readGmailThread(args: {
+  mailboxEmail: string;
+  threadId: string;
+  /** Truncature corps par message (défaut 6000). */
+  maxBodyChars?: number;
+}): Promise<{
+  threadId: string;
+  subject: string;
+  messages: GmailThreadMessage[];
+}> {
+  const mailbox = String(args.mailboxEmail || "")
+    .trim()
+    .toLowerCase();
+  const threadId = String(args.threadId || "").trim();
+  if (!threadId) return { threadId: "", subject: "", messages: [] };
+
+  const accessToken = await getValidAccessToken(mailbox);
+  const url = `${GMAIL_THREADS_BASE_URL}/${encodeURIComponent(
+    threadId
+  )}?format=full`;
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const json = (await response.json().catch(() => null)) as {
+    id?: string;
+    messages?: {
+      id?: string;
+      threadId?: string;
+      snippet?: string;
+      internalDate?: string;
+      payload?: GmailPayloadPart;
+    }[];
+    error?: { message?: string };
+  } | null;
+  if (!response.ok) {
+    throw new Error(
+      json?.error?.message || `Gmail thread read a échoué (${response.status})`
+    );
+  }
+
+  const maxBody = Math.max(500, Number(args.maxBodyChars) || 6000);
+  const messages: GmailThreadMessage[] = [];
+  let subject = "";
+
+  for (const message of json?.messages || []) {
+    const headers = message?.payload?.headers || [];
+    const header = (name: string) =>
+      headers.find((h) => (h.name || "").toLowerCase() === name)?.value || "";
+    const fromRaw = header("from");
+    const from = fromRaw.toLowerCase();
+    const subj = header("subject") || "";
+    if (!subject && subj) subject = subj;
+    const dateHeader = header("date") || null;
+    const isOwn = Boolean(from && from.includes(mailbox));
+    const isBounce =
+      BOUNCE_FROM_RE.test(from) || BOUNCE_SUBJECT_RE.test(subj);
+    const rawBody = collectGmailBody(message.payload);
+    const body =
+      stripQuotedReply(rawBody) || String(message.snippet || "").trim();
+
+    messages.push({
+      id: String(message.id || ""),
+      threadId: String(message.threadId || threadId),
+      from: fromRaw || from,
+      to: header("to"),
+      cc: header("cc"),
+      date: dateHeader
+        ? new Date(dateHeader).toISOString()
+        : message.internalDate
+          ? new Date(Number(message.internalDate)).toISOString()
+          : null,
+      subject: subj,
+      body: body.slice(0, maxBody),
+      snippet: String(message.snippet || body.slice(0, 180)).trim(),
+      isOwn,
+      isBounce,
+    });
+  }
+
+  messages.sort((a, b) => {
+    const ta = a.date ? Date.parse(a.date) : 0;
+    const tb = b.date ? Date.parse(b.date) : 0;
+    return ta - tb;
+  });
+
+  return { threadId, subject, messages };
+}

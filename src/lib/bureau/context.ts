@@ -1,13 +1,14 @@
 import { prisma } from "@/lib/prisma";
 import { addParisDays, todayParisYmd } from "@/lib/user-activity-constants";
 import { ensureDefaultVentures } from "@/lib/bureau/seed";
+import { loadBureauTeamRoster } from "@/lib/bureau/team";
 
 export async function loadBureauContext(options?: { dayYmd?: string }) {
   await ensureDefaultVentures();
   const dayYmd = options?.dayYmd || todayParisYmd();
   const horizon = addParisDays(dayYmd, 14);
 
-  const [ventures, strategies, openActions, overdueActions, plan] =
+  const [ventures, strategies, openActions, overdueActions, plan, inboxNotes, team] =
     await Promise.all([
       prisma.bureauVenture.findMany({
         where: { archivedAt: null },
@@ -69,6 +70,14 @@ export async function loadBureauContext(options?: { dayYmd?: string }) {
           },
         },
       }),
+      prisma.bureauInboxNote.findMany({
+        where: {
+          OR: [{ dayYmd }, { dayYmd: null, createdAt: { gte: new Date(Date.now() - 7 * 864e5) } }],
+        },
+        orderBy: { createdAt: "desc" },
+        take: 30,
+      }),
+      loadBureauTeamRoster(),
     ]);
 
   return {
@@ -78,6 +87,8 @@ export async function loadBureauContext(options?: { dayYmd?: string }) {
     openActions,
     overdueActions,
     plan,
+    inboxNotes,
+    team,
   };
 }
 
@@ -106,6 +117,21 @@ export function serializeBureauContext(
     })),
     overdueActions: ctx.overdueActions.map(serializeAction),
     openActions: ctx.openActions.map(serializeAction),
+    inboxNotes: ctx.inboxNotes.map((n) => ({
+      id: n.id,
+      kind: n.kind,
+      body: n.body,
+      dayYmd: n.dayYmd,
+      source: n.source,
+      createdAt: n.createdAt.toISOString(),
+    })),
+    team: ctx.team.map((t) => ({
+      id: t.id,
+      name: t.name,
+      jobTitle: t.jobTitle,
+      department: t.department,
+      role: t.role,
+    })),
     plan: ctx.plan
       ? {
           id: ctx.plan.id,
@@ -114,10 +140,15 @@ export function serializeBureauContext(
           model: ctx.plan.model,
           source: ctx.plan.source,
           generatedAt: ctx.plan.generatedAt.toISOString(),
+          strategyOutlook: extractOutlook(ctx.plan.rawJson),
+          delegations: extractDelegations(ctx.plan.rawJson),
           items: ctx.plan.items.map((it) => ({
             id: it.id,
             title: it.title,
             why: it.why,
+            mode: it.mode,
+            assigneeHint: it.assigneeHint,
+            ventureHint: it.ventureHint,
             sortOrder: it.sortOrder,
             doneAt: it.doneAt?.toISOString() ?? null,
             actionId: it.actionId,
@@ -134,6 +165,34 @@ export function serializeBureauContext(
         }
       : null,
   };
+}
+
+function extractOutlook(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object") return null;
+  const v = (raw as Record<string, unknown>).strategyOutlook;
+  return typeof v === "string" && v.trim() ? v.trim() : null;
+}
+
+function extractDelegations(
+  raw: unknown
+): { task: string; to: string; why: string }[] {
+  if (!raw || typeof raw !== "object") return [];
+  const arr = (raw as Record<string, unknown>).delegations;
+  if (!Array.isArray(arr)) return [];
+  const out: { task: string; to: string; why: string }[] = [];
+  for (const d of arr) {
+    if (!d || typeof d !== "object") continue;
+    const row = d as Record<string, unknown>;
+    const task = typeof row.task === "string" ? row.task : "";
+    const to = typeof row.to === "string" ? row.to : "";
+    if (!task || !to) continue;
+    out.push({
+      task,
+      to,
+      why: typeof row.why === "string" ? row.why : "",
+    });
+  }
+  return out;
 }
 
 function serializeAction(a: {

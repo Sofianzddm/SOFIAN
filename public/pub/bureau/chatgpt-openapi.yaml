@@ -2,17 +2,18 @@ openapi: 3.1.0
 info:
   title: Bureau Patron Glow Up
   description: >
-    OS stratégique perso de Sofian. Récupère le contexte multi-boîtes
-    (Glow Up, marque, pilates…) et génère le planning du matin.
+    OS stratégique perso de Sofian. ChatGPT lit le contexte Bureau + équipe,
+    ingère la conversation, génère ou synchronise le planning du jour avec
+    DO / DELEGATE / DECIDE et suggestions de délégation.
     Auth: Bearer BUREAU_CHATGPT_TOKEN.
-  version: "1.0.0"
+  version: "1.1.0"
 servers:
   - url: https://app.glowupagence.fr
 paths:
   /api/bureau/chatgpt/context:
     get:
       operationId: getBureauContext
-      summary: Contexte stratégies + actions + planning du jour
+      summary: Contexte boîtes, stratégies, actions, notes, équipe RH
       parameters:
         - name: day
           in: query
@@ -20,16 +21,42 @@ paths:
           schema:
             type: string
             pattern: "^\\d{4}-\\d{2}-\\d{2}$"
-          description: Jour civil Europe/Paris YYYY-MM-DD (défaut = aujourd’hui)
       responses:
         "200":
-          description: Contexte structuré
+          description: Contexte structuré (inclut team + inboxNotes)
+        "401":
+          description: Token invalide
+  /api/bureau/chatgpt/ingest:
+    post:
+      operationId: ingestConversation
+      summary: Enregistrer ce qu’on s’est dit / en cours / idées
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body:
+                  type: string
+                  description: Résumé conversation, chantier en cours, idées
+                kind:
+                  type: string
+                  enum: [CONVERSATION, BRIEF, STRATEGY, IN_PROGRESS]
+                  default: CONVERSATION
+                day:
+                  type: string
+                  pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+      responses:
+        "200":
+          description: Note enregistrée
         "401":
           description: Token invalide
   /api/bureau/chatgpt/morning-plan:
     post:
       operationId: generateMorningPlan
-      summary: Générer / régénérer le planning du matin
+      summary: Générer le planning du matin (IA + contexte Bureau + notes)
       requestBody:
         required: false
         content:
@@ -43,9 +70,69 @@ paths:
                 force:
                   type: boolean
                   default: true
+                conversationNotes:
+                  type: string
+                  description: Ce que ChatGPT sait / vient de discuter avec Sofian
       responses:
         "200":
-          description: Planning du jour (summary + items classés)
+          description: Planning + strategyOutlook + delegations
+        "401":
+          description: Token invalide
+  /api/bureau/chatgpt/sync-plan:
+    post:
+      operationId: syncDailyPlan
+      summary: Pousser la liste analysée par ChatGPT (mémoire) vers le Bureau
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [summary, items]
+              properties:
+                day:
+                  type: string
+                  pattern: "^\\d{4}-\\d{2}-\\d{2}$"
+                summary:
+                  type: string
+                strategyOutlook:
+                  type: string
+                conversationNotes:
+                  type: string
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [title]
+                    properties:
+                      title:
+                        type: string
+                      why:
+                        type: string
+                      mode:
+                        type: string
+                        enum: [DO, DELEGATE, DECIDE, STRATEGY]
+                      assigneeHint:
+                        type: string
+                      ventureHint:
+                        type: string
+                      actionId:
+                        type: string
+                delegations:
+                  type: array
+                  items:
+                    type: object
+                    required: [task, to]
+                    properties:
+                      task:
+                        type: string
+                      to:
+                        type: string
+                      why:
+                        type: string
+      responses:
+        "200":
+          description: Plan synchronisé dans /bureau
         "401":
           description: Token invalide
 components:

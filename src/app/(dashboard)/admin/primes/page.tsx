@@ -188,7 +188,7 @@ export default function AdminPrimesPage() {
       // --- Sous-titre ---
       ws.mergeCells(2, 1, 2, NB_COLS);
       const subCell = ws.getCell(2, 1);
-      subCell.value = "Prime = taux moyen (3% jusqu'à 35k € · 3,5% au-dessus) × Montant · versée 50% au début et 50% à la fin de campagne";
+      subCell.value = "Prime = taux moyen (2% jusqu'à 35k € · 2,5% au-dessus) × Montant · versée 50% au début et 50% à la fin de campagne";
       subCell.font = { name: "Calibri", italic: true, size: 10, color: { argb: C_OLD_ROSE } };
       subCell.alignment = { vertical: "middle", horizontal: "left" };
       ws.getRow(2).height = 18;
@@ -216,8 +216,8 @@ export default function AdminPrimesPage() {
       // Prime de Leyna : taux moyen unique appliqué à chaque campagne.
       // Formules Excel pour que totaux / primes se recalculent si on supprime une ligne.
       const SEUIL = 35000;
-      const TAUX_BAS = 0.03;
-      const TAUX_HAUT = 0.035;
+      const TAUX_BAS = 0.02;
+      const TAUX_HAUT = 0.025;
       const n = hosCollabs.length;
       const firstDataRow = 4;
       const lastDataRow = firstDataRow + n - 1;
@@ -340,14 +340,14 @@ export default function AdminPrimesPage() {
           kind: "eur" as const,
         },
         {
-          label: "3% du C.A (0 à 35 000 €)",
+          label: "2% du C.A (0 à 35 000 €)",
           formula: `MIN(B${caRow},${SEUIL})*${TAUX_BAS}`,
           result: partBasse,
           fmt: EUR_FMT,
           kind: "eur" as const,
         },
         {
-          label: "3,5% du C.A au-dessus de 35 000 €",
+          label: "2,5% du C.A au-dessus de 35 000 €",
           formula: `MAX(B${caRow}-${SEUIL},0)*${TAUX_HAUT}`,
           result: partHaute,
           fmt: EUR_FMT,
@@ -564,7 +564,7 @@ export default function AdminPrimesPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
           <div>
             <p className="font-semibold" style={{ color: LICORICE }}>Prime Head of Sales</p>
-            <p className="text-sm" style={{ color: OLD_ROSE }}>3 % du C.A de 0 à 35 000 € · 3,5 % au-dessus (C.A confirmé du mois — uniquement les collabs de la Head of Sales, hors « En négo » et « Perdu »)</p>
+            <p className="text-sm" style={{ color: OLD_ROSE }}>2 % du C.A de 0 à 35 000 € · 2,5 % au-dessus (C.A confirmé du mois — uniquement les collabs de la Head of Sales, hors « En négo » et « Perdu »)</p>
           </div>
           <div className="flex items-center gap-2">
             <select
@@ -612,11 +612,11 @@ export default function AdminPrimesPage() {
                 <td className="py-2 text-right font-medium">{eur(hosPrime.ca)}</td>
               </tr>
               <tr className="border-t" style={{ borderColor: "#F2E9DD" }}>
-                <td className="py-2" style={{ color: OLD_ROSE }}>Tranche 0 – 35 000 € × 3 % ({eur(hosPrime.trancheBasse)})</td>
+                <td className="py-2" style={{ color: OLD_ROSE }}>Tranche 0 – 35 000 € × 2 % ({eur(hosPrime.trancheBasse)})</td>
                 <td className="py-2 text-right">{eur(hosPrime.primeBasse)}</td>
               </tr>
               <tr className="border-t" style={{ borderColor: "#F2E9DD" }}>
-                <td className="py-2" style={{ color: OLD_ROSE }}>Au-dessus de 35 000 € × 3,5 % ({eur(hosPrime.trancheHaute)})</td>
+                <td className="py-2" style={{ color: OLD_ROSE }}>Au-dessus de 35 000 € × 2,5 % ({eur(hosPrime.trancheHaute)})</td>
                 <td className="py-2 text-right">{eur(hosPrime.primeHaute)}</td>
               </tr>
               <tr className="border-t" style={{ borderColor: "#F2E9DD" }}>

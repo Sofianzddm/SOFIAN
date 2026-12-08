@@ -17,6 +17,7 @@ import {
   FileCheck,
   FileMinus,
   Eye,
+  EyeOff,
   MoreHorizontal,
   ArrowUpDown,
   X,
@@ -24,6 +25,8 @@ import {
   Check,
   Languages,
 } from "lucide-react";
+
+const HIDDEN_DOC_STATUTS = new Set(["BROUILLON", "ANNULE"]);
 
 interface Document {
   id: string;
@@ -65,6 +68,7 @@ export default function DocumentsPage() {
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState<"DEVIS" | "FACTURE">("DEVIS");
   const [statutFilter, setStatutFilter] = useState<string>("ALL");
+  const [showBrouillonsAnnules, setShowBrouillonsAnnules] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [sortBy, setSortBy] = useState<"date" | "montant" | "reference">("date");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
@@ -110,8 +114,12 @@ export default function DocumentsPage() {
 
     const matchesTab = doc.type === activeTab;
     const matchesStatut = statutFilter === "ALL" || doc.statut === statutFilter;
+    const matchesActifs =
+      showBrouillonsAnnules ||
+      HIDDEN_DOC_STATUTS.has(statutFilter) ||
+      !HIDDEN_DOC_STATUTS.has(doc.statut);
 
-    return matchesSearch && matchesTab && matchesStatut;
+    return matchesSearch && matchesTab && matchesStatut && matchesActifs;
   });
 
   // Tri
@@ -151,9 +159,10 @@ export default function DocumentsPage() {
   const clearFilters = () => {
     setSearch("");
     setStatutFilter("ALL");
+    setShowBrouillonsAnnules(false);
   };
 
-  const hasActiveFilters = search !== "" || statutFilter !== "ALL";
+  const hasActiveFilters = search !== "" || statutFilter !== "ALL" || showBrouillonsAnnules;
 
   const handleReplace = async () => {
     if (!selectedFacture) return;
@@ -299,17 +308,48 @@ export default function DocumentsPage() {
           <div className="relative">
             <select
               value={statutFilter}
-              onChange={(e) => setStatutFilter(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                setStatutFilter(v);
+                if (HIDDEN_DOC_STATUTS.has(v)) setShowBrouillonsAnnules(true);
+              }}
               className="appearance-none pl-4 pr-10 py-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:border-glowup-rose bg-white cursor-pointer min-w-[140px]"
             >
-              <option value="ALL">Tous statuts</option>
-              <option value="BROUILLON">Brouillon</option>
+              <option value="ALL">{showBrouillonsAnnules ? "Tous statuts" : "Actifs (hors brouillon/annulé)"}</option>
               <option value="ENVOYE">Facturé</option>
+              <option value="VALIDE">Enregistré</option>
               {isAdmin && <option value="PAYE">Payé</option>}
-              <option value="ANNULE">Annulé</option>
+              {showBrouillonsAnnules && (
+                <>
+                  <option value="BROUILLON">Brouillon</option>
+                  <option value="ANNULE">Annulé</option>
+                </>
+              )}
             </select>
             <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !showBrouillonsAnnules;
+              setShowBrouillonsAnnules(next);
+              if (!next && HIDDEN_DOC_STATUTS.has(statutFilter)) setStatutFilter("ALL");
+            }}
+            className={`flex items-center gap-2 px-4 py-3 rounded-xl text-sm border transition-colors ${
+              showBrouillonsAnnules
+                ? "border-[#1A1110] bg-[#1A1110] text-white"
+                : "border-gray-200 text-gray-600 hover:bg-gray-50"
+            }`}
+            title={
+              showBrouillonsAnnules
+                ? "Masquer brouillons et annulés"
+                : "Afficher aussi les brouillons et annulés"
+            }
+          >
+            {showBrouillonsAnnules ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+            Brouillons & annulés
+          </button>
 
           {/* Clear Filters */}
           {hasActiveFilters && (

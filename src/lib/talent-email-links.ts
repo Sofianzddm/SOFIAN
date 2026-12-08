@@ -207,7 +207,12 @@ export function upgradeTalentLinksInHtml(html: string, talents: TalentLinkInput[
 
     const strongOnly = new RegExp(`<strong>\\s*(${esc})\\s*</strong>`, "gi");
     if (!talentInstagramUrl(t)) continue;
-    out = out.replace(strongOnly, () => talentToHtmlLink(t));
+    out = out.replace(strongOnly, (match, _label, offset, whole) => {
+      // Ne pas re-wrapper un <strong> déjà dans un <a> (évite les liens imbriqués)
+      const before = String(whole).slice(Math.max(0, Number(offset) - 180), Number(offset));
+      if (/<a\b[^>]*>(?:(?!<\/a>)[\s\S])*$/i.test(before)) return match;
+      return talentToHtmlLink(t);
+    });
   }
 
   out = linkifyPlainTalentNames(out, talents);

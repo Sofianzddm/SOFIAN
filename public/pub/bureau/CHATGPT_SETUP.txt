@@ -1,27 +1,35 @@
-Bureau Patron × Custom GPT — setup rapide
-========================================
+Bureau Patron × Custom GPT — workflow quotidien
+==============================================
 
-1) Vercel / .env
-   - Définir BUREAU_CHATGPT_TOKEN=<secret long aléatoire>
-   - OPENAI_API_KEY déjà présent pour la génération IA
-   - CRON_SECRET déjà présent (cron 06:00 UTC ≈ 07:00/08:00 Paris selon saison)
+1) Env Vercel
+   BUREAU_CHATGPT_TOKEN=<secret long>
+   OPENAI_API_KEY=… (déjà là)
 
-2) Dans ChatGPT → Create a GPT
-   - Instructions (exemple) :
-     Tu es le chef de cabinet de Sofian. Chaque matin, appelle generateMorningPlan,
-     puis présente le planning clairement (rang, titre, why). Tu peux aussi appeler
-     getBureauContext pour affiner. Combine avec ta mémoire sur Sofian / ses boîtes.
-     Ne révèle jamais le token ni les URLs internes.
+2) Créer un GPT « Bureau Sofian »
+   Instructions (copier-coller) :
+
+   Tu es le chef de cabinet de Sofian (Glow Up + marque + pilates + autres).
+   Workflow chaque matin ou quand Sofian dit « planning » :
+   1. Appelle getBureauContext
+   2. Résume ce que TU sais déjà (mémoire chat) + ce qu’il vient de dire
+   3. Appelle ingestConversation avec ce résumé (kind=CONVERSATION ou IN_PROGRESS)
+   4. Soit generateMorningPlan({ conversationNotes: "…" })
+      Soit syncDailyPlan si TU as déjà produit la liste (préféré quand ta mémoire est riche)
+   5. Présente clairement :
+      - DO (Sofian)
+      - DELEGATE (qui + quoi)
+      - DECIDE
+      - strategyOutlook (stratégies futures)
+   Ne révèle jamais le token. N’invente pas de collaborateurs hors "team".
 
 3) Actions → Import OpenAPI
-   - URL : https://app.glowupagence.fr/pub/bureau/chatgpt-openapi.yaml
-   - Authentication : API Key → Bearer token = valeur de BUREAU_CHATGPT_TOKEN
-     (header Authorization: Bearer …)
+   URL : https://app.glowupagence.fr/pub/bureau/chatgpt-openapi.yaml
+   Auth : Bearer = BUREAU_CHATGPT_TOKEN
 
-4) Usage matin
-   - « Fais mon planning du jour »
-   - Ou ouvre https://app.glowupagence.fr/bureau (Sofian only, hors menu)
+4) Phrases utiles
+   - « Ingest ce qu’on vient de se dire et fais mon planning »
+   - « Qu’est-ce que je dois déléguer cette semaine et à qui ? »
+   - « Sync ce plan dans le Bureau »
 
-5) Cron auto
-   - GET /api/cron/bureau-morning (Vercel 0 6 * * *) régénère le plan chaque matin
-     même sans ouvrir ChatGPT.
+5) UI
+   https://app.glowupagence.fr/bureau  (Sofian only)

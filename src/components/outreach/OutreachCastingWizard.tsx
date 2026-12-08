@@ -50,6 +50,15 @@ import {
 import { ensureContactFirstnameToken } from "@/lib/outreach-mail-vps/ensure-contact-firstname-token";
 import { normalizeEditorHtmlForEmail } from "@/lib/email-body-html";
 import RichEmailEditor from "@/components/email/RichEmailEditor";
+import {
+  CommercialIntelPanel,
+  type CommercialIntelSnap,
+} from "@/components/outreach/CommercialIntelPanel";
+import type { SalesWritingMeta } from "@/components/outreach/SalesWritingTechPanel";
+import {
+  IndivWizardWorkspace,
+  type IndivWizardStep,
+} from "@/components/outreach/IndivWizardWorkspace";
 
 /** Enrichit talent-research avec l’angle casting (roster-fit) pour la rédaction. */
 function mergeCastingAnglesIntoTalentResearch(
@@ -107,12 +116,29 @@ export type OutreachCastingTargetRef = {
   draftBodyHtml?: string | null;
   /** Boîte d’envoi portefeuille (Joey / Leyna). */
   fromEmail?: string | null;
+  /** ContactMission / marque pour résolution serveur du commercial (pipeline indiv). */
+  contactMissionId?: string | null;
+  marqueId?: string | null;
   /** Statut cycle — intro Joey seulement si TO_CONTACT. */
   status?: string | null;
   castingResearchSnapshot?: {
     chatVps?: OutreachChatVpsRecap | null;
     leynaExchange?: OutreachCachedLeynaExchange | null;
+    commercialIntelligence?: unknown;
     savedAt?: string;
+    promptVersion?: string;
+    writingProvider?: string;
+    writingDecision?: string;
+    writingAngleUsed?: string;
+    commercialOpportunityChosen?: string;
+    commercialOpportunityReason?: string;
+    commercialOpportunityFacts?: string[];
+    writingQc?: SalesWritingMeta["writingQc"];
+    writingMetrics?: SalesWritingMeta["writingMetrics"];
+    writingDebug?: SalesWritingMeta["writingDebug"];
+    needsManualReview?: boolean;
+    recipientDrafts?: Array<Record<string, unknown>>;
+    activeRecipientEmail?: string;
   } | null;
 };
 
@@ -136,6 +162,8 @@ export type OutreachCastingBrand = {
   selectedTalentIds?: string[];
   /** Condensation cross-projets : ne pas réutiliser le PDF de la campagne courante pour tous. */
   condensationGroupId?: string | null;
+  marqueId?: string | null;
+  pitchBrand?: string | null;
 };
 
 export type ProjectWizardCampaignBrief = {
@@ -180,7 +208,26 @@ type Props = {
   onSaveDraft: (
     brand: OutreachCastingBrand,
     subject: string,
-    bodyHtml: string
+    bodyHtml: string,
+    meta?: {
+      needsManualReview?: boolean;
+      promptVersion?: string;
+      senderVoice?: string;
+      historyTier?: string;
+      generatedBodyHash?: string;
+      qualityIssues?: string[];
+      writingProvider?: string;
+      writingDecision?: string;
+      writingAngleUsed?: string;
+      commercialOpportunityChosen?: string;
+      commercialOpportunityReason?: string;
+      commercialOpportunityFacts?: string[];
+      writingQc?: SalesWritingMeta["writingQc"];
+      writingMetrics?: SalesWritingMeta["writingMetrics"];
+      writingDebug?: SalesWritingMeta["writingDebug"];
+      recipientDrafts?: Array<Record<string, unknown>>;
+      activeRecipientEmail?: string;
+    }
   ) => Promise<void>;
   /** Ouvre le CastingComposer pour contrôle / envoi (draft optionnel = anti-race). */
   onReviewBrand: (
@@ -193,7 +240,8 @@ type Props = {
    */
   onSendBrand?: (
     groupKey: string,
-    draft: { subject: string; bodyHtml: string }
+    draft: { subject: string; bodyHtml: string },
+    opts?: { recipientEmail?: string }
   ) => Promise<void>;
   /** Après rédaction batch réussie — parent peut recharger les targets. */
   onDraftsWritten?: () => void;
@@ -228,6 +276,11 @@ type Props = {
   allowedTalents?: PresskitTalent[];
   /** Libellé header (ex. « Casting indiv · Tatiana »). */
   wizardTitle?: string;
+  /**
+   * ADMIN test INDIV : propage adminTest au generate-email / CI
+   * (flag global peut rester off).
+   */
+  commercialIntelAdminTest?: boolean;
 };
 
 type WizardContactDraft = {
@@ -317,6 +370,38 @@ function saveSkipSet(market: string, both: boolean, set: Set<string>) {
   }
 }
 
+function mapSalesWritingRecipientDraft(d: Record<string, unknown>) {
+  const facts = Array.isArray(d.commercialOpportunityFacts)
+    ? d.commercialOpportunityFacts.map((x) => String(x)).filter(Boolean)
+    : undefined;
+  return {
+    email: String(d.email || "").trim().toLowerCase(),
+    name: (d.name as string | null) || null,
+    subject: String(d.subject || ""),
+    bodyHtml: String(d.bodyHtml || ""),
+    decision: typeof d.decision === "string" ? d.decision : undefined,
+    needsManualReview: Boolean(d.needsManualReview),
+    canSendCandidate: Boolean(d.canSendCandidate),
+    commercialOpportunityChosen:
+      typeof d.commercialOpportunityChosen === "string"
+        ? d.commercialOpportunityChosen
+        : undefined,
+    commercialOpportunityReason:
+      typeof d.commercialOpportunityReason === "string"
+        ? d.commercialOpportunityReason
+        : undefined,
+    commercialOpportunityFacts: facts,
+    qc:
+      d.qc && typeof d.qc === "object"
+        ? (d.qc as {
+            passed?: boolean;
+            blocking?: string[];
+            warnings?: string[];
+          })
+        : undefined,
+  };
+}
+
 /**
  * Wizard Outreach Clients : marque (brief cache) → talents → Suivant,
  * puis batch rédaction, puis file de contrôle.
@@ -339,6 +424,7 @@ export default function OutreachCastingWizard({
   campaignBrief = null,
   allowedTalents,
   wizardTitle,
+  commercialIntelAdminTest = false,
 }: Props) {
   const isProjectMode = mode === "project";
   const isIndivMode =
@@ -384,6 +470,60 @@ export default function OutreachCastingWizard({
       { subject: string; bodyHtml: string; chatVps?: OutreachChatVpsRecap | null }
     >
   >({});
+  /** Métadonnées Sales Writing Agent par marque (tech panel). */
+  const [writingMetaByBrand, setWritingMetaByBrand] = useState<
+    Record<string, SalesWritingMeta>
+  >({});
+  const [writingCompare, setWritingCompare] = useState<{
+    grok?: {
+      subject?: string;
+      body?: string;
+      durationMs?: number;
+      model?: string;
+      error?: string | null;
+    };
+    salesWritingAgent?: {
+      subject?: string;
+      body?: string;
+      durationMs?: number;
+      model?: string;
+      metrics?: { estimatedCostUsd?: number };
+      decision?: string;
+      error?: string | null;
+    };
+  } | null>(null);
+  const [compareWritingBusy, setCompareWritingBusy] = useState(false);
+  const [recipientDraftsByBrand, setRecipientDraftsByBrand] = useState<
+    Record<
+      string,
+      Array<{
+        email: string;
+        name?: string | null;
+        subject: string;
+        bodyHtml: string;
+        decision?: string;
+        needsManualReview?: boolean;
+        canSendCandidate?: boolean;
+        commercialOpportunityChosen?: string;
+        commercialOpportunityReason?: string;
+        commercialOpportunityFacts?: string[];
+        qc?: { passed?: boolean; blocking?: string[]; warnings?: string[] };
+      }>
+    >
+  >({});
+  const [activeRecipientByBrand, setActiveRecipientByBrand] = useState<
+    Record<string, string>
+  >({});
+  const [regeneratingRecipientEmail, setRegeneratingRecipientEmail] = useState<
+    string | null
+  >(null);
+  /** Research manuelle depuis l’onglet Research (INDIV). */
+  const [analyzingBrandKey, setAnalyzingBrandKey] = useState<string | null>(
+    null
+  );
+  const [analyzingTalentKey, setAnalyzingTalentKey] = useState<string | null>(
+    null
+  );
   const abortRef = useRef<AbortController | null>(null);
 
   /** Fits casting IA indexés par groupKey → talentId */
@@ -563,6 +703,19 @@ export default function OutreachCastingWizard({
   const [projectCacheTick, setProjectCacheTick] = useState(0);
   const [leynaScanLoading, setLeynaScanLoading] = useState(false);
   const [leynaScanOpen, setLeynaScanOpen] = useState(true);
+  const [indivStep, setIndivStep] = useState<IndivWizardStep>("compose");
+  /** Clients cochés pour rédaction / envoi séparé (INDIV). */
+  const [selectedEmailsByBrand, setSelectedEmailsByBrand] = useState<
+    Record<string, string[]>
+  >({});
+  const [commercialIntelLive, setCommercialIntelLive] = useState<{
+    step?: string;
+    label?: string;
+    detail?: string | null;
+    at?: string;
+    brandName?: string;
+  } | null>(null);
+  const indivBrandKeyRef = useRef<string | null>(null);
 
   const brandCache = useMemo(
     () => loadOutreachBrandResearchCacheMarkets(viewCacheMarkets),
@@ -737,6 +890,9 @@ export default function OutreachCastingWizard({
       string,
       { subject: string; bodyHtml: string; chatVps?: OutreachChatVpsRecap | null }
     > = {};
+    const nextWritingMeta: typeof writingMetaByBrand = {};
+    const nextRecipientDrafts: typeof recipientDraftsByBrand = {};
+    const nextActiveRecipient: Record<string, string> = {};
     const nextReady: string[] = [];
     const nextContexts: Record<string, string> = {};
     let leynaSeeded = false;
@@ -752,10 +908,58 @@ export default function OutreachCastingWizard({
         const snapRow = b.targets.find(
           (t) =>
             t.castingResearchSnapshot?.chatVps ||
-            t.castingResearchSnapshot?.leynaExchange
+            t.castingResearchSnapshot?.leynaExchange ||
+            t.castingResearchSnapshot?.promptVersion ||
+            t.castingResearchSnapshot?.writingProvider
         );
         const snapChat = snapRow?.castingResearchSnapshot?.chatVps || null;
         const snapLeyna = snapRow?.castingResearchSnapshot?.leynaExchange || null;
+        const snapFull = (snapRow?.castingResearchSnapshot ||
+          existing.castingResearchSnapshot) as
+          | {
+              writingProvider?: string;
+              promptVersion?: string;
+              writingDecision?: string;
+              writingAngleUsed?: string;
+              commercialOpportunityChosen?: string;
+              commercialOpportunityReason?: string;
+              commercialOpportunityFacts?: string[];
+              writingQc?: SalesWritingMeta["writingQc"];
+              writingMetrics?: SalesWritingMeta["writingMetrics"];
+              writingDebug?: SalesWritingMeta["writingDebug"];
+              needsManualReview?: boolean;
+            }
+          | null
+          | undefined;
+        if (snapFull?.writingProvider || snapFull?.promptVersion) {
+          nextWritingMeta[b.groupKey] = {
+            writingProvider: snapFull.writingProvider || "grok",
+            promptVersion: snapFull.promptVersion,
+            decision: snapFull.writingDecision,
+            angleUsed: snapFull.writingAngleUsed,
+            commercialOpportunityChosen: snapFull.commercialOpportunityChosen,
+            commercialOpportunityReason: snapFull.commercialOpportunityReason,
+            commercialOpportunityFacts: snapFull.commercialOpportunityFacts,
+            writingQc: snapFull.writingQc,
+            writingMetrics: snapFull.writingMetrics,
+            writingDebug: snapFull.writingDebug,
+            needsManualReview: Boolean(snapFull.needsManualReview),
+          };
+        }
+        const snapDrafts = (
+          snapFull as { recipientDrafts?: unknown } | null | undefined
+        )?.recipientDrafts;
+        if (Array.isArray(snapDrafts) && snapDrafts.length) {
+          nextRecipientDrafts[b.groupKey] = snapDrafts
+            .map((d) => mapSalesWritingRecipientDraft(d as Record<string, unknown>))
+            .filter((d) => d.email.includes("@"));
+          const active =
+            String(
+              (snapFull as { activeRecipientEmail?: string } | null)
+                ?.activeRecipientEmail || ""
+            ).trim() || nextRecipientDrafts[b.groupKey][0]?.email;
+          if (active) nextActiveRecipient[b.groupKey] = active;
+        }
         nextDrafts[b.groupKey] = {
           subject: String(existing.draftSubject || "").trim(),
           bodyHtml: String(existing.draftBodyHtml || "").trim(),
@@ -824,6 +1028,9 @@ export default function OutreachCastingWizard({
     setSelectedByBrand(nextSel);
     setFitByBrand(nextFit);
     setLocalDrafts(nextDrafts);
+    setWritingMetaByBrand(nextWritingMeta);
+    setRecipientDraftsByBrand(nextRecipientDrafts);
+    setActiveRecipientByBrand(nextActiveRecipient);
     setReadyKeys(nextReady);
     setDraftContextByBrand(nextContexts);
     if (leynaSeeded) setProjectCacheTick((n) => n + 1);
@@ -1298,6 +1505,29 @@ export default function OutreachCastingWizard({
       chatVps: t.castingResearchSnapshot?.chatVps || null,
     };
   }, [current, localDrafts]);
+
+  /** Snapshot Commercial Intelligence (persisté sur la mission — pas de re-run à l’ouverture). */
+  const currentCommercialIntel = useMemo((): CommercialIntelSnap | null => {
+    if (!current) return null;
+    const fromTarget = current.targets.find(
+      (t) => t.castingResearchSnapshot?.commercialIntelligence
+    )?.castingResearchSnapshot?.commercialIntelligence;
+    return (fromTarget as CommercialIntelSnap) || null;
+  }, [current, localDrafts, projectCacheTick]);
+
+  /** INDIV : toujours l’onglet Rédaction (plus de Research / CI). */
+  useEffect(() => {
+    if (!isIndivMode || !current) return;
+    const key = current.groupKey;
+    if (indivBrandKeyRef.current === key) return;
+    indivBrandKeyRef.current = key;
+    setIndivStep("compose");
+  }, [isIndivMode, current]);
+
+  useEffect(() => {
+    if (!isIndivMode) return;
+    setIndivStep("compose");
+  }, [isIndivMode, currentDraft?.subject, currentDraft?.bodyHtml]);
 
   /** Findings Leyna / notes issus de la rédaction (pas le scan Gmail optionnel). */
   const currentChatVps = useMemo((): OutreachChatVpsRecap | null => {
@@ -2345,32 +2575,44 @@ export default function OutreachCastingWizard({
         );
       }
 
-      const leyna = lockedTalentId
-        ? (lookupIndivBrandCache(
-            loadIndivLeynaExchangeCache(lockedTalentId),
-            pitch,
-            brand.company,
-            ...(brand.coveredBrands || [])
-          ) as IndivCachedLeynaExchange | null)
-        : isProjectMode && campaignId
-          ? (lookupOutreachBrandCache(
-              loadProjectLeynaExchangeCache(campaignId),
-              pitch,
-              brand.company,
-              ...(brand.coveredBrands || [])
-            ) as OutreachCachedLeynaExchange | null) ||
-            (lookupOutreachBrandCache(
-              leynaCache,
-              pitch,
-              brand.company,
-              ...(brand.coveredBrands || [])
-            ) as OutreachCachedLeynaExchange | null)
-          : (lookupOutreachBrandCache(
-              leynaCache,
-              pitch,
-              brand.company,
-              ...(brand.coveredBrands || [])
-            ) as OutreachCachedLeynaExchange | null);
+      // Portefeuille résolu avant tout usage d’historique Gmail (indiv Joey = cold).
+      const fromEmailEarly =
+        brand.targets
+          .map((t) => String(t.fromEmail || "").trim().toLowerCase())
+          .find((e) => e.includes("@")) || null;
+      const isJoeySenderEarly =
+        Boolean(fromEmailEarly?.startsWith("joey@")) ||
+        Boolean(fromEmailEarly && fromEmailEarly.includes("joey@"));
+
+      const leyna =
+        isIndivMode && isJoeySenderEarly
+          ? null
+          : lockedTalentId
+            ? (lookupIndivBrandCache(
+                loadIndivLeynaExchangeCache(lockedTalentId),
+                pitch,
+                brand.company,
+                ...(brand.coveredBrands || [])
+              ) as IndivCachedLeynaExchange | null)
+            : isProjectMode && campaignId
+              ? (lookupOutreachBrandCache(
+                  loadProjectLeynaExchangeCache(campaignId),
+                  pitch,
+                  brand.company,
+                  ...(brand.coveredBrands || [])
+                ) as OutreachCachedLeynaExchange | null) ||
+                (lookupOutreachBrandCache(
+                  leynaCache,
+                  pitch,
+                  brand.company,
+                  ...(brand.coveredBrands || [])
+                ) as OutreachCachedLeynaExchange | null)
+              : (lookupOutreachBrandCache(
+                  leynaCache,
+                  pitch,
+                  brand.company,
+                  ...(brand.coveredBrands || [])
+                ) as OutreachCachedLeynaExchange | null);
 
       // Angles casting (Oui/Non) → injectés dans la rédaction, sans remplacer talent-research.
       const rosterFits =
@@ -2527,16 +2769,34 @@ export default function OutreachCastingWizard({
         }
       }
 
-      const fromEmail =
+      const fromEmail = fromEmailEarly;
+      const contactMissionId =
         brand.targets
-          .map((t) => String(t.fromEmail || "").trim().toLowerCase())
-          .find((e) => e.includes("@")) || null;
+          .map((t) => String(t.contactMissionId || t.id || "").trim())
+          .find((id) => id.length > 0) || null;
+      const marqueId =
+        brand.targets
+          .map((t) => String(t.marqueId || "").trim())
+          .find((id) => id.length > 0) || null;
       const outreachStatus =
         brand.targets.map((t) => String(t.status || "").trim()).find(Boolean) ||
         null;
-      const isJoeySender =
-        Boolean(fromEmail?.startsWith("joey@")) ||
-        Boolean(fromEmail && fromEmail.includes("joey@"));
+      const isJoeySender = isJoeySenderEarly;
+      // Indiv Joey : seed cache cold (aucune donnée Leyna résiduelle).
+      if (isIndivMode && isJoeySender && lockedTalentId) {
+        cacheIndivLeynaExchange(lockedTalentId, pitch, {
+          hasExchange: false,
+          hasSentNoReplyOnly: false,
+          tone: null,
+          bannerLabel: "Compte Joey — cold prospecting · pas de scan Gmail",
+          alerts: [],
+          promptBlockFr: "",
+          promptBlockEn: "",
+          scanStatus: "empty",
+          fetchedAt: new Date().toISOString(),
+          contacts: [],
+        });
+      }
 
       const genOnce = async (ackNego: boolean) => {
         const res = await fetch("/api/casting/generate-email", {
@@ -2553,9 +2813,19 @@ export default function OutreachCastingWizard({
             brandResearch,
             talents: talentsPayload,
             recipientEmails,
+            recipientContacts: brand.targets.map((t) => ({
+              email: String(t.email || "").trim(),
+              firstname: t.firstname || null,
+              lastname: t.lastname || null,
+              name:
+                `${t.firstname || ""} ${t.lastname || ""}`.trim() || null,
+            })),
             fromEmail,
+            contactMissionId: contactMissionId || undefined,
+            marqueId: marqueId || undefined,
+            adminTest: commercialIntelAdminTest || undefined,
             outreachStatus,
-            // Leyna → scan historique obligatoire ; Joey → cold intro BD, pas de scan.
+            // Indiv Joey → cold, zéro scan ; Leyna → historique ; SOLO/MULTI inchangé via isJoeySender.
             requireLeynaScan: !isJoeySender,
             skipLeynaScan: isJoeySender || undefined,
             talentResearch:
@@ -2571,7 +2841,8 @@ export default function OutreachCastingWizard({
                     hasExchange: false,
                     hasSentNoReplyOnly: false,
                     tone: null,
-                    bannerLabel: "Compte Joey — pas de scan Leyna",
+                    bannerLabel:
+                      "Compte Joey — cold prospecting · pas de scan Gmail",
                     alerts: [],
                     promptBlockFr: "",
                     promptBlockEn: "",
@@ -2607,25 +2878,167 @@ export default function OutreachCastingWizard({
         needsNego = true;
         ({ res: genRes, data: genData } = await genOnce(true));
       }
+      // Indiv QC : parfois 422 sans body ; ou 200 avec needsManualReview + body.
+      const subject = String(genData.subject || "").trim();
+      const bodyHtml = String(genData.body || "").trim();
       if (!genRes.ok) {
+        if (
+          genData.code === "INDIV_QUALITY_REJECT" &&
+          subject &&
+          bodyHtml
+        ) {
+          // Brouillon à revoir — on sauve quand même.
+        } else {
+          throw new Error(
+            typeof genData.error === "string"
+              ? genData.error
+              : "Génération mail impossible"
+          );
+        }
+      }
+      if (!subject || !bodyHtml) {
         throw new Error(
           typeof genData.error === "string"
             ? genData.error
-            : "Génération mail impossible"
+            : "Mail généré vide"
         );
       }
 
-      const subject = String(genData.subject || "").trim();
-      const bodyHtml = String(genData.body || "").trim();
-      if (!subject || !bodyHtml) {
-        throw new Error("Mail généré vide");
-      }
+      const drafts =
+        Array.isArray(genData.recipientDrafts) && genData.recipientDrafts.length
+          ? genData.recipientDrafts
+              .map((d: Record<string, unknown>) =>
+                mapSalesWritingRecipientDraft(d)
+              )
+              .filter((d: { email: string }) => d.email.includes("@"))
+          : [];
+      const activeRecipientEmail =
+        typeof genData.activeRecipientEmail === "string"
+          ? genData.activeRecipientEmail
+          : drafts[0]?.email;
+      const commercialOpportunityFacts = Array.isArray(
+        genData.commercialOpportunityFacts
+      )
+        ? genData.commercialOpportunityFacts.map(String)
+        : undefined;
+      const writingMetaPayload: SalesWritingMeta = {
+        writingProvider:
+          typeof genData.writingProvider === "string"
+            ? genData.writingProvider
+            : "grok",
+        promptVersion:
+          typeof genData.promptVersion === "string"
+            ? genData.promptVersion
+            : undefined,
+        decision:
+          typeof genData.decision === "string" ? genData.decision : undefined,
+        angleUsed:
+          typeof genData.angleUsed === "string" ? genData.angleUsed : undefined,
+        commercialOpportunityChosen:
+          typeof genData.commercialOpportunityChosen === "string"
+            ? genData.commercialOpportunityChosen
+            : undefined,
+        commercialOpportunityReason:
+          typeof genData.commercialOpportunityReason === "string"
+            ? genData.commercialOpportunityReason
+            : undefined,
+        commercialOpportunityFacts,
+        writingQc:
+          genData.writingQc && typeof genData.writingQc === "object"
+            ? genData.writingQc
+            : undefined,
+        writingMetrics:
+          genData.writingMetrics && typeof genData.writingMetrics === "object"
+            ? genData.writingMetrics
+            : undefined,
+        needsManualReview: Boolean(genData.needsManualReview),
+        writingDebug:
+          genData.writingDebug && typeof genData.writingDebug === "object"
+            ? genData.writingDebug
+            : undefined,
+      };
 
-      await onSaveDraft(brand, subject, bodyHtml);
+      await onSaveDraft(brand, subject, bodyHtml, {
+        needsManualReview: Boolean(genData.needsManualReview),
+        promptVersion:
+          typeof genData.promptVersion === "string"
+            ? genData.promptVersion
+            : undefined,
+        senderVoice:
+          typeof genData.senderVoice === "string"
+            ? genData.senderVoice
+            : undefined,
+        historyTier:
+          typeof genData.historyTier === "string"
+            ? genData.historyTier
+            : undefined,
+        generatedBodyHash:
+          typeof genData.generatedBodyHash === "string"
+            ? genData.generatedBodyHash
+            : undefined,
+        qualityIssues: Array.isArray(genData.issues)
+          ? genData.issues.map(String)
+          : undefined,
+        writingProvider: writingMetaPayload.writingProvider,
+        writingDecision: writingMetaPayload.decision,
+        writingAngleUsed: writingMetaPayload.angleUsed,
+        commercialOpportunityChosen:
+          writingMetaPayload.commercialOpportunityChosen,
+        commercialOpportunityReason:
+          writingMetaPayload.commercialOpportunityReason,
+        commercialOpportunityFacts:
+          writingMetaPayload.commercialOpportunityFacts,
+        writingQc: writingMetaPayload.writingQc,
+        writingMetrics: writingMetaPayload.writingMetrics,
+        writingDebug: writingMetaPayload.writingDebug,
+        recipientDrafts: drafts.length ? drafts : undefined,
+        activeRecipientEmail: activeRecipientEmail || undefined,
+      });
       setLocalDrafts((prev) => ({
         ...prev,
         [brand.groupKey]: { subject, bodyHtml },
       }));
+      if (
+        genData.writingProvider ||
+        genData.writingMetrics ||
+        genData.promptVersion
+      ) {
+        setWritingMetaByBrand((prev) => ({
+          ...prev,
+          [brand.groupKey]: writingMetaPayload,
+        }));
+      }
+      if (drafts.length) {
+        setRecipientDraftsByBrand((prev) => ({
+          ...prev,
+          [brand.groupKey]: drafts,
+        }));
+        if (activeRecipientEmail) {
+          setActiveRecipientByBrand((prev) => ({
+            ...prev,
+            [brand.groupKey]: activeRecipientEmail,
+          }));
+        }
+      }
+      if (genData.needsManualReview) {
+        onFlash?.(
+          "success",
+          `Brouillon ${brand.pitchBrand || "marque"} sauvé — revue QC requise avant envoi.`
+        );
+      } else if (genData.writingProvider === "sales-writing-agent") {
+        const cost =
+          genData.writingMetrics?.totalEstimatedCostUsd ??
+          genData.writingMetrics?.estimatedCostUsd;
+        const n = Array.isArray(genData.recipientDrafts)
+          ? genData.recipientDrafts.length
+          : 1;
+        onFlash?.(
+          "success",
+          `Sales Writing · ${n} brouillon${n > 1 ? "s" : ""} · ${
+            typeof cost === "number" ? `$${Number(cost).toFixed(3)}` : "ok"
+          } · ${(Number(genData.writingMetrics?.durationMs || 0) / 1000).toFixed(1)}s`
+        );
+      }
       return { needsNego, subject, bodyHtml };
     },
     [
@@ -2662,7 +3075,7 @@ export default function OutreachCastingWizard({
         hasExchange: false,
         hasSentNoReplyOnly: false,
         tone: null,
-        bannerLabel: "Compte Joey — pas de scan Leyna",
+        bannerLabel: "Compte Joey — cold prospecting · pas de scan Gmail",
         alerts: [],
         promptBlockFr: "",
         promptBlockEn: "",
@@ -2686,7 +3099,7 @@ export default function OutreachCastingWizard({
       setLeynaScanOpen(true);
       onFlash?.(
         "success",
-        `Compte Joey — pas de scan Leyna · ${currentPitch}`
+        `Compte Joey — cold prospecting, pas de scan Gmail · ${currentPitch}`
       );
       return;
     }
@@ -3097,6 +3510,13 @@ export default function OutreachCastingWizard({
           failed?: number;
           totalMissions?: number;
           currentBrandName?: string | null;
+          commercialIntelLive?: {
+            brandName?: string;
+            step?: string;
+            label?: string;
+            detail?: string | null;
+            at?: string;
+          } | null;
           items?: Array<{
             missionId: string;
             status: string;
@@ -3105,6 +3525,16 @@ export default function OutreachCastingWizard({
           }>;
         };
         if (!res.ok) return;
+
+        if (data.commercialIntelLive?.step) {
+          setCommercialIntelLive(data.commercialIntelLive);
+        } else if (
+          ["completed", "failed", "cancelled"].includes(
+            String(data.status || "")
+          )
+        ) {
+          setCommercialIntelLive(null);
+        }
 
         setServerDraftDone(
           Number(data.completed || 0) + Number(data.failed || 0)
@@ -4709,12 +5139,14 @@ export default function OutreachCastingWizard({
       }
     >
       <div
-        className="flex h-full w-full max-w-6xl flex-col overflow-hidden bg-[#FBF8F4] shadow-2xl sm:h-[min(92vh,900px)] sm:rounded-2xl"
+        className={`flex h-full w-full flex-col overflow-hidden bg-[#FBF8F4] shadow-2xl sm:h-[min(92vh,900px)] sm:rounded-2xl ${
+          isIndivMode ? "max-w-5xl" : "max-w-6xl"
+        }`}
         style={{ border: `1px solid ${OLD_ROSE}44` }}
       >
         {/* Header */}
         <div
-          className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3"
+          className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2.5"
           style={{ borderColor: "#E5E0DA", background: "#fff" }}
         >
           <div className="min-w-0">
@@ -4726,20 +5158,33 @@ export default function OutreachCastingWizard({
                 (isProjectMode
                   ? "Wizard casting · Projet"
                   : isIndivMode
-                    ? "Casting indiv"
+                    ? "Rédiger · INDIV"
                     : "Wizard casting · Outreach")}
             </p>
-            <p className="m-0 text-[11px] text-slate-500">
-              {phase === "casting"
-                ? isProjectMode
-                  ? `Talents figés · ${castingProgress.done}/${castingProgress.total} marques · VPS`
-                  : isIndivMode
-                    ? `1 talent × marques · ${castingProgress.done}/${castingProgress.total}`
+            {!isIndivMode ? (
+              <p className="m-0 text-[11px] text-slate-500">
+                {phase === "casting"
+                  ? isProjectMode
+                    ? `Talents figés · ${castingProgress.done}/${castingProgress.total} marques · VPS`
                     : `Sélection talents · ${castingProgress.done}/${castingProgress.total} marques`
-                : phase === "writing"
-                  ? `Rédaction · ${writeCurrent || "…"}`
-                  : `Contrôle · ${readyKeys.length} prêt${readyKeys.length > 1 ? "s" : ""}`}
-            </p>
+                  : phase === "writing"
+                    ? `Rédaction · ${writeCurrent || "…"}`
+                    : `Contrôle · ${readyKeys.length} prêt${readyKeys.length > 1 ? "s" : ""}`}
+              </p>
+            ) : (
+              <p className="m-0 text-[11px] text-slate-500">
+                {current?.company || "Marque"}
+                {lockedTalentId
+                  ? ` · ${
+                      talents.find((t) => t.id === lockedTalentId)
+                        ? `${talents.find((t) => t.id === lockedTalentId)!.prenom} ${talents.find((t) => t.id === lockedTalentId)!.nom}`.trim()
+                        : "Talent"
+                    }`
+                  : ""}
+                {" · "}
+                {castingProgress.done}/{castingProgress.total}
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -4793,6 +5238,916 @@ export default function OutreachCastingWizard({
                   : "Aucune marque à caster dans cette file. Recharge la page ou change d’onglet."
                 : "Aucune marque restante dans ce lot."}
             </div>
+          ) : isIndivMode && current ? (
+            <IndivWizardWorkspace
+              brandName={current.company}
+              pitchName={currentPitch || current.company}
+              talentName={
+                lockedTalentId
+                  ? (() => {
+                      const t = talents.find((x) => x.id === lockedTalentId);
+                      return t
+                        ? `${t.prenom} ${t.nom}`.trim()
+                        : current.creatorName || "Talent";
+                    })()
+                  : current.creatorName || "Talent"
+              }
+              ownerName={
+                current.targets.find((t) => t.fromEmail)?.fromEmail?.includes(
+                  "joey@"
+                )
+                  ? "Joey"
+                  : "Leyna"
+              }
+              brandIndex={index + 1}
+              brandTotal={activeWizardBrands.length}
+              step={indivStep}
+              onStepChange={setIndivStep}
+              brandBrief={currentBrief}
+              analyzingBrand={analyzingBrandKey === current.groupKey}
+              onAnalyzeBrand={() => {
+                void (async () => {
+                  if (!current || analyzingBrandKey) return;
+                  const pitch = currentPitch || current.company;
+                  setAnalyzingBrandKey(current.groupKey);
+                  try {
+                    const res = await fetch("/api/casting/brand-research", {
+                      method: "POST",
+                      credentials: "include",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        brandName: pitch,
+                        availabilityFocus: "FR",
+                        forceRefresh: true,
+                        projectBrief: lockedTalentId
+                          ? {
+                              talentId: lockedTalentId,
+                              creatorName: (() => {
+                                if (current.creatorName)
+                                  return current.creatorName;
+                                const t = talents.find(
+                                  (x) => x.id === lockedTalentId
+                                );
+                                return t
+                                  ? `${t.prenom} ${t.nom}`.trim()
+                                  : null;
+                              })(),
+                              targetBrand: pitch,
+                              strategyReason: current.strategyReason || null,
+                              recommendedAngle:
+                                current.recommendedAngle || null,
+                              objective: current.objective || null,
+                              dos: current.dos || null,
+                              donts: current.donts || null,
+                              draftContext:
+                                draftContextByBrand[current.groupKey] ||
+                                current.draftContext ||
+                                null,
+                            }
+                          : undefined,
+                      }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                      throw new Error(
+                        typeof data.error === "string"
+                          ? data.error
+                          : "Analyse marque impossible"
+                      );
+                    }
+                    appliedBrandResearchRef.current.delete(current.groupKey);
+                    applyBrandResearchLive(
+                      current.groupKey,
+                      pitch,
+                      current.company,
+                      data as OutreachCachedBrandResearch
+                    );
+                    onFlash?.(
+                      "success",
+                      `Brand Research · ${pitch} prêt`
+                    );
+                  } catch (e) {
+                    onFlash?.(
+                      "error",
+                      e instanceof Error
+                        ? e.message
+                        : "Analyse marque impossible"
+                    );
+                  } finally {
+                    setAnalyzingBrandKey(null);
+                  }
+                })();
+              }}
+              analyzingTalent={analyzingTalentKey === current.groupKey}
+              onAnalyzeTalent={() => {
+                void (async () => {
+                  if (!current || !lockedTalentId || analyzingTalentKey) return;
+                  const pitch = currentPitch || current.company;
+                  setAnalyzingTalentKey(current.groupKey);
+                  try {
+                    const res = await fetch("/api/casting/talent-research", {
+                      method: "POST",
+                      credentials: "include",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        brandName: pitch,
+                        talentIds: [lockedTalentId],
+                        strategyReason: current.strategyReason || null,
+                        recommendedAngle: current.recommendedAngle || null,
+                        projectBrief: {
+                          talentId: lockedTalentId,
+                          creatorName: current.creatorName || null,
+                          targetBrand: pitch,
+                          strategyReason: current.strategyReason || null,
+                          recommendedAngle: current.recommendedAngle || null,
+                          objective: current.objective || null,
+                          dos: current.dos || null,
+                          donts: current.donts || null,
+                          draftContext:
+                            draftContextByBrand[current.groupKey] ||
+                            current.draftContext ||
+                            null,
+                        },
+                      }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                      throw new Error(
+                        typeof data.error === "string"
+                          ? data.error
+                          : "Analyse talent impossible"
+                      );
+                    }
+                    const list = Array.isArray(data.talents) ? data.talents : [];
+                    cacheIndivTalentResearch(lockedTalentId, pitch, list);
+                    setIndivCacheTick((n) => n + 1);
+                    onFlash?.(
+                      "success",
+                      `Talent Research · ${current.creatorName || "talent"} prêt`
+                    );
+                  } catch (e) {
+                    onFlash?.(
+                      "error",
+                      e instanceof Error
+                        ? e.message
+                        : "Analyse talent impossible"
+                    );
+                  } finally {
+                    setAnalyzingTalentKey(null);
+                  }
+                })();
+              }}
+              talentCards={sortedTalents.map((t) => {
+                const fit = currentFits[t.id];
+                const researchList =
+                  lockedTalentId && currentPitch
+                    ? ((lookupIndivBrandCache(
+                        loadIndivTalentResearchCache(lockedTalentId),
+                        currentPitch,
+                        current.company,
+                        ...(current.coveredBrands || [])
+                      ) as IndivCachedTalentResearchItem[] | null) || [])
+                    : [];
+                const research = researchList.find((r) => r.talentId === t.id);
+                return {
+                  id: t.id,
+                  name: `${t.prenom} ${t.nom}`.trim(),
+                  angle: fit?.suggestedAngle || null,
+                  whyFit: fit?.whyFit || research?.whyRelevant || null,
+                  summary: research
+                    ? [research.whoTheyAre, research.contentThemes]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : null,
+                };
+              })}
+              intel={currentCommercialIntel}
+              liveProgress={
+                serverDraftRunning &&
+                commercialIntelLive &&
+                (!commercialIntelLive.brandName ||
+                  !currentPitch ||
+                  String(commercialIntelLive.brandName)
+                    .toLowerCase()
+                    .includes(String(currentPitch).toLowerCase()) ||
+                  String(currentPitch)
+                    .toLowerCase()
+                    .includes(
+                      String(commercialIntelLive.brandName).toLowerCase()
+                    ))
+                  ? commercialIntelLive
+                  : null
+              }
+              intelLoading={Boolean(
+                serverDraftRunning &&
+                  serverDraftCurrent &&
+                  currentPitch &&
+                  String(serverDraftCurrent)
+                    .toLowerCase()
+                    .includes(String(currentPitch).toLowerCase())
+              )}
+              onRefreshIntel={() => {
+                startIndivServerDraftRef.current([current.groupKey]);
+              }}
+              onGenerateMail={() => {
+                if (currentCommercialIntel?.canDraft === false) {
+                  onFlash?.(
+                    "error",
+                    currentCommercialIntel.suspendReason ||
+                      (currentCommercialIntel.blockingReasons || []).join(
+                        " · "
+                      ) ||
+                      "Rédaction bloquée — mail non généré."
+                  );
+                  return;
+                }
+                setIndivStep("compose");
+                startIndivServerDraftRef.current([current.groupKey]);
+              }}
+              draft={
+                currentDraft
+                  ? {
+                      subject: currentDraft.subject,
+                      bodyHtml: currentDraft.bodyHtml,
+                    }
+                  : null
+              }
+              recipients={current.targets
+                .map((t) => ({
+                  name: `${t.firstname || ""} ${t.lastname || ""}`.trim(),
+                  email: String(t.email || "").trim(),
+                }))
+                .filter((r) => r.email.includes("@"))}
+              senderLabel={
+                current.targets.find((t) => t.fromEmail)?.fromEmail ||
+                "leyna@glowupagence.fr"
+              }
+              selectedEmails={
+                selectedEmailsByBrand[current.groupKey] ||
+                current.targets
+                  .map((t) => String(t.email || "").trim().toLowerCase())
+                  .filter((e) => e.includes("@"))
+              }
+              onToggleRecipient={(email) => {
+                const key = current.groupKey;
+                const normalized = email.trim().toLowerCase();
+                setSelectedEmailsByBrand((prev) => {
+                  const defaults = current.targets
+                    .map((t) => String(t.email || "").trim().toLowerCase())
+                    .filter((e) => e.includes("@"));
+                  const cur = prev[key] || defaults;
+                  const set = new Set(cur.map((e) => e.toLowerCase()));
+                  if (set.has(normalized)) set.delete(normalized);
+                  else set.add(normalized);
+                  return { ...prev, [key]: Array.from(set) };
+                });
+              }}
+              draftContext={draftContextByBrand[current.groupKey] || ""}
+              onDraftContextChange={(v) =>
+                setDraftContextByBrand((prev) => ({
+                  ...prev,
+                  [current.groupKey]: v,
+                }))
+              }
+              editing={editingDraftKey === current.groupKey}
+              editSubject={editSubject}
+              editBodyHtml={editBodyHtml}
+              onEditSubject={setEditSubject}
+              onEditBodyHtml={setEditBodyHtml}
+              onToggleEdit={() => {
+                if (editingDraftKey === current.groupKey) {
+                  setEditingDraftKey(null);
+                  return;
+                }
+                const activeEmail =
+                  activeRecipientByBrand[current.groupKey] ||
+                  current.targets.find((t) =>
+                    String(t.email || "").includes("@")
+                  )?.email ||
+                  "";
+                const multi =
+                  recipientDraftsByBrand[current.groupKey] || [];
+                const hit = multi.find(
+                  (d) =>
+                    d.email.toLowerCase() ===
+                    String(activeEmail).trim().toLowerCase()
+                );
+                setEditingDraftKey(current.groupKey);
+                setEditSubject(
+                  hit?.subject || currentDraft?.subject || ""
+                );
+                setEditBodyHtml(
+                  hit?.bodyHtml || currentDraft?.bodyHtml || ""
+                );
+                setIndivStep("compose");
+              }}
+              onSaveEdit={() => {
+                void (async () => {
+                  if (!current) return;
+                  setSavingEdit(true);
+                  try {
+                    const subject = editSubject.trim();
+                    const bodyHtml =
+                      normalizeEditorHtmlForEmail(editBodyHtml) ||
+                      editBodyHtml.trim();
+                    await onSaveDraft(current, subject, bodyHtml);
+                    setLocalDrafts((prev) => ({
+                      ...prev,
+                      [current.groupKey]: {
+                        ...prev[current.groupKey],
+                        subject,
+                        bodyHtml,
+                        chatVps: prev[current.groupKey]?.chatVps || null,
+                      },
+                    }));
+                    const activeEmail = String(
+                      activeRecipientByBrand[current.groupKey] ||
+                        current.targets.find((t) =>
+                          String(t.email || "").includes("@")
+                        )?.email ||
+                        ""
+                    )
+                      .trim()
+                      .toLowerCase();
+                    if (activeEmail.includes("@")) {
+                      const target = current.targets.find(
+                        (t) =>
+                          String(t.email || "")
+                            .trim()
+                            .toLowerCase() === activeEmail
+                      );
+                      setRecipientDraftsByBrand((prev) => {
+                        const list = [...(prev[current.groupKey] || [])];
+                        const idx = list.findIndex(
+                          (d) => d.email.toLowerCase() === activeEmail
+                        );
+                        const row = {
+                          email: activeEmail,
+                          name:
+                            [target?.firstname, target?.lastname]
+                              .filter(Boolean)
+                              .join(" ")
+                              .trim() || activeEmail.split("@")[0],
+                          subject,
+                          bodyHtml,
+                          canSendCandidate: true,
+                          needsManualReview: false,
+                        };
+                        if (idx >= 0) list[idx] = { ...list[idx], ...row };
+                        else list.push(row);
+                        return { ...prev, [current.groupKey]: list };
+                      });
+                    }
+                    setEditingDraftKey(null);
+                    onFlash?.(
+                      "success",
+                      activeEmail.includes("@")
+                        ? `Mail enregistré · ${activeEmail}`
+                        : `Mail modifié · ${current.company}`
+                    );
+                  } catch (e) {
+                    onFlash?.(
+                      "error",
+                      e instanceof Error
+                        ? e.message
+                        : "Impossible d’enregistrer."
+                    );
+                  } finally {
+                    setSavingEdit(false);
+                  }
+                })();
+              }}
+              savingEdit={savingEdit}
+              onSend={
+                onSendBrand
+                  ? () => {
+                      void (async () => {
+                        if (!current) return;
+                        const activeEmail =
+                          activeRecipientByBrand[current.groupKey] ||
+                          current.targets.find((t) =>
+                            String(t.email || "").includes("@")
+                          )?.email ||
+                          "";
+                        const multi =
+                          recipientDraftsByBrand[current.groupKey] || [];
+                        const hit = multi.find(
+                          (d) =>
+                            d.email.toLowerCase() ===
+                            String(activeEmail).trim().toLowerCase()
+                        );
+                        const draft = hit
+                          ? {
+                              subject: hit.subject,
+                              bodyHtml: hit.bodyHtml,
+                            }
+                          : currentDraft;
+                        if (
+                          !draft?.subject?.trim() ||
+                          !draft?.bodyHtml?.trim()
+                        ) {
+                          onFlash?.(
+                            "error",
+                            "Brouillon manquant pour ce contact."
+                          );
+                          return;
+                        }
+                        if (!String(activeEmail).includes("@")) {
+                          onFlash?.(
+                            "error",
+                            "Aucun destinataire — impossible d’envoyer."
+                          );
+                          return;
+                        }
+                        setSendingKey(current.groupKey);
+                        try {
+                          await onSendBrand(current.groupKey, draft, {
+                            recipientEmail: String(activeEmail)
+                              .trim()
+                              .toLowerCase(),
+                          });
+                          setSentKeys((prev) =>
+                            prev.includes(current.groupKey)
+                              ? prev
+                              : [...prev, current.groupKey]
+                          );
+                        } catch (e) {
+                          onFlash?.(
+                            "error",
+                            e instanceof Error
+                              ? e.message
+                              : "Envoi impossible."
+                          );
+                        } finally {
+                          setSendingKey(null);
+                        }
+                      })();
+                    }
+                  : undefined
+              }
+              onSendRecipient={
+                onSendBrand
+                  ? (email) => {
+                      void (async () => {
+                        if (!current) return;
+                        const multi =
+                          recipientDraftsByBrand[current.groupKey] || [];
+                        const hit = multi.find(
+                          (d) =>
+                            d.email.toLowerCase() === email.toLowerCase()
+                        );
+                        const draft = hit
+                          ? {
+                              subject: hit.subject,
+                              bodyHtml: hit.bodyHtml,
+                            }
+                          : currentDraft;
+                        if (
+                          !draft?.subject?.trim() ||
+                          !draft?.bodyHtml?.trim()
+                        ) {
+                          onFlash?.(
+                            "error",
+                            "Brouillon manquant pour ce contact."
+                          );
+                          return;
+                        }
+                        setSendingKey(current.groupKey);
+                        try {
+                          await onSendBrand(current.groupKey, draft, {
+                            recipientEmail: email.toLowerCase(),
+                          });
+                          setSentKeys((prev) =>
+                            prev.includes(current.groupKey)
+                              ? prev
+                              : [...prev, current.groupKey]
+                          );
+                          onFlash?.(
+                            "success",
+                            `Envoi planifié → ${email}`
+                          );
+                        } catch (e) {
+                          onFlash?.(
+                            "error",
+                            e instanceof Error
+                              ? e.message
+                              : "Envoi impossible."
+                          );
+                        } finally {
+                          setSendingKey(null);
+                        }
+                      })();
+                    }
+                  : undefined
+              }
+              sending={sendingKey === current.groupKey}
+              sent={sentKeys.includes(current.groupKey)}
+              generating={
+                writingOneKey === current.groupKey ||
+                (serverDraftRunning &&
+                  Boolean(serverDraftCurrent) &&
+                  String(serverDraftCurrent)
+                    .toLowerCase()
+                    .includes(String(currentPitch || current.company).toLowerCase()))
+              }
+              pitchOptions={pitchNamesForBrand(current)}
+              onPitchChange={(name) =>
+                setPitchOverride((p) => ({
+                  ...p,
+                  [current.groupKey]: name,
+                }))
+              }
+              joeyCold={current.targets.some((t) =>
+                String(t.fromEmail || "")
+                  .toLowerCase()
+                  .startsWith("joey@")
+              )}
+              writingMeta={writingMetaByBrand[current.groupKey] || null}
+              writingCompare={writingCompare}
+              compareWritingBusy={compareWritingBusy}
+              recipientDrafts={
+                recipientDraftsByBrand[current.groupKey] || null
+              }
+              activeRecipientEmail={
+                activeRecipientByBrand[current.groupKey] || null
+              }
+              onActiveRecipientChange={(email) => {
+                setActiveRecipientByBrand((prev) => ({
+                  ...prev,
+                  [current.groupKey]: email,
+                }));
+                const d = (recipientDraftsByBrand[current.groupKey] || []).find(
+                  (x) => x.email === email
+                );
+                if (d?.subject && d?.bodyHtml) {
+                  setLocalDrafts((prev) => ({
+                    ...prev,
+                    [current.groupKey]: {
+                      ...prev[current.groupKey],
+                      subject: d.subject,
+                      bodyHtml: d.bodyHtml,
+                      chatVps: prev[current.groupKey]?.chatVps || null,
+                    },
+                  }));
+                }
+              }}
+              regeneratingRecipientEmail={regeneratingRecipientEmail}
+              onRegenerateRecipient={(email) => {
+                void (async () => {
+                  if (!current) return;
+                  setRegeneratingRecipientEmail(email);
+                  try {
+                    const recipientEmails = current.targets
+                      .map((t) => String(t.email || "").trim())
+                      .filter((e) => e.includes("@"));
+                    const fromEmail =
+                      current.targets.find((t) => t.fromEmail)?.fromEmail ||
+                      "leyna@glowupagence.fr";
+                    const existing =
+                      recipientDraftsByBrand[current.groupKey] || [];
+                    const res = await fetch("/api/casting/generate-email", {
+                      method: "POST",
+                      credentials: "include",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        language: "fr",
+                        brandName: currentPitch || current.company,
+                        brandResearch: {
+                          recentCampaigns:
+                            currentBrief?.recentCampaigns || "",
+                          newProducts: currentBrief?.newProducts || "",
+                          brandPositioning:
+                            currentBrief?.brandPositioning || "",
+                          influenceStrategy:
+                            currentBrief?.influenceStrategy || "",
+                        },
+                        talents: sortedTalents
+                          .filter((t) =>
+                            lockedTalentId ? t.id === lockedTalentId : true
+                          )
+                          .slice(0, 1)
+                          .map((t) => ({
+                            name: `${t.prenom} ${t.nom}`.trim(),
+                            niche: "—",
+                            followers: 0,
+                            instagram: t.instagram || null,
+                            talentId: t.id,
+                          })),
+                        recipientEmails,
+                        recipientContacts: current.targets.map((t) => ({
+                          email: String(t.email || "").trim(),
+                          firstname: t.firstname || null,
+                          lastname: t.lastname || null,
+                          name: `${t.firstname || ""} ${t.lastname || ""}`.trim() || null,
+                        })),
+                        fromEmail,
+                        contactMissionId: current.groupKey,
+                        marqueId: current.marqueId || undefined,
+                        adminTest: commercialIntelAdminTest || undefined,
+                        regenerateRecipientEmail: email,
+                        existingRecipientDrafts: existing,
+                        requireLeynaScan: !String(fromEmail)
+                          .toLowerCase()
+                          .startsWith("joey@"),
+                        skipLeynaScan: String(fromEmail)
+                          .toLowerCase()
+                          .startsWith("joey@"),
+                        projectBrief: {
+                          creatorName: current.creatorName || null,
+                          targetBrand: currentPitch || current.company,
+                        },
+                      }),
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok && !data.recipientDrafts) {
+                      throw new Error(
+                        typeof data.error === "string"
+                          ? data.error
+                          : "Régénération impossible"
+                      );
+                    }
+                    if (Array.isArray(data.recipientDrafts)) {
+                      const drafts = data.recipientDrafts.map(
+                        (d: Record<string, unknown>) =>
+                          mapSalesWritingRecipientDraft(d)
+                      );
+                      setRecipientDraftsByBrand((prev) => ({
+                        ...prev,
+                        [current.groupKey]: drafts,
+                      }));
+                      const active =
+                        drafts.find(
+                          (d: { email: string }) => d.email === email
+                        ) || drafts[0];
+                      if (active?.subject && active?.bodyHtml) {
+                        setLocalDrafts((prev) => ({
+                          ...prev,
+                          [current.groupKey]: {
+                            ...prev[current.groupKey],
+                            subject: active.subject,
+                            bodyHtml: active.bodyHtml,
+                            chatVps: prev[current.groupKey]?.chatVps || null,
+                          },
+                        }));
+                        await onSaveDraft(current, active.subject, active.bodyHtml, {
+                          needsManualReview: Boolean(data.needsManualReview),
+                          promptVersion:
+                            typeof data.promptVersion === "string"
+                              ? data.promptVersion
+                              : undefined,
+                          writingProvider: "sales-writing-agent",
+                          writingDecision:
+                            typeof active.decision === "string"
+                              ? active.decision
+                              : typeof data.decision === "string"
+                                ? data.decision
+                                : undefined,
+                          writingAngleUsed:
+                            typeof data.angleUsed === "string"
+                              ? data.angleUsed
+                              : undefined,
+                          commercialOpportunityChosen:
+                            active.commercialOpportunityChosen ||
+                            (typeof data.commercialOpportunityChosen ===
+                            "string"
+                              ? data.commercialOpportunityChosen
+                              : undefined),
+                          commercialOpportunityReason:
+                            active.commercialOpportunityReason ||
+                            (typeof data.commercialOpportunityReason ===
+                            "string"
+                              ? data.commercialOpportunityReason
+                              : undefined),
+                          commercialOpportunityFacts:
+                            active.commercialOpportunityFacts ||
+                            (Array.isArray(data.commercialOpportunityFacts)
+                              ? data.commercialOpportunityFacts.map(String)
+                              : undefined),
+                          writingQc:
+                            active.qc ||
+                            (data.writingQc &&
+                            typeof data.writingQc === "object"
+                              ? data.writingQc
+                              : undefined),
+                          writingMetrics:
+                            data.writingMetrics &&
+                            typeof data.writingMetrics === "object"
+                              ? data.writingMetrics
+                              : undefined,
+                          writingDebug:
+                            data.writingDebug &&
+                            typeof data.writingDebug === "object"
+                              ? data.writingDebug
+                              : undefined,
+                          recipientDrafts: drafts,
+                          activeRecipientEmail: active.email,
+                        });
+                      }
+                      if (data.writingMetrics || data.writingProvider) {
+                        setWritingMetaByBrand((prev) => ({
+                          ...prev,
+                          [current.groupKey]: {
+                            ...(prev[current.groupKey] || {}),
+                            writingProvider: "sales-writing-agent",
+                            promptVersion:
+                              typeof data.promptVersion === "string"
+                                ? data.promptVersion
+                                : prev[current.groupKey]?.promptVersion,
+                            decision:
+                              typeof active?.decision === "string"
+                                ? active.decision
+                                : typeof data.decision === "string"
+                                  ? data.decision
+                                  : prev[current.groupKey]?.decision,
+                            angleUsed:
+                              typeof data.angleUsed === "string"
+                                ? data.angleUsed
+                                : prev[current.groupKey]?.angleUsed,
+                            commercialOpportunityChosen:
+                              active?.commercialOpportunityChosen ||
+                              (typeof data.commercialOpportunityChosen ===
+                              "string"
+                                ? data.commercialOpportunityChosen
+                                : prev[current.groupKey]
+                                    ?.commercialOpportunityChosen),
+                            commercialOpportunityReason:
+                              active?.commercialOpportunityReason ||
+                              (typeof data.commercialOpportunityReason ===
+                              "string"
+                                ? data.commercialOpportunityReason
+                                : prev[current.groupKey]
+                                    ?.commercialOpportunityReason),
+                            commercialOpportunityFacts:
+                              active?.commercialOpportunityFacts ||
+                              (Array.isArray(data.commercialOpportunityFacts)
+                                ? data.commercialOpportunityFacts.map(String)
+                                : prev[current.groupKey]
+                                    ?.commercialOpportunityFacts),
+                            writingQc:
+                              active?.qc ||
+                              (data.writingQc &&
+                              typeof data.writingQc === "object"
+                                ? data.writingQc
+                                : prev[current.groupKey]?.writingQc),
+                            writingMetrics: data.writingMetrics,
+                            needsManualReview: Boolean(data.needsManualReview),
+                            writingDebug:
+                              data.writingDebug &&
+                              typeof data.writingDebug === "object"
+                                ? data.writingDebug
+                                : prev[current.groupKey]?.writingDebug,
+                          },
+                        }));
+                      }
+                    }
+                    onFlash?.(
+                      "success",
+                      `Onglet régénéré · ${email} · $${Number(
+                        data.writingMetrics?.estimatedCostUsd || 0
+                      ).toFixed(3)}`
+                    );
+                  } catch (e) {
+                    onFlash?.(
+                      "error",
+                      e instanceof Error ? e.message : "Régénération échouée"
+                    );
+                  } finally {
+                    setRegeneratingRecipientEmail(null);
+                  }
+                })();
+              }}
+              onCompareWriting={
+                commercialIntelAdminTest
+                  ? () => {
+                      void (async () => {
+                        if (!current) return;
+                        setCompareWritingBusy(true);
+                        setWritingCompare(null);
+                        try {
+                          const recipientEmails = current.targets
+                            .map((t) => String(t.email || "").trim())
+                            .filter((e) => e.includes("@"));
+                          const fromEmail =
+                            current.targets.find((t) => t.fromEmail)?.fromEmail ||
+                            "leyna@glowupagence.fr";
+                          const res = await fetch(
+                            "/api/casting/generate-email",
+                            {
+                              method: "POST",
+                              credentials: "include",
+                              headers: {
+                                "Content-Type": "application/json",
+                              },
+                              body: JSON.stringify({
+                                language: "fr",
+                                brandName: currentPitch || current.company,
+                                brandResearch: {
+                                  recentCampaigns:
+                                    currentBrief?.recentCampaigns || "",
+                                  newProducts: currentBrief?.newProducts || "",
+                                  brandPositioning:
+                                    currentBrief?.brandPositioning || "",
+                                  influenceStrategy:
+                                    currentBrief?.influenceStrategy || "",
+                                },
+                                talents: sortedTalents
+                                  .filter((t) =>
+                                    lockedTalentId
+                                      ? t.id === lockedTalentId
+                                      : true
+                                  )
+                                  .slice(0, 1)
+                                  .map((t) => ({
+                                    name: `${t.prenom} ${t.nom}`.trim(),
+                                    niche: "—",
+                                    followers: 0,
+                                    instagram: t.instagram || null,
+                                    talentId: t.id,
+                                  })),
+                                recipientEmails,
+                                fromEmail,
+                                contactMissionId: current.groupKey,
+                                marqueId: current.marqueId || undefined,
+                                adminTest: true,
+                                compareWritingProviders: true,
+                                requireLeynaScan: !String(fromEmail)
+                                  .toLowerCase()
+                                  .startsWith("joey@"),
+                                skipLeynaScan: String(fromEmail)
+                                  .toLowerCase()
+                                  .startsWith("joey@"),
+                                projectBrief: {
+                                  creatorName: current.creatorName || null,
+                                  targetBrand:
+                                    currentPitch || current.company,
+                                },
+                              }),
+                            }
+                          );
+                          const data = await res.json().catch(() => ({}));
+                          if (!res.ok || !data.compare) {
+                            throw new Error(
+                              typeof data.error === "string"
+                                ? data.error
+                                : "Comparaison impossible"
+                            );
+                          }
+                          setWritingCompare(data.compare);
+                          onFlash?.(
+                            "success",
+                            "Comparaison Grok vs Sales Writing — brouillon actif non modifié."
+                          );
+                        } catch (e) {
+                          onFlash?.(
+                            "error",
+                            e instanceof Error
+                              ? e.message
+                              : "Comparaison échouée"
+                          );
+                        } finally {
+                          setCompareWritingBusy(false);
+                        }
+                      })();
+                    }
+                  : undefined
+              }
+              onSaveWritingFeedback={async (payload) => {
+                const res = await fetch("/api/sales-writing/examples", {
+                  method: "POST",
+                  credentials: "include",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    language: "fr",
+                    voice: current.targets.some((t) =>
+                      String(t.fromEmail || "")
+                        .toLowerCase()
+                        .startsWith("joey@")
+                    )
+                      ? "joey"
+                      : "leyna",
+                    brandName: currentPitch || current.company,
+                    talentName: current.creatorName || null,
+                    missionId: current.groupKey,
+                    initialDraft:
+                      payload.initialDraft ||
+                      currentDraft?.bodyHtml ||
+                      "",
+                    correctedDraft: payload.correctedDraft,
+                    note: payload.note,
+                    correctionComment: payload.correctionComment,
+                  }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                  throw new Error(
+                    typeof data.error === "string"
+                      ? data.error
+                      : "Enregistrement impossible"
+                  );
+                }
+                onFlash?.("success", "Exemple Writing Library enregistré.");
+              }}
+            />
           ) : current &&
             (phase === "casting" ||
               lotAlreadyReady ||
@@ -5002,6 +6357,69 @@ export default function OutreachCastingWizard({
                       </button>
                     </div>
                   </div>
+                  <CommercialIntelPanel
+                    accent={OLD_ROSE}
+                    intel={currentCommercialIntel}
+                    liveProgress={
+                      serverDraftRunning &&
+                      commercialIntelLive &&
+                      (!commercialIntelLive.brandName ||
+                        !currentPitch ||
+                        String(commercialIntelLive.brandName)
+                          .toLowerCase()
+                          .includes(String(currentPitch).toLowerCase()) ||
+                        String(currentPitch)
+                          .toLowerCase()
+                          .includes(
+                            String(commercialIntelLive.brandName).toLowerCase()
+                          ))
+                        ? commercialIntelLive
+                        : null
+                    }
+                    loading={Boolean(
+                      serverDraftRunning &&
+                        serverDraftCurrent &&
+                        currentPitch &&
+                        String(serverDraftCurrent)
+                          .toLowerCase()
+                          .includes(String(currentPitch).toLowerCase())
+                    )}
+                    onRefresh={() => {
+                      if (!current) return;
+                      startIndivServerDraftRef.current([current.groupKey]);
+                    }}
+                    onGenerateMail={() => {
+                      if (!current) return;
+                      if (currentCommercialIntel?.canDraft === false) {
+                        onFlash?.(
+                          "error",
+                          currentCommercialIntel.suspendReason ||
+                            (currentCommercialIntel.blockingReasons || []).join(
+                              " · "
+                            ) ||
+                            "Rédaction bloquée — mail non généré."
+                        );
+                        return;
+                      }
+                      startIndivServerDraftRef.current([current.groupKey]);
+                    }}
+                    onOpenSources={() => setLeynaScanOpen(true)}
+                    refreshDisabled={!lockedTalentId || serverDraftRunning}
+                    generateDisabled={
+                      !lockedTalentId ||
+                      serverDraftRunning ||
+                      currentCommercialIntel?.canDraft === false
+                    }
+                    generateBlockedReason={
+                      currentCommercialIntel?.canDraft === false
+                        ? currentCommercialIntel?.suspendReason ||
+                          (currentCommercialIntel?.blockingReasons || []).join(
+                            " · "
+                          ) ||
+                          "Rédaction bloquée"
+                        : null
+                    }
+                  />
                   {(() => {
                     // notes type « Serveur · Historique Leyna: noté » = statut Contabo,
                     // pas l’historique client — on ne l’affiche pas comme contenu.
@@ -5980,7 +7398,179 @@ export default function OutreachCastingWizard({
           className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-4 py-3"
           style={{ borderColor: "#E5E0DA", background: "#fff" }}
         >
-          {phase === "casting" ? (
+          {isIndivMode ? (
+            <>
+              <button
+                type="button"
+                onClick={skipBrand}
+                disabled={
+                  !current || Boolean(writingOneKey) || serverDraftRunning
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium disabled:opacity-40"
+                style={{ borderColor: "#E5E0DA", color: LICORICE }}
+              >
+                <SkipForward className="h-4 w-4" />
+                Passer
+              </button>
+              <div className="min-w-0 flex-1 px-2 text-center">
+                <p className="m-0 text-[11px] text-slate-500">
+                  {serverDraftRunning
+                    ? `Analyse / rédaction · ${serverDraftCurrent || "…"} · ${serverDraftDone}/${serverDraftTotal}`
+                    : fitRunning
+                      ? `Fit · ${fitCurrent || "…"}`
+                      : currentDraft
+                        ? currentCommercialIntel?.canDraft === false ||
+                          ["BLOCK", "MANUAL_REVIEW"].includes(
+                            String(
+                              currentCommercialIntel?.context?.decision ||
+                                currentCommercialIntel?.global?.decision ||
+                                ""
+                            ).toUpperCase()
+                          )
+                          ? String(
+                              currentCommercialIntel?.context?.decision ||
+                                currentCommercialIntel?.global?.decision ||
+                                ""
+                            ).toUpperCase() === "MANUAL_REVIEW" ||
+                            currentCommercialIntel?.canDraft !== false
+                            ? "Revue commerciale requise"
+                            : "Bloqué — envoi impossible"
+                          : current.targets.some((t) =>
+                                String(t.email || "").includes("@")
+                              )
+                            ? "Brouillon prêt — contrôle puis envoi"
+                            : "Brouillon généré — destinataire manquant"
+                        : "Commercial Intelligence → Rédaction"}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {current && !currentDraft ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIndivStep("compose");
+                      startIndivServerDraftRef.current([current.groupKey]);
+                    }}
+                    disabled={
+                      Boolean(writingOneKey) ||
+                      serverDraftRunning ||
+                      currentCommercialIntel?.canDraft === false ||
+                      (String(
+                        currentCommercialIntel?.context?.decision ||
+                          currentCommercialIntel?.global?.decision ||
+                          ""
+                      ).toUpperCase() === "BLOCK" &&
+                        currentCommercialIntel?.canDraft !== true) ||
+                      (Boolean(lockedTalentId) &&
+                        !fitByBrand[current.groupKey]?.[lockedTalentId || ""] &&
+                        !readyKeys.includes(current.groupKey))
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                    style={{ background: OLD_ROSE }}
+                  >
+                    {writingOneKey === current.groupKey ||
+                    serverDraftRunning ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Génération…
+                      </>
+                    ) : (
+                      "Générer le mail"
+                    )}
+                  </button>
+                ) : null}
+                {onSendBrand &&
+                current &&
+                currentDraft &&
+                !sentKeys.includes(current.groupKey) ? (
+                  <button
+                    type="button"
+                    disabled={
+                      Boolean(writingOneKey) ||
+                      sendingKey === current.groupKey ||
+                      editingDraftKey === current.groupKey ||
+                      currentCommercialIntel?.canDraft === false ||
+                      currentCommercialIntel?.canSend === false ||
+                      ["BLOCK", "MANUAL_REVIEW"].includes(
+                        String(
+                          currentCommercialIntel?.context?.decision ||
+                            currentCommercialIntel?.global?.decision ||
+                            ""
+                        ).toUpperCase()
+                      ) ||
+                      !current.targets.some((t) =>
+                        String(t.email || "").includes("@")
+                      )
+                    }
+                    onClick={() => {
+                      const brand = current;
+                      const draft = currentDraft;
+                      if (!brand || !draft) return;
+                      void (async () => {
+                        setSendingKey(brand.groupKey);
+                        try {
+                          await onSendBrand(brand.groupKey, {
+                            subject: draft.subject,
+                            bodyHtml: draft.bodyHtml,
+                          });
+                          setSentKeys((prev) =>
+                            prev.includes(brand.groupKey)
+                              ? prev
+                              : [...prev, brand.groupKey]
+                          );
+                          onFlash?.(
+                            "success",
+                            `Envoi programmé · ${brand.company}`
+                          );
+                        } catch (e) {
+                          onFlash?.(
+                            "error",
+                            e instanceof Error
+                              ? e.message
+                              : "Envoi impossible."
+                          );
+                        } finally {
+                          setSendingKey(null);
+                        }
+                      })();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                    style={{ background: OLD_ROSE }}
+                    title="Envoi uniquement si destinataire + pas de blocage / revue obligatoire"
+                  >
+                    {sendingKey === current.groupKey ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Envoi…
+                      </>
+                    ) : (
+                      "Contrôler et envoyer"
+                    )}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!current) return;
+                    if (index < activeWizardBrands.length - 1) {
+                      setIndex((i) => i + 1);
+                    } else {
+                      onFlash?.(
+                        "success",
+                        "Lot INDIV parcouru — ferme ou reviens aux marques restantes."
+                      );
+                    }
+                  }}
+                  disabled={!current || Boolean(writingOneKey)}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                  style={{ background: LICORICE }}
+                >
+                  Suivant
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </>
+          ) : phase === "casting" ? (
             <>
               <button
                 type="button"

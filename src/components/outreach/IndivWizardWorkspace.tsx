@@ -1,0 +1,584 @@
+"use client";
+
+/**
+ * Workspace premium INDIV — Rédaction.
+ * Clients à sélectionner · mail distinct par contact · envoi séparé Leyna/Joey.
+ * (Plus d’onglets Research / Commercial Intelligence.)
+ */
+
+import { useMemo, useState } from "react";
+import { Check, Loader2, Mail, Pencil, User } from "lucide-react";
+import RichEmailEditor from "@/components/email/RichEmailEditor";
+
+const LICORICE = "#1A1110";
+const OLD_ROSE = "#C08B8B";
+const TEA_GREEN = "#C8F285";
+const CREAM = "#FBF7F2";
+const LINE = "color-mix(in srgb, #C08B8B 28%, transparent)";
+
+export type IndivWizardStep = "research" | "intelligence" | "compose";
+
+function SoftCard({
+  children,
+  className = "",
+}: {
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={`rounded-2xl border bg-white ${className}`}
+      style={{ borderColor: LINE }}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function IndivWizardWorkspace(props: {
+  brandName: string;
+  pitchName: string;
+  talentName: string;
+  ownerName?: string | null;
+  brandIndex: number;
+  brandTotal: number;
+  /** Conservé pour compat wizard — forcé sur compose. */
+  step?: IndivWizardStep;
+  onStepChange?: (s: IndivWizardStep) => void;
+  /** @deprecated analyses retirées */
+  brandBrief?: unknown;
+  onAnalyzeBrand?: () => void;
+  analyzingBrand?: boolean;
+  talentCards?: Array<{
+    id: string;
+    name: string;
+    angle?: string | null;
+    whyFit?: string | null;
+    summary?: string | null;
+  }>;
+  onAnalyzeTalent?: () => void;
+  analyzingTalent?: boolean;
+  intel?: unknown;
+  liveProgress?: unknown;
+  intelLoading?: boolean;
+  onRefreshIntel?: () => void;
+  onGenerateMail?: () => void;
+  draft: { subject: string; bodyHtml: string } | null;
+  recipients: Array<{ name: string; email: string }>;
+  /** Emails cochés pour rédaction / envoi. */
+  selectedEmails?: string[];
+  onToggleRecipient?: (email: string) => void;
+  senderLabel?: string | null;
+  draftContext: string;
+  onDraftContextChange: (v: string) => void;
+  editing: boolean;
+  editSubject: string;
+  editBodyHtml: string;
+  onEditSubject: (v: string) => void;
+  onEditBodyHtml: (v: string) => void;
+  onToggleEdit: () => void;
+  onSaveEdit: () => void;
+  savingEdit?: boolean;
+  /** Envoi du mail actif (1 destinataire). */
+  onSend?: () => void;
+  /** Envoi ciblé d’un destinataire (prioritaire si fourni). */
+  onSendRecipient?: (email: string) => void;
+  sending?: boolean;
+  sent?: boolean;
+  generating?: boolean;
+  pitchOptions?: string[];
+  onPitchChange?: (name: string) => void;
+  joeyCold?: boolean;
+  writingMeta?: unknown;
+  writingCompare?: unknown;
+  onCompareWriting?: () => void;
+  compareWritingBusy?: boolean;
+  onSaveWritingFeedback?: (payload: {
+    initialDraft: string;
+    correctedDraft: string;
+    note: string;
+    correctionComment: string;
+  }) => Promise<void> | void;
+  recipientDrafts?: Array<{
+    email: string;
+    name?: string | null;
+    subject: string;
+    bodyHtml: string;
+    decision?: string;
+    needsManualReview?: boolean;
+    canSendCandidate?: boolean;
+    commercialOpportunityChosen?: string;
+    commercialOpportunityReason?: string;
+    commercialOpportunityFacts?: string[];
+    qc?: { passed?: boolean; blocking?: string[]; warnings?: string[] };
+  }> | null;
+  activeRecipientEmail?: string | null;
+  onActiveRecipientChange?: (email: string) => void;
+  onRegenerateRecipient?: (email: string) => void;
+  regeneratingRecipientEmail?: string | null;
+}) {
+  const [previewOpen, setPreviewOpen] = useState(true);
+
+  const allRecipients = useMemo(
+    () =>
+      (props.recipients || []).filter((r) =>
+        String(r.email || "").includes("@")
+      ),
+    [props.recipients]
+  );
+
+  const selectedSet = useMemo(() => {
+    const raw = (props.selectedEmails || []).map((e) => e.toLowerCase());
+    if (raw.length > 0) return new Set(raw);
+    // Par défaut : tous les destinataires déjà présents
+    return new Set(allRecipients.map((r) => r.email.toLowerCase()));
+  }, [props.selectedEmails, allRecipients]);
+
+  const selectedRecipients = allRecipients.filter((r) =>
+    selectedSet.has(r.email.toLowerCase())
+  );
+
+  const draftsByEmail = useMemo(() => {
+    const map = new Map<
+      string,
+      NonNullable<typeof props.recipientDrafts>[number]
+    >();
+    for (const d of props.recipientDrafts || []) {
+      const email = String(d.email || "")
+        .trim()
+        .toLowerCase();
+      if (email.includes("@")) map.set(email, d);
+    }
+    return map;
+  }, [props.recipientDrafts]);
+
+  const clientTabs = selectedRecipients.map((r) => {
+    const hit = draftsByEmail.get(r.email.toLowerCase());
+    return {
+      email: r.email.toLowerCase(),
+      name: hit?.name || r.name || r.email.split("@")[0] || r.email,
+      subject: hit?.subject || "",
+      bodyHtml: hit?.bodyHtml || "",
+      hasDraft: Boolean(hit?.subject?.trim() && hit?.bodyHtml?.trim()),
+    };
+  });
+
+  const activeEmail =
+    (props.activeRecipientEmail &&
+    selectedSet.has(props.activeRecipientEmail.toLowerCase())
+      ? props.activeRecipientEmail.toLowerCase()
+      : null) ||
+    clientTabs[0]?.email ||
+    null;
+
+  const activeTab = clientTabs.find((t) => t.email === activeEmail) || null;
+
+  const displayDraft =
+    activeTab && activeTab.subject && activeTab.bodyHtml
+      ? { subject: activeTab.subject, bodyHtml: activeTab.bodyHtml }
+      : clientTabs.length <= 1
+        ? props.draft
+        : activeTab
+          ? { subject: activeTab.subject, bodyHtml: activeTab.bodyHtml }
+          : null;
+
+  const hasSendableDraft = Boolean(
+    displayDraft?.subject?.trim() && displayDraft?.bodyHtml?.trim()
+  );
+
+  const sender =
+    props.senderLabel ||
+    (props.joeyCold ? "Joey · Glow Up" : "Leyna · Glow Up");
+
+  return (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-4 sm:px-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p
+            className="m-0 text-[10px] font-semibold uppercase tracking-[0.14em]"
+            style={{ color: OLD_ROSE }}
+          >
+            Glow Up · INDIV · Rédaction
+          </p>
+          <h2
+            className="m-0 mt-0.5 text-[22px] font-semibold leading-tight"
+            style={{ fontFamily: "Spectral, Georgia, serif", color: LICORICE }}
+          >
+            {props.brandName}
+          </h2>
+          <p className="m-0 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] opacity-70">
+            <span className="inline-flex items-center gap-1">
+              <User className="h-3.5 w-3.5" />
+              {props.talentName || "Talent"}
+            </span>
+            <span>·</span>
+            <span>
+              {props.ownerName
+                ? `Boîte · ${props.ownerName}`
+                : props.joeyCold
+                  ? "Boîte · Joey"
+                  : "Boîte · Leyna"}
+            </span>
+            <span>·</span>
+            <span>
+              Marque {props.brandIndex}/{props.brandTotal}
+            </span>
+          </p>
+        </div>
+        <span
+          className="inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold"
+          style={{
+            background: hasSendableDraft ? TEA_GREEN : CREAM,
+            color: LICORICE,
+          }}
+        >
+          {hasSendableDraft
+            ? activeEmail
+              ? "Prêt à envoyer (ce contact)"
+              : "Prêt à envoyer"
+            : selectedRecipients.length
+              ? "Sélectionne un contact & rédige"
+              : "Choisis les clients"}
+        </span>
+      </div>
+
+      {props.pitchOptions && props.pitchOptions.length > 1 ? (
+        <div className="flex flex-wrap gap-1.5">
+          {props.pitchOptions.map((name) => {
+            const active = props.pitchName === name;
+            return (
+              <button
+                key={name}
+                type="button"
+                onClick={() => props.onPitchChange?.(name)}
+                className="rounded-full border px-2.5 py-1 text-[11px] font-medium"
+                style={{
+                  borderColor: active ? LICORICE : LINE,
+                  background: active ? LICORICE : "white",
+                  color: active ? "#fff" : LICORICE,
+                }}
+              >
+                {name}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
+        <SoftCard className="p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3
+              className="m-0 text-[15px] font-semibold"
+              style={{ fontFamily: "Spectral, Georgia, serif", color: LICORICE }}
+            >
+              Composition
+            </h3>
+            <p className="m-0 text-[11px] opacity-60">Expéditeur · {sender}</p>
+          </div>
+
+          {clientTabs.length > 0 ? (
+            <div className="mb-3 flex flex-wrap gap-1.5">
+              {clientTabs.map((d) => {
+                const active = d.email === activeEmail;
+                return (
+                  <button
+                    key={d.email}
+                    type="button"
+                    onClick={() => props.onActiveRecipientChange?.(d.email)}
+                    className="rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold"
+                    style={{
+                      borderColor: active ? OLD_ROSE : LINE,
+                      background: active
+                        ? "color-mix(in srgb, #C08B8B 18%, white)"
+                        : "white",
+                      color: LICORICE,
+                    }}
+                    title={d.email}
+                  >
+                    {d.name}
+                    {d.hasDraft ? " · ✓" : ""}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="mb-3 text-[13px] opacity-60">
+              Coche au moins un client à droite pour rédiger son mail.
+            </p>
+          )}
+
+          {activeEmail && (displayDraft || props.editing) ? (
+            props.editing ? (
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  value={props.editSubject}
+                  onChange={(e) => props.onEditSubject(e.target.value)}
+                  className="w-full rounded-xl border px-3 py-2 text-sm font-semibold"
+                  style={{ borderColor: LINE, color: LICORICE }}
+                  placeholder="Objet"
+                />
+                <RichEmailEditor
+                  key={`indiv-edit-${props.brandName}-${activeEmail}`}
+                  initialHtml={props.editBodyHtml}
+                  onChangeHtml={props.onEditBodyHtml}
+                  minHeight={280}
+                  placeholder="Corps du mail…"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={props.savingEdit}
+                    onClick={props.onSaveEdit}
+                    className="rounded-xl px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-40"
+                    style={{ background: OLD_ROSE }}
+                  >
+                    {props.savingEdit ? "Enregistrement…" : "Enregistrer"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={props.onToggleEdit}
+                    className="rounded-xl border px-3 py-2 text-[12px] font-semibold"
+                    style={{ borderColor: LINE, color: LICORICE }}
+                  >
+                    Annuler
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={props.onToggleEdit}
+                    className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[12px] font-semibold"
+                    style={{ borderColor: LINE, color: LICORICE }}
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Modifier
+                  </button>
+                  {(props.onSendRecipient || props.onSend) &&
+                  hasSendableDraft ? (
+                    <button
+                      type="button"
+                      disabled={props.sending}
+                      onClick={() => {
+                        if (props.onSendRecipient && activeEmail) {
+                          props.onSendRecipient(activeEmail);
+                          return;
+                        }
+                        props.onSend?.();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-[12px] font-semibold text-white disabled:opacity-40"
+                      style={{ background: LICORICE }}
+                      title={`Envoi séparé depuis ${sender}`}
+                    >
+                      {props.sending ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Mail className="h-3.5 w-3.5" />
+                      )}
+                      Envoyer à{" "}
+                      {activeTab?.name || activeEmail?.split("@")[0] || "ce contact"}
+                    </button>
+                  ) : null}
+                </div>
+                <p
+                  className="m-0 text-[15px] font-semibold"
+                  style={{
+                    fontFamily: "Spectral, Georgia, serif",
+                    color: LICORICE,
+                  }}
+                >
+                  {displayDraft?.subject || "(sans objet)"}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setPreviewOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold"
+                  style={{ color: OLD_ROSE }}
+                >
+                  {previewOpen ? "Masquer l’aperçu" : "Aperçu exact"}
+                </button>
+                {previewOpen ? (
+                  <div
+                    className="prose prose-sm max-w-none rounded-xl border p-4 text-[13px] leading-relaxed"
+                    style={{
+                      borderColor: LINE,
+                      background: CREAM,
+                      color: LICORICE,
+                    }}
+                    dangerouslySetInnerHTML={{
+                      __html: displayDraft?.bodyHtml || "",
+                    }}
+                  />
+                ) : null}
+              </div>
+            )
+          ) : props.generating ? (
+            <p className="m-0 inline-flex items-center gap-2 text-[13px] opacity-70">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Rédaction en cours…
+            </p>
+          ) : activeEmail ? (
+            <div className="py-6 text-center">
+              <p className="m-0 text-[13px] opacity-60">
+                Pas encore de brouillon pour ce contact.
+              </p>
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                {props.onGenerateMail ? (
+                  <button
+                    type="button"
+                    onClick={props.onGenerateMail}
+                    className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[12px] font-semibold"
+                    style={{ background: TEA_GREEN, color: LICORICE }}
+                  >
+                    Générer le mail
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={props.onToggleEdit}
+                  className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-[12px] font-semibold"
+                  style={{ borderColor: LINE, color: LICORICE }}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  Écrire manuellement
+                </button>
+              </div>
+            </div>
+          ) : (
+            <p className="m-0 py-6 text-center text-[13px] opacity-60">
+              Sélectionne un ou plusieurs clients pour commencer.
+            </p>
+          )}
+        </SoftCard>
+
+        <div className="space-y-3 lg:sticky lg:top-0 lg:self-start">
+          <SoftCard className="p-3">
+            <p
+              className="m-0 text-[11px] font-semibold uppercase tracking-wide"
+              style={{ color: OLD_ROSE }}
+            >
+              Clients
+            </p>
+            <p className="mb-2 mt-1 text-[11px] opacity-60">
+              Coche les contacts · un mail distinct par personne · envoi séparé
+              depuis {sender}.
+            </p>
+            {allRecipients.length === 0 ? (
+              <p className="m-0 text-[12px] opacity-55">
+                Aucun contact email sur cette carte. Ajoute-en depuis le
+                pipeline.
+              </p>
+            ) : (
+              <ul className="m-0 list-none space-y-1.5 p-0">
+                {allRecipients.map((r) => {
+                  const email = r.email.toLowerCase();
+                  const checked = selectedSet.has(email);
+                  const draft = draftsByEmail.get(email);
+                  return (
+                    <li key={email}>
+                      <label
+                        className="flex cursor-pointer items-start gap-2 rounded-xl border px-2.5 py-2 transition hover:bg-stone-50"
+                        style={{
+                          borderColor: checked ? OLD_ROSE : LINE,
+                          background: checked
+                            ? "color-mix(in srgb, #C08B8B 10%, white)"
+                            : "white",
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          className="mt-1 h-3.5 w-3.5 rounded border-gray-300"
+                          checked={checked}
+                          onChange={() => {
+                            props.onToggleRecipient?.(email);
+                            if (!checked) {
+                              props.onActiveRecipientChange?.(email);
+                            }
+                          }}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className="block text-[12px] font-semibold"
+                            style={{ color: LICORICE }}
+                          >
+                            {r.name || email.split("@")[0]}
+                          </span>
+                          <span className="block truncate text-[11px] opacity-55">
+                            {r.email}
+                          </span>
+                          {draft?.subject?.trim() ? (
+                            <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                              <Check className="h-3 w-3" />
+                              Brouillon prêt
+                            </span>
+                          ) : null}
+                        </span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </SoftCard>
+
+          <SoftCard className="p-3">
+            <p
+              className="m-0 text-[11px] font-semibold uppercase tracking-wide"
+              style={{ color: OLD_ROSE }}
+            >
+              Envoi
+            </p>
+            <ul className="mb-0 mt-2 list-none space-y-1.5 p-0 text-[12px]">
+              <li className="flex items-center justify-between gap-2">
+                <span>Boîte</span>
+                <span className="font-semibold opacity-80">
+                  {props.joeyCold ? "Joey" : props.ownerName || "Leyna"}
+                </span>
+              </li>
+              <li className="flex items-center justify-between gap-2">
+                <span>Clients cochés</span>
+                <span className="font-semibold opacity-80">
+                  {selectedRecipients.length}
+                </span>
+              </li>
+              <li className="flex items-center justify-between gap-2">
+                <span>Contact actif</span>
+                <span className="max-w-[9rem] truncate font-semibold opacity-80">
+                  {activeTab?.name || "—"}
+                </span>
+              </li>
+            </ul>
+            {(props.onSendRecipient || props.onSend) &&
+            activeEmail &&
+            hasSendableDraft ? (
+              <button
+                type="button"
+                disabled={props.sending}
+                onClick={() => {
+                  if (props.onSendRecipient && activeEmail) {
+                    props.onSendRecipient(activeEmail);
+                    return;
+                  }
+                  props.onSend?.();
+                }}
+                className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-40"
+                style={{ background: LICORICE }}
+              >
+                {props.sending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Mail className="h-3.5 w-3.5" />
+                )}
+                Envoyer à ce contact
+              </button>
+            ) : null}
+          </SoftCard>
+        </div>
+      </div>
+    </div>
+  );
+}

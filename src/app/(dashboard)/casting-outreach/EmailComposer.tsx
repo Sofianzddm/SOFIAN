@@ -19,6 +19,11 @@ import {
 } from "lucide-react";
 import { talentToTiptapNode } from "@/lib/talent-email-links";
 import { plainTextToEmailHtml } from "@/lib/email-body-html";
+import { ProjectPremiumComposerBody } from "./ProjectPremiumComposerBody";
+import type {
+  CommercialIntelLiveProgress,
+  CommercialIntelSnap,
+} from "@/components/outreach/CommercialIntelPanel";
 
 const LICORICE = "#1A1110";
 const OLD_ROSE = "#C08B8B";
@@ -128,6 +133,11 @@ export interface EmailComposerProps {
   } | null;
   /** true une fois le check lancé (même si aucun échange). */
   leynaExchangeChecked?: boolean;
+  /** Rapport nouvel agent CI (INDIV). */
+  commercialIntel?: CommercialIntelSnap | null;
+  commercialIntelLive?: CommercialIntelLiveProgress | null;
+  commercialIntelAvailable?: boolean;
+  commercialIntelSourceLabel?: string | null;
   talentsSelected: Talent[];
   isGenerating: boolean;
   onGenerate: () => void;
@@ -172,6 +182,10 @@ export interface EmailComposerProps {
    * la zone corps du mail s’étire pour afficher un maximum de texte.
    */
   fillHeight?: boolean;
+  /** Au moins un destinataire email (gating « Prêt à envoyer »). */
+  hasRecipients?: boolean;
+  /** Liste destinataires fiche à afficher (étape Rédaction). */
+  recipients?: Array<{ name?: string; email: string; role?: string | null }>;
 }
 
 export default function EmailComposer({
@@ -194,6 +208,10 @@ export default function EmailComposer({
   isResearchingLeynaExchange = false,
   leynaExchange = null,
   leynaExchangeChecked = false,
+  commercialIntel = null,
+  commercialIntelLive = null,
+  commercialIntelAvailable,
+  commercialIntelSourceLabel = null,
   talentsSelected,
   isGenerating,
   onGenerate,
@@ -207,6 +225,8 @@ export default function EmailComposer({
   showMarquesVariable = false,
   researchTargetLabel = null,
   fillHeight = false,
+  hasRecipients = true,
+  recipients = [],
 }: EmailComposerProps) {
   const contactOwnerVariables = showMarquesVariable
     ? [
@@ -486,6 +506,433 @@ export default function EmailComposer({
   const chipBtn =
     "inline-flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border font-semibold transition-colors hover:shadow-sm shrink-0";
 
+  const subjectBar =
+    previewMode === "edit" ? (
+      <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <select
+          value={language}
+          onChange={(e) => onLanguageChange(e.target.value === "en" ? "en" : "fr")}
+          className="rounded-lg border px-2 py-1.5 text-xs bg-white shrink-0"
+          style={{ borderColor: OLD_ROSE, color: LICORICE }}
+          title="Langue de rédaction"
+        >
+          <option value="fr">FR</option>
+          <option value="en">EN</option>
+        </select>
+        <input
+          ref={subjectInputRef}
+          type="text"
+          value={subject}
+          onChange={(e) => onSubjectChange(e.target.value)}
+          onFocus={() => setLastField("subject")}
+          className="min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-sm focus:ring-2 focus:ring-offset-0"
+          style={{ borderColor: OLD_ROSE, color: LICORICE }}
+          placeholder="Objet…"
+        />
+      </div>
+    ) : null;
+
+  const varsBar =
+    previewMode === "edit" ? (
+      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+        <span className="text-[10px] uppercase tracking-wide shrink-0" style={{ color: OLD_ROSE }}>
+          Vars ({lastField === "subject" ? "objet" : "corps"})
+        </span>
+        {showPipelineVariables && talentInsertMode !== "instagram"
+          ? PIPELINE_VARIABLES.map((v) => (
+              <button
+                key={v.token}
+                type="button"
+                onClick={() => insertVariable(v.token)}
+                className={chipBtn}
+                style={{
+                  borderColor: TEA_GREEN,
+                  backgroundColor: `color-mix(in srgb, ${TEA_GREEN} 35%, white)`,
+                  color: LICORICE,
+                }}
+                title={`${v.hint} — ${v.token}`}
+              >
+                + {v.label}
+              </button>
+            ))
+          : null}
+        {!showPipelineVariables && talentInsertMode !== "instagram"
+          ? contactOwnerVariables.map((v) => (
+              <button
+                key={v.token}
+                type="button"
+                onClick={() => insertVariable(v.token)}
+                className={`${chipBtn} font-mono max-w-[10rem]`}
+                style={{ borderColor: OLD_ROSE, backgroundColor: "white", color: LICORICE }}
+                title={`${v.label} — ${v.token}`}
+              >
+                <span className="truncate">{v.token}</span>
+              </button>
+            ))
+          : null}
+        <span className="text-[10px] uppercase tracking-wide ml-1 shrink-0" style={{ color: OLD_ROSE }}>
+          Talent
+        </span>
+        {talentTokensFromSelection.length === 0 ? (
+          <span className="text-[11px] opacity-70" style={{ color: OLD_ROSE }}>
+            (sélection à gauche)
+          </span>
+        ) : (
+          talentTokensFromSelection.map((v) => (
+            <button
+              key={v.token}
+              type="button"
+              onClick={() => {
+                if (talentInsertMode === "instagram") {
+                  if (v.node && lastField === "body") {
+                    editor
+                      ?.chain()
+                      .focus()
+                      .insertContent([v.node, { type: "text", text: " " }])
+                      .run();
+                    return;
+                  }
+                  insertVariable(v.label);
+                  return;
+                }
+                insertVariable(v.token);
+              }}
+              className={`${chipBtn} max-w-[9rem]`}
+              style={{ borderColor: OLD_ROSE, backgroundColor: "white", color: LICORICE }}
+              title={v.label}
+            >
+              <span className="truncate font-mono">
+                {talentInsertMode === "instagram" ? v.label : v.token}
+              </span>
+            </button>
+          ))
+        )}
+        {talentInsertMode !== "instagram" && (
+          <>
+            <input
+              type="number"
+              min={1}
+              step={1}
+              value={customTalentIndex}
+              onChange={(e) => setCustomTalentIndex(e.target.value)}
+              placeholder="N°"
+              className="w-12 rounded-md border px-1.5 py-1 text-[11px] font-mono"
+              style={{ borderColor: OLD_ROSE, color: LICORICE }}
+              title="Autre n° talent"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const n = Number.parseInt(customTalentIndex.trim(), 10);
+                if (!Number.isFinite(n) || n < 1) return;
+                insertVariable(`{{talent_${n}}}`);
+              }}
+              className={chipBtn}
+              style={{ borderColor: OLD_ROSE, backgroundColor: OLD_LACE, color: LICORICE }}
+            >
+              + talent_N
+            </button>
+          </>
+        )}
+      </div>
+    ) : null;
+
+  const previewPane = (
+    <div
+      className={`${fillHeight ? "min-h-0 flex-1" : "max-h-[28rem]"} overflow-y-auto rounded-xl border bg-white p-4 space-y-3`}
+      style={{ borderColor: `color-mix(in srgb, ${OLD_ROSE} 35%, transparent)` }}
+    >
+      <div>
+        <p className="text-[10px] uppercase mb-1 opacity-70" style={{ color: LICORICE }}>
+          Objet
+        </p>
+        <p className="text-sm font-semibold" style={{ color: LICORICE }}>
+          {subject || "—"}
+        </p>
+      </div>
+      <div>
+        <p className="text-[10px] uppercase mb-1 opacity-70" style={{ color: LICORICE }}>
+          Corps
+        </p>
+        <div
+          className="prose prose-sm max-w-none text-sm border-t pt-3"
+          style={{ color: LICORICE }}
+          dangerouslySetInnerHTML={{ __html: previewBody || "<p></p>" }}
+        />
+      </div>
+    </div>
+  );
+
+  const editorPane = (
+    <div
+      className={`flex flex-col overflow-hidden rounded-xl border bg-white ${fillHeight ? "min-h-0 flex-1" : ""}`}
+      style={{ borderColor: `color-mix(in srgb, ${OLD_ROSE} 35%, transparent)` }}
+    >
+      {editor && (
+        <div
+          className="flex flex-wrap items-center gap-1 px-2 py-1 border-b shrink-0"
+          style={{
+            borderColor: `color-mix(in srgb, ${OLD_ROSE} 25%, transparent)`,
+            backgroundColor: OLD_LACE,
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => editor.chain().focus().toggleBold().run()}
+            className={`p-1.5 rounded hover:bg-white/80 ${editor.isActive("bold") ? "bg-white" : ""}`}
+          >
+            <Bold className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => editor.chain().focus().toggleItalic().run()}
+            className={`p-1.5 rounded hover:bg-white/80 ${editor.isActive("italic") ? "bg-white" : ""}`}
+          >
+            <Italic className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => editor.chain().focus().toggleUnderline().run()}
+            className={`p-1.5 rounded hover:bg-white/80 ${editor.isActive("underline") ? "bg-white" : ""}`}
+          >
+            <UnderlineIcon className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => editor.chain().focus().toggleBulletList().run()}
+            className={`p-1.5 rounded hover:bg-white/80 ${editor.isActive("bulletList") ? "bg-white" : ""}`}
+          >
+            <List className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => editor.chain().focus().toggleOrderedList().run()}
+            className={`p-1.5 rounded hover:bg-white/80 ${editor.isActive("orderedList") ? "bg-white" : ""}`}
+          >
+            <ListOrdered className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={setLink}
+            className={`p-1.5 rounded hover:bg-white/80 ${editor.isActive("link") ? "bg-white" : ""}`}
+          >
+            <LinkIcon className="w-4 h-4" />
+          </button>
+          {!projectResearchMode ? (
+            <>
+              <span className="text-sm px-1 self-center select-none" style={{ color: OLD_ROSE }}>
+                |
+              </span>
+              <button
+                type="button"
+                onClick={onGenerate}
+                disabled={
+                  isGenerating ||
+                  isGeneratingChatVps ||
+                  !researchReady ||
+                  talentsSelected.length === 0
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium disabled:opacity-50 ${
+                  !researchReady || talentsSelected.length === 0 ? "opacity-60" : ""
+                }`}
+                style={{ backgroundColor: OLD_ROSE, color: "white" }}
+                title={
+                  researchBlockedReason ||
+                  (talentsSelected.length > 1
+                    ? `Rédiger le mail condensé (${talentsSelected.length} talents)`
+                    : "Rédiger le mail")
+                }
+              >
+                {isGenerating ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    Rédaction…
+                  </>
+                ) : (
+                  <>{subject.trim() ? "Re-rédiger" : "Rédiger"}</>
+                )}
+              </button>
+              {onGenerateChatVps ? (
+                <button
+                  type="button"
+                  onClick={onGenerateChatVps}
+                  disabled={
+                    isGeneratingChatVps ||
+                    isGenerating ||
+                    talentsSelected.length === 0
+                  }
+                  className="inline-flex max-w-[14rem] items-center gap-1.5 truncate rounded-lg border px-2.5 py-1 text-xs font-medium disabled:opacity-50"
+                  style={{ borderColor: OLD_ROSE, color: LICORICE, background: "white" }}
+                  title="Fil serveur : analyse boîte Leyna + mail talents (call si cold)"
+                >
+                  {isGeneratingChatVps ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                      <span className="truncate">
+                        {chatVpsStatus || "Fil serveur…"}
+                      </span>
+                    </>
+                  ) : (
+                    <>Fil serveur</>
+                  )}
+                </button>
+              ) : null}
+            </>
+          ) : null}
+          <button
+            type="button"
+            onClick={translateEmail}
+            disabled={isTranslating}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border-2 disabled:opacity-50 transition-colors"
+            style={{
+              borderColor: LICORICE,
+              backgroundColor: "white",
+              color: LICORICE,
+            }}
+            title={language === "fr" ? "Traduire en anglais" : "Traduire en français"}
+          >
+            {isTranslating ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                Traduction...
+              </>
+            ) : (
+              <>
+                <Languages className="w-3.5 h-3.5" />
+                {language === "fr" ? "EN" : "FR"}
+              </>
+            )}
+          </button>
+          {language === "fr" && (
+            <button
+              type="button"
+              onClick={rewriteTone}
+              disabled={isRewritingTone}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border-2 disabled:opacity-50 transition-colors"
+              style={{
+                borderColor: OLD_ROSE,
+                backgroundColor: "white",
+                color: LICORICE,
+              }}
+              title={
+                tone === "vous"
+                  ? "Réécrit tout le mail en tutoiement (tu / ton / ta…)"
+                  : "Réécrit tout le mail en vouvoiement (vous / votre…)"
+              }
+            >
+              {isRewritingTone ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  Réécriture...
+                </>
+              ) : (
+                <>
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  {tone === "vous" ? "Tutoyer" : "Vouvoyer"}
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      )}
+      {translateError && (
+        <div
+          className="px-3 py-1 text-xs border-b shrink-0"
+          style={{
+            borderColor: `color-mix(in srgb, ${OLD_ROSE} 25%, transparent)`,
+            color: "#991B1B",
+            backgroundColor: "#FEF2F2",
+          }}
+        >
+          {translateError}
+        </div>
+      )}
+      <div
+        className={`relative overflow-y-auto ${
+          fillHeight
+            ? "min-h-0 flex-1"
+            : "max-h-40 min-h-[7rem]"
+        }`}
+        onClick={() => setLastField("body")}
+      >
+        <EditorContent
+          editor={editor}
+          className={
+            fillHeight
+              ? "[&_.ProseMirror]:min-h-[14rem] [&_.ProseMirror]:max-w-none"
+              : "[&_.ProseMirror]:min-h-[7rem] [&_.ProseMirror]:max-w-none"
+          }
+        />
+      </div>
+      <div
+        className="px-3 py-1.5 border-t text-[11px] shrink-0"
+        style={{
+          borderColor: `color-mix(in srgb, ${OLD_ROSE} 25%, transparent)`,
+          color: OLD_ROSE,
+        }}
+      >
+        {words} mot{words > 1 ? "s" : ""} • {talentsSelected.length} talent
+        {talentsSelected.length > 1 ? "s" : ""} selectionne
+        {talentsSelected.length > 1 ? "s" : ""}
+      </div>
+    </div>
+  );
+
+  if (projectResearchMode) {
+    return (
+      <ProjectPremiumComposerBody
+        brandName={brandName}
+        brandResearch={brandResearch}
+        availabilityFocus={availabilityFocus}
+        onBrandResearch={onBrandResearch}
+        isResearching={isResearching}
+        onTalentResearch={onTalentResearch}
+        isResearchingTalent={isResearchingTalent}
+        talentResearch={talentResearch}
+        enableLeynaExchange={enableLeynaExchange}
+        onLeynaExchangeResearch={onLeynaExchangeResearch}
+        isResearchingLeynaExchange={isResearchingLeynaExchange}
+        leynaExchange={leynaExchange}
+        leynaExchangeChecked={leynaExchangeChecked}
+        commercialIntel={commercialIntel}
+        commercialIntelLive={commercialIntelLive}
+        commercialIntelAvailable={commercialIntelAvailable}
+        commercialIntelSourceLabel={commercialIntelSourceLabel}
+        talentsSelected={talentsSelected}
+        isGenerating={isGenerating}
+        onGenerate={onGenerate}
+        researchReady={
+          commercialIntelAvailable
+            ? Boolean(brandResearch) &&
+              (!enableTalentResearch ||
+                (Array.isArray(talentResearch) && talentResearch.length > 0)) &&
+              (Boolean(commercialIntel) || leynaExchangeChecked)
+            : researchReady
+        }
+        researchBlockedReason={
+          commercialIntelAvailable && !commercialIntel && !leynaExchangeChecked
+            ? "Lance d’abord l’analyse Commercial Intelligence"
+            : researchBlockedReason
+        }
+        subject={subject}
+        previewMode={previewMode}
+        onPreviewModeChange={setPreviewMode}
+        editor={editor}
+        fillHeight={fillHeight}
+        hasRecipients={hasRecipients}
+        recipients={recipients}
+        composeSlot={
+          <div className={`flex flex-col gap-2 ${fillHeight ? "h-full min-h-0" : ""}`}>
+            {subjectBar}
+            {varsBar}
+            {editorPane}
+          </div>
+        }
+        previewSlot={previewPane}
+      />
+    );
+  }
+
   return (
     <div className={`flex flex-col gap-2 ${fillHeight ? "h-full min-h-0" : ""}`}>
       {/* 1) Marque → 2) Créateurs → 3) Analyse créateurs → 4) Historique Leyna → 5) Rédiger */}
@@ -496,11 +943,7 @@ export default function EmailComposer({
           disabled={isResearching || isResearchingTalent || isResearchingLeynaExchange}
           className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg border transition-opacity disabled:opacity-60"
           style={{ borderColor: OLD_ROSE, color: LICORICE }}
-          title={
-            projectResearchMode
-              ? "Analyse marque orientée brief projet"
-              : "Analyse de la marque"
-          }
+          title="Analyse de la marque"
         >
           {isResearching ? (
             <>
@@ -509,11 +952,7 @@ export default function EmailComposer({
             </>
           ) : (
             <>
-              {enableTalentResearch
-                ? projectResearchMode
-                  ? "Analyser la marque (projet)"
-                  : "Analyser la marque"
-                : "Par recherche"}
+              {enableTalentResearch ? "Analyser la marque" : "Par recherche"}
             </>
           )}
         </button>
@@ -942,369 +1381,9 @@ export default function EmailComposer({
           </div>
         )}
 
-      {previewMode === "edit" && (
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <select
-            value={language}
-            onChange={(e) => onLanguageChange(e.target.value === "en" ? "en" : "fr")}
-            className="rounded-lg border px-2 py-1.5 text-xs bg-white shrink-0"
-            style={{ borderColor: OLD_ROSE, color: LICORICE }}
-            title="Langue de rédaction"
-          >
-            <option value="fr">FR</option>
-            <option value="en">EN</option>
-          </select>
-          <input
-            ref={subjectInputRef}
-            type="text"
-            value={subject}
-            onChange={(e) => onSubjectChange(e.target.value)}
-            onFocus={() => setLastField("subject")}
-            className="min-w-0 flex-1 rounded-lg border px-3 py-1.5 text-sm focus:ring-2 focus:ring-offset-0"
-            style={{ borderColor: OLD_ROSE, color: LICORICE }}
-            placeholder="Objet…"
-          />
-        </div>
-      )}
-
-      {previewMode === "edit" && (
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          <span className="text-[10px] uppercase tracking-wide shrink-0" style={{ color: OLD_ROSE }}>
-            Vars ({lastField === "subject" ? "objet" : "corps"})
-          </span>
-          {showPipelineVariables && talentInsertMode !== "instagram"
-            ? PIPELINE_VARIABLES.map((v) => (
-                <button
-                  key={v.token}
-                  type="button"
-                  onClick={() => insertVariable(v.token)}
-                  className={chipBtn}
-                  style={{
-                    borderColor: TEA_GREEN,
-                    backgroundColor: `color-mix(in srgb, ${TEA_GREEN} 35%, white)`,
-                    color: LICORICE,
-                  }}
-                  title={`${v.hint} — ${v.token}`}
-                >
-                  + {v.label}
-                </button>
-              ))
-            : null}
-          {!showPipelineVariables && talentInsertMode !== "instagram"
-            ? contactOwnerVariables.map((v) => (
-                <button
-                  key={v.token}
-                  type="button"
-                  onClick={() => insertVariable(v.token)}
-                  className={`${chipBtn} font-mono max-w-[10rem]`}
-                  style={{ borderColor: OLD_ROSE, backgroundColor: "white", color: LICORICE }}
-                  title={`${v.label} — ${v.token}`}
-                >
-                  <span className="truncate">{v.token}</span>
-                </button>
-              ))
-            : null}
-          <span className="text-[10px] uppercase tracking-wide ml-1 shrink-0" style={{ color: OLD_ROSE }}>
-            Talent
-          </span>
-          {talentTokensFromSelection.length === 0 ? (
-            <span className="text-[11px] opacity-70" style={{ color: OLD_ROSE }}>
-              (sélection à gauche)
-            </span>
-          ) : (
-            talentTokensFromSelection.map((v) => (
-              <button
-                key={v.token}
-                type="button"
-                onClick={() => {
-                  if (talentInsertMode === "instagram") {
-                    if (v.node && lastField === "body") {
-                      editor
-                        ?.chain()
-                        .focus()
-                        .insertContent([v.node, { type: "text", text: " " }])
-                        .run();
-                      return;
-                    }
-                    insertVariable(v.label);
-                    return;
-                  }
-                  insertVariable(v.token);
-                }}
-                className={`${chipBtn} max-w-[9rem]`}
-                style={{ borderColor: OLD_ROSE, backgroundColor: "white", color: LICORICE }}
-                title={v.label}
-              >
-                <span className="truncate font-mono">
-                  {talentInsertMode === "instagram" ? v.label : v.token}
-                </span>
-              </button>
-            ))
-          )}
-          {talentInsertMode !== "instagram" && (
-            <>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                value={customTalentIndex}
-                onChange={(e) => setCustomTalentIndex(e.target.value)}
-                placeholder="N°"
-                className="w-12 rounded-md border px-1.5 py-1 text-[11px] font-mono"
-                style={{ borderColor: OLD_ROSE, color: LICORICE }}
-                title="Autre n° talent"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  const n = Number.parseInt(customTalentIndex.trim(), 10);
-                  if (!Number.isFinite(n) || n < 1) return;
-                  insertVariable(`{{talent_${n}}}`);
-                }}
-                className={chipBtn}
-                style={{ borderColor: OLD_ROSE, backgroundColor: OLD_LACE, color: LICORICE }}
-              >
-                + talent_N
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
-      {previewMode === "preview" ? (
-        <div
-          className={`${fillHeight ? "min-h-0 flex-1" : "max-h-[28rem]"} overflow-y-auto rounded-xl border bg-white p-4 space-y-3`}
-          style={{ borderColor: `color-mix(in srgb, ${OLD_ROSE} 35%, transparent)` }}
-        >
-          <div>
-            <p className="text-[10px] uppercase mb-1 opacity-70" style={{ color: LICORICE }}>
-              Objet
-            </p>
-            <p className="text-sm font-semibold" style={{ color: LICORICE }}>
-              {subject || "—"}
-            </p>
-          </div>
-          <div>
-            <p className="text-[10px] uppercase mb-1 opacity-70" style={{ color: LICORICE }}>
-              Corps
-            </p>
-            <div
-              className="prose prose-sm max-w-none text-sm border-t pt-3"
-              style={{ color: LICORICE }}
-              dangerouslySetInnerHTML={{ __html: previewBody || "<p></p>" }}
-            />
-          </div>
-        </div>
-      ) : (
-        <div
-          className={`flex flex-col overflow-hidden rounded-xl border bg-white ${fillHeight ? "min-h-0 flex-1" : ""}`}
-          style={{ borderColor: `color-mix(in srgb, ${OLD_ROSE} 35%, transparent)` }}
-        >
-          {editor && (
-            <div
-              className="flex flex-wrap items-center gap-1 px-2 py-1 border-b shrink-0"
-              style={{
-                borderColor: `color-mix(in srgb, ${OLD_ROSE} 25%, transparent)`,
-                backgroundColor: OLD_LACE,
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => editor.chain().focus().toggleBold().run()}
-                className={`p-1.5 rounded hover:bg-white/80 ${editor.isActive("bold") ? "bg-white" : ""}`}
-              >
-                <Bold className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => editor.chain().focus().toggleItalic().run()}
-                className={`p-1.5 rounded hover:bg-white/80 ${editor.isActive("italic") ? "bg-white" : ""}`}
-              >
-                <Italic className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => editor.chain().focus().toggleUnderline().run()}
-                className={`p-1.5 rounded hover:bg-white/80 ${editor.isActive("underline") ? "bg-white" : ""}`}
-              >
-                <UnderlineIcon className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => editor.chain().focus().toggleBulletList().run()}
-                className={`p-1.5 rounded hover:bg-white/80 ${editor.isActive("bulletList") ? "bg-white" : ""}`}
-              >
-                <List className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => editor.chain().focus().toggleOrderedList().run()}
-                className={`p-1.5 rounded hover:bg-white/80 ${editor.isActive("orderedList") ? "bg-white" : ""}`}
-              >
-                <ListOrdered className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={setLink}
-                className={`p-1.5 rounded hover:bg-white/80 ${editor.isActive("link") ? "bg-white" : ""}`}
-              >
-                <LinkIcon className="w-4 h-4" />
-              </button>
-              <span className="text-sm px-1 self-center select-none" style={{ color: OLD_ROSE }}>
-                |
-              </span>
-              <button
-                type="button"
-                onClick={onGenerate}
-                disabled={
-                  isGenerating ||
-                  isGeneratingChatVps ||
-                  !researchReady ||
-                  talentsSelected.length === 0
-                }
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium disabled:opacity-50 ${
-                  !researchReady || talentsSelected.length === 0 ? "opacity-60" : ""
-                }`}
-                style={{ backgroundColor: OLD_ROSE, color: "white" }}
-                title={
-                  researchBlockedReason ||
-                  (talentsSelected.length > 1
-                    ? `Rédiger le mail condensé (${talentsSelected.length} talents)`
-                    : "Rédiger le mail")
-                }
-              >
-                {isGenerating ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                    Rédaction…
-                  </>
-                ) : (
-                  <>{subject.trim() ? "Re-rédiger" : "Rédiger"}</>
-                )}
-              </button>
-              {onGenerateChatVps ? (
-                <button
-                  type="button"
-                  onClick={onGenerateChatVps}
-                  disabled={
-                    isGeneratingChatVps ||
-                    isGenerating ||
-                    talentsSelected.length === 0
-                  }
-                  className="inline-flex max-w-[14rem] items-center gap-1.5 truncate rounded-lg border px-2.5 py-1 text-xs font-medium disabled:opacity-50"
-                  style={{ borderColor: OLD_ROSE, color: LICORICE, background: "white" }}
-                  title="Fil serveur : analyse boîte Leyna + mail talents (call si cold)"
-                >
-                  {isGeneratingChatVps ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-                      <span className="truncate">
-                        {chatVpsStatus || "Fil serveur…"}
-                      </span>
-                    </>
-                  ) : (
-                    <>Fil serveur</>
-                  )}
-                </button>
-              ) : null}
-              <button
-                type="button"
-                onClick={translateEmail}
-                disabled={isTranslating}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border-2 disabled:opacity-50 transition-colors"
-                style={{
-                  borderColor: LICORICE,
-                  backgroundColor: "white",
-                  color: LICORICE,
-                }}
-                title={language === "fr" ? "Traduire en anglais" : "Traduire en français"}
-              >
-                {isTranslating ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                    Traduction...
-                  </>
-                ) : (
-                  <>
-                    <Languages className="w-3.5 h-3.5" />
-                    {language === "fr" ? "EN" : "FR"}
-                  </>
-                )}
-              </button>
-              {language === "fr" && (
-                <button
-                  type="button"
-                  onClick={rewriteTone}
-                  disabled={isRewritingTone}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border-2 disabled:opacity-50 transition-colors"
-                  style={{
-                    borderColor: OLD_ROSE,
-                    backgroundColor: "white",
-                    color: LICORICE,
-                  }}
-                  title={
-                    tone === "vous"
-                      ? "Réécrit tout le mail en tutoiement (tu / ton / ta…)"
-                      : "Réécrit tout le mail en vouvoiement (vous / votre…)"
-                  }
-                >
-                  {isRewritingTone ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                      Réécriture...
-                    </>
-                  ) : (
-                    <>
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      {tone === "vous" ? "Tutoyer" : "Vouvoyer"}
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
-          )}
-          {translateError && (
-            <div
-              className="px-3 py-1 text-xs border-b shrink-0"
-              style={{
-                borderColor: `color-mix(in srgb, ${OLD_ROSE} 25%, transparent)`,
-                color: "#991B1B",
-                backgroundColor: "#FEF2F2",
-              }}
-            >
-              {translateError}
-            </div>
-          )}
-          <div
-            className={`relative overflow-y-auto ${
-              fillHeight
-                ? "min-h-0 flex-1"
-                : "max-h-40 min-h-[7rem]"
-            }`}
-            onClick={() => setLastField("body")}
-          >
-            <EditorContent
-              editor={editor}
-              className={
-                fillHeight
-                  ? "[&_.ProseMirror]:min-h-[14rem] [&_.ProseMirror]:max-w-none"
-                  : "[&_.ProseMirror]:min-h-[7rem] [&_.ProseMirror]:max-w-none"
-              }
-            />
-          </div>
-          <div
-            className="px-3 py-1.5 border-t text-[11px] shrink-0"
-            style={{
-              borderColor: `color-mix(in srgb, ${OLD_ROSE} 25%, transparent)`,
-              color: OLD_ROSE,
-            }}
-          >
-            {words} mot{words > 1 ? "s" : ""} • {talentsSelected.length} talent
-            {talentsSelected.length > 1 ? "s" : ""} selectionne
-            {talentsSelected.length > 1 ? "s" : ""}
-          </div>
-        </div>
-      )}
+      {subjectBar}
+      {varsBar}
+      {previewMode === "preview" ? previewPane : editorPane}
     </div>
   );
 }

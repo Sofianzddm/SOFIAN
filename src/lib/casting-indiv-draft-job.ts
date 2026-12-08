@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { getLeynaExchangeContext } from "@/lib/leyna-exchange-context";
 import { buildDraftPrepBrief } from "@/lib/draft-prep-brief";
@@ -256,25 +257,51 @@ async function processOneMissionItem(itemId: string): Promise<{
   if (mission.sentAt || mission.stage === "SENT") {
     return { ok: true, brandName: item.brandName };
   }
-  // Déjà un brouillon prêt (ex. autre job parallèle) → skip sans Grok.
+  // Snapshot research (réutilisable pour regen prompt sans refaire les recherches).
+  const snapExisting =
+    mission.castingResearchSnapshot &&
+    typeof mission.castingResearchSnapshot === "object"
+      ? (mission.castingResearchSnapshot as Record<string, unknown>)
+      : null;
+  const { isCurrentIndivSalesPromptVersion, INDIV_SALES_PROMPT_VERSION } =
+    await import("@/lib/indiv-sales-copy");
+  const existingPromptVersion = String(snapExisting?.promptVersion || "").trim();
+  const { isIndivDraftManuallyEdited } = await import("@/lib/indiv-sales-copy");
+  const manuallyEdited = isIndivDraftManuallyEdited(
+    snapExisting,
+    mission.draftEmailBody
+  );
+  const needsPromptRegen =
+    mission.stage === "DRAFTED_FOR_VALIDATION" &&
+    Boolean(String(mission.draftEmailSubject || "").trim()) &&
+    Boolean(String(mission.draftEmailBody || "").trim()) &&
+    Boolean(snapExisting?.brandResearch) &&
+    Boolean(snapExisting?.talentResearch) &&
+    !isCurrentIndivSalesPromptVersion(existingPromptVersion) &&
+    !manuallyEdited;
+
+  // Déjà un brouillon prêt avec prompt courant → skip sans Grok.
   if (
     mission.stage === "DRAFTED_FOR_VALIDATION" &&
     String(mission.draftEmailSubject || "").trim() &&
-    String(mission.draftEmailBody || "").trim()
+    String(mission.draftEmailBody || "").trim() &&
+    !needsPromptRegen
   ) {
     return { ok: true, brandName: item.brandName };
   }
-  // Autre item indiv déjà en cours / terminé sur la même mission → skip.
-  const sibling = await prisma.castingIndivDraftItem.findFirst({
+  // Concurrence uniquement : un autre item *en cours* sur la même mission.
+  // Ne PAS skipper sur un ancien `done` — un item peut être "done" alors que la
+  // mission est encore TO_DRAFT (faux succès / draft reset) et bloquerait à jamais.
+  const siblingRunning = await prisma.castingIndivDraftItem.findFirst({
     where: {
       missionId: item.missionId,
       id: { not: item.id },
-      status: { in: ["running", "done"] },
-      job: { status: { in: ["pending", "running", "completed"] } },
+      status: "running",
+      job: { status: { in: ["pending", "running"] } },
     },
     select: { id: true },
   });
-  if (sibling) {
+  if (siblingRunning) {
     return { ok: true, brandName: item.brandName };
   }
   if (
@@ -292,6 +319,58 @@ async function processOneMissionItem(itemId: string): Promise<{
     return { ok: false, brandName, error: "Talent manquant sur la mission" };
   }
   const talentName = `${talent.prenom || ""} ${talent.nom || ""}`.trim() || "Talent";
+
+  // Portefeuille AVANT recherches / scan — branche Joey = cold, zéro Gmail.
+  const { resolveIndivAssignedSender } = await import(
+    "@/lib/indiv-sales-copy/mission-sender-server"
+  );
+  const { isJoeySender } = await import("@/lib/outreach-mail-vps/prompt");
+  const {
+    canRunCommercialIntelAgent,
+    isFreshCommercialIntelOnMission,
+    isValidCommercialIntelSnapshot,
+  } = await import("@/lib/commercial-intelligence-agent");
+  // Propagation admin_test : créateur ADMIN du job (flag global off pendant tests).
+  const jobMeta = await prisma.castingIndivDraftJob.findUnique({
+    where: { id: item.jobId },
+    select: { userId: true },
+  });
+  const jobCreator = jobMeta?.userId
+    ? await prisma.user.findUnique({
+        where: { id: jobMeta.userId },
+        select: { role: true },
+      })
+    : null;
+  const snapAccess = String(
+    (snapExisting as { commercialIntelligenceAccess?: string } | null)
+      ?.commercialIntelligenceAccess || ""
+  );
+  const adminTest =
+    snapAccess === "admin_test" ||
+    String(jobCreator?.role || "").toUpperCase() === "ADMIN";
+  const agentAccess = canRunCommercialIntelAgent({
+    contactMissionId: mission.id,
+    role: jobCreator?.role || null,
+    adminTest,
+  });
+  const agentEnabled = agentAccess.allowed;
+  const portfolio = await resolveIndivAssignedSender({
+    contactMissionId: mission.id,
+    marqueId: mission.marqueId,
+    strictNoSilentLeynaFallback: agentEnabled,
+  });
+  if (agentEnabled && portfolio.invalidAssignment) {
+    return {
+      ok: false,
+      brandName,
+      error:
+        portfolio.invalidAssignmentReason ||
+        "Affectation commerciale incohérente — revue manuelle (pas de bascule Leyna).",
+    };
+  }
+  const fromEmail = (portfolio.fromEmail || "").trim().toLowerCase();
+  const joeyCold =
+    isJoeySender(fromEmail) || portfolio.voice === "joey";
 
   const projectBrief = {
     talentId: talent.id,
@@ -311,52 +390,73 @@ async function processOneMissionItem(itemId: string): Promise<{
     draftContext: mission.draftContext,
   };
 
-  // 1) Brand research
-  const brandRes = await internalPost<BrandResearch>("/api/casting/brand-research", {
-    brandName,
-    availabilityFocus: "FR",
-    projectBrief,
-  });
-  if (!brandRes.ok || brandRes.data.error) {
-    return {
-      ok: false,
-      brandName,
-      error:
-        brandRes.data.error ||
-        `Analyse marque impossible (HTTP ${brandRes.status})`,
+  // 1–2) Brand + talent research (réutilise snapshot si regen prompt v2)
+  let brandResearch: BrandResearch;
+  let talentResearch: TalentResearchItem[];
+  if (
+    needsPromptRegen &&
+    snapExisting?.brandResearch &&
+    Array.isArray(snapExisting.talentResearch) &&
+    (snapExisting.talentResearch as unknown[]).length > 0
+  ) {
+    const br = snapExisting.brandResearch as Record<string, unknown>;
+    brandResearch = {
+      recentCampaigns: String(br.recentCampaigns || ""),
+      newProducts: String(br.newProducts || ""),
+      availabilityFrEu: String(br.availabilityFrEu || ""),
+      brandPositioning: String(br.brandPositioning || ""),
+      influenceStrategy: String(br.influenceStrategy || ""),
     };
-  }
-  const brandResearch = {
-    recentCampaigns: String(brandRes.data.recentCampaigns || ""),
-    newProducts: String(brandRes.data.newProducts || ""),
-    availabilityFrEu: String(brandRes.data.availabilityFrEu || ""),
-    brandPositioning: String(brandRes.data.brandPositioning || ""),
-    influenceStrategy: String(brandRes.data.influenceStrategy || ""),
-  };
+    talentResearch = snapExisting.talentResearch as TalentResearchItem[];
+  } else {
+    const brandRes = await internalPost<BrandResearch>(
+      "/api/casting/brand-research",
+      {
+        brandName,
+        availabilityFocus: "FR",
+        projectBrief,
+      }
+    );
+    if (!brandRes.ok || brandRes.data.error) {
+      return {
+        ok: false,
+        brandName,
+        error:
+          brandRes.data.error ||
+          `Analyse marque impossible (HTTP ${brandRes.status})`,
+      };
+    }
+    brandResearch = {
+      recentCampaigns: String(brandRes.data.recentCampaigns || ""),
+      newProducts: String(brandRes.data.newProducts || ""),
+      availabilityFrEu: String(brandRes.data.availabilityFrEu || ""),
+      brandPositioning: String(brandRes.data.brandPositioning || ""),
+      influenceStrategy: String(brandRes.data.influenceStrategy || ""),
+    };
 
-  // 2) Talent research
-  const talentRes = await internalPost<{
-    talents?: TalentResearchItem[];
-    error?: string;
-  }>("/api/casting/talent-research", {
-    brandName,
-    talentIds: [talent.id],
-    projectBrief,
-  });
-  if (!talentRes.ok || talentRes.data.error) {
-    return {
-      ok: false,
+    const talentRes = await internalPost<{
+      talents?: TalentResearchItem[];
+      error?: string;
+    }>("/api/casting/talent-research", {
       brandName,
-      error:
-        talentRes.data.error ||
-        `Analyse talent impossible (HTTP ${talentRes.status})`,
-    };
-  }
-  const talentResearch = Array.isArray(talentRes.data.talents)
-    ? talentRes.data.talents
-    : [];
-  if (talentResearch.length === 0) {
-    return { ok: false, brandName, error: "Analyse talent vide" };
+      talentIds: [talent.id],
+      projectBrief,
+    });
+    if (!talentRes.ok || talentRes.data.error) {
+      return {
+        ok: false,
+        brandName,
+        error:
+          talentRes.data.error ||
+          `Analyse talent impossible (HTTP ${talentRes.status})`,
+      };
+    }
+    talentResearch = Array.isArray(talentRes.data.talents)
+      ? talentRes.data.talents
+      : [];
+    if (talentResearch.length === 0) {
+      return { ok: false, brandName, error: "Analyse talent vide" };
+    }
   }
 
   // Contacts mission
@@ -381,20 +481,13 @@ async function processOneMissionItem(itemId: string): Promise<{
 
   let recipientEmails = contacts.map((c) => c.email);
 
-  // Portefeuille Joey → pas de scan boîte Leyna : intro BD + pitch talent.
-  const { resolvePortfolioSender } = await import(
-    "@/lib/marque-portfolio-server"
-  );
-  const { isJoeySender } = await import("@/lib/outreach-mail-vps/prompt");
-  const portfolio = await resolvePortfolioSender(mission.marqueId);
-  const fromEmail = (portfolio.fromEmail || "").trim().toLowerCase();
-  const joeyCold = isJoeySender(fromEmail);
-
   const emptyLeyna: Awaited<ReturnType<typeof getLeynaExchangeContext>> = {
     hasExchange: false,
     hasSentNoReplyOnly: false,
     tone: null,
-    bannerLabel: "Compte Joey — pas de scan Leyna",
+    bannerLabel: joeyCold
+      ? "Compte Joey — cold prospecting · pas de scan Gmail"
+      : "Commercial Intelligence Agent — pas de pré-scan Leyna/Grok",
     alerts: [],
     promptBlockFr: "",
     promptBlockEn: "",
@@ -403,35 +496,319 @@ async function processOneMissionItem(itemId: string): Promise<{
     contacts: [],
   };
 
-  const leyna: Awaited<ReturnType<typeof getLeynaExchangeContext>> = joeyCold
-    ? emptyLeyna
-    : await getLeynaExchangeContext({
-        recipientEmails,
-        brandName,
-        agencyName: null,
-        talentNames: [talentName],
-      });
+  /**
+   * Agent path (flag) : remplace getLeynaExchangeContext + Contabo/Grok.
+   * Legacy path : inchangé (scan Leyna + commercial history Contabo).
+   */
+  let leyna: Awaited<ReturnType<typeof getLeynaExchangeContext>> = emptyLeyna;
+  let commercialHistorySnap: Record<string, unknown> | null = null;
+  let commercialIntelligenceSnap: Record<string, unknown> | null = null;
+  let agentPromptVersion: string | null = null;
 
-  if (!joeyCold && recipientEmails.length === 0) {
-    recipientEmails = Array.from(
-      new Set(
-        (leyna.contacts || [])
-          .map((c) => String(c.email || "").trim())
-          .filter((e) => e.includes("@"))
-      )
-    );
-  }
-  if (!joeyCold && leyna.scanStatus === "failed") {
-    const detail = String(
-      (leyna as { scanError?: string | null }).scanError || ""
-    ).trim();
-    return {
-      ok: false,
+  if (joeyCold) {
+    // Zéro Gmail / zéro agent.
+  } else if (agentEnabled) {
+    if (!mission.marqueId) {
+      return {
+        ok: false,
+        brandName,
+        error:
+          "marqueId manquant — Commercial Intelligence Agent impossible (revue manuelle).",
+      };
+    }
+    try {
+      const {
+        runCommercialIntelligenceAgent,
+        commercialIntelToIndivHistory,
+        snapshotCommercialIntelligence,
+        INDIV_SALES_AGENT_PROMPT_VERSION,
+        persistCommercialIntelOnMission,
+      } = await import("@/lib/commercial-intelligence-agent");
+      agentPromptVersion = INDIV_SALES_AGENT_PROMPT_VERSION;
+
+      const reuseExisting =
+        isFreshCommercialIntelOnMission(snapExisting) &&
+        isValidCommercialIntelSnapshot(snapExisting?.commercialIntelligence);
+
+      if (reuseExisting) {
+        commercialIntelligenceSnap = snapExisting!
+          .commercialIntelligence as Record<string, unknown>;
+        const ctx = commercialIntelligenceSnap.context as {
+          decision?: string;
+          decisionReason?: string;
+          scanStatus?: string;
+          contacts?: Array<{ email?: string | null }>;
+        };
+        const glo = commercialIntelligenceSnap.global as {
+          decision?: string;
+          scanStatus?: string;
+          lastInboundAt?: string | null;
+          contacts?: Array<{ email?: string | null }>;
+        };
+        const decision = String(ctx?.decision || glo?.decision || "").toUpperCase();
+        const scanStatus = String(ctx?.scanStatus || glo?.scanStatus || "ok");
+        commercialHistorySnap = {
+          analyzedAt: String(
+            snapExisting?.commercialIntelligenceSavedAt ||
+              new Date().toISOString()
+          ),
+          fromCache: true,
+          source: "commercial-intel-agent-mission-reuse",
+          scanStatus,
+          synthesis: commercialIntelligenceSnap,
+          exchangeRefs: {},
+        };
+        leyna = {
+          ...emptyLeyna,
+          hasExchange:
+            Boolean(glo?.lastInboundAt) ||
+            (glo?.contacts || []).length > 0 ||
+            (ctx?.contacts || []).length > 0,
+          bannerLabel: `Commercial Intelligence · ${decision} (réutilisé)`,
+          scanStatus:
+            scanStatus === "failed"
+              ? "failed"
+              : scanStatus === "empty"
+                ? "empty"
+                : "ok",
+          fetchedAt: new Date().toISOString(),
+        };
+        {
+          const {
+            resolveCommercialSendGatesFromSnapshot,
+            assertCanDraftCommercial,
+          } = await import("@/lib/commercial-intelligence-agent/send-gates");
+          const gates = resolveCommercialSendGatesFromSnapshot({
+            commercialIntelligence: commercialIntelligenceSnap,
+            indivPipeline: true,
+          });
+          // canDraft est la source de vérité (opt-out contact ≠ block marque).
+          const draftOk = assertCanDraftCommercial(gates);
+          if (!draftOk.ok) {
+            return {
+              ok: false,
+              brandName,
+              error:
+                draftOk.error ||
+                String(commercialIntelligenceSnap.suspendReason || "") ||
+                (decision === "BLOCK"
+                  ? String(ctx?.decisionReason || "") ||
+                    "Décision BLOCK — rédaction annulée."
+                  : "Rédaction bloquée par la politique commerciale."),
+            };
+          }
+        }
+        if (decision === "MANUAL_REVIEW" && scanStatus === "failed") {
+          return {
+            ok: false,
+            brandName,
+            error:
+              String(ctx?.decisionReason || "") ||
+              "Analyse Gmail en échec — ne pas traiter en cold (revue manuelle).",
+          };
+        }
+        if (recipientEmails.length === 0) {
+          recipientEmails = Array.from(
+            new Set(
+              [...(ctx?.contacts || []), ...(glo?.contacts || [])]
+                .map((c) => String(c.email || "").trim().toLowerCase())
+                .filter((e) => e.includes("@"))
+            )
+          );
+        }
+      } else {
+        let lastProgressWrite = 0;
+        const intel = await runCommercialIntelligenceAgent({
+          marqueId: mission.marqueId,
+          brandName,
+          talentId: talent.id,
+          talentName,
+          recipientEmails,
+          contactMissionId: mission.id,
+          onProgress: async (p) => {
+            const now = Date.now();
+            if (now - lastProgressWrite < 800) return;
+            lastProgressWrite = now;
+            try {
+              await prisma.castingIndivDraftJob.update({
+                where: { id: item.jobId },
+                data: {
+                  currentBrandName: brandName,
+                  error: JSON.stringify({
+                    kind: "commercial_intel_progress",
+                    at: new Date().toISOString(),
+                    brandName,
+                    step: p.step,
+                    label: p.label,
+                    detail: p.detail ?? null,
+                    progressTail: [p],
+                  }),
+                },
+              });
+            } catch {
+              /* non-bloquant */
+            }
+          },
+        });
+        commercialIntelligenceSnap = snapshotCommercialIntelligence(intel, {
+          missionRecipientEmails: recipientEmails,
+        }) as Record<string, unknown>;
+        try {
+          await persistCommercialIntelOnMission({
+            contactMissionId: mission.id,
+            snapshot: commercialIntelligenceSnap,
+            accessReason: agentAccess.reason,
+          });
+        } catch {
+          /* snapshot final encore écrit plus bas */
+        }
+        const hist = commercialIntelToIndivHistory(intel);
+        commercialHistorySnap = {
+          analyzedAt: hist.analyzedAt,
+          fromCache: hist.fromCache,
+          source: hist.source,
+          scanStatus: hist.scanStatus,
+          synthesis: hist.synthesis,
+          exchangeRefs: hist.exchangeRefs,
+        };
+        leyna = {
+          ...emptyLeyna,
+          hasExchange:
+            Boolean(intel.global.lastInboundAt) ||
+            intel.global.contacts.length > 0,
+          bannerLabel: `Commercial Intelligence · ${intel.context.decision}`,
+          scanStatus:
+            intel.context.scanStatus === "failed" ||
+            intel.global.scanStatus === "failed"
+              ? "failed"
+              : intel.context.scanStatus === "empty" &&
+                  intel.global.scanStatus === "empty"
+                ? "empty"
+                : "ok",
+          fetchedAt: new Date().toISOString(),
+        };
+        {
+          const {
+            resolveCommercialSendGatesFromSnapshot,
+            assertCanDraftCommercial,
+          } = await import("@/lib/commercial-intelligence-agent/send-gates");
+          const gates = resolveCommercialSendGatesFromSnapshot({
+            commercialIntelligence: commercialIntelligenceSnap,
+            indivPipeline: true,
+          });
+          const draftOk = assertCanDraftCommercial(gates);
+          if (!draftOk.ok) {
+            return {
+              ok: false,
+              brandName,
+              error:
+                draftOk.error ||
+                intel.suspendReason ||
+                intel.context.decisionReason ||
+                "Rédaction bloquée par la politique commerciale.",
+            };
+          }
+        }
+        if (
+          intel.context.decision === "MANUAL_REVIEW" &&
+          (intel.context.scanStatus === "failed" ||
+            intel.global.scanStatus === "failed")
+        ) {
+          return {
+            ok: false,
+            brandName,
+            error:
+              intel.context.decisionReason ||
+              "Analyse Gmail en échec — ne pas traiter en cold (revue manuelle).",
+          };
+        }
+        if (recipientEmails.length === 0) {
+          recipientEmails = Array.from(
+            new Set(
+              [...intel.context.contacts, ...intel.global.contacts]
+                .map((c) => String(c.email || "").trim().toLowerCase())
+                .filter((e) => e.includes("@"))
+            )
+          );
+        }
+      }
+    } catch (e) {
+      return {
+        ok: false,
+        brandName,
+        error: `Commercial Intelligence Agent: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+      };
+    }
+  } else {
+    // Legacy : scan Leyna + synthèse Contabo/API.
+    leyna = await getLeynaExchangeContext({
+      recipientEmails,
       brandName,
-      error: detail
-        ? `Scan Leyna échoué — pas de rédaction cold (${detail})`
-        : "Scan Leyna échoué — pas de rédaction cold.",
-    };
+      agencyName: null,
+      talentNames: [talentName],
+      skipOpsSynthesis: true,
+    });
+
+    if (recipientEmails.length === 0) {
+      recipientEmails = Array.from(
+        new Set(
+          (leyna.contacts || [])
+            .map((c) => String(c.email || "").trim())
+            .filter((e) => e.includes("@"))
+        )
+      );
+    }
+    if (leyna.scanStatus === "failed") {
+      const detail = String(
+        (leyna as { scanError?: string | null }).scanError || ""
+      ).trim();
+      return {
+        ok: false,
+        brandName,
+        error: detail
+          ? `Scan Leyna échoué — historique non vérifié (${detail})`
+          : "Scan Leyna échoué — historique non vérifié.",
+      };
+    }
+
+    try {
+      const { getOrRefreshIndivCommercialHistory } = await import(
+        "@/lib/indiv-sales-copy/commercial-history-server"
+      );
+      const hist = await getOrRefreshIndivCommercialHistory({
+        marqueId: mission.marqueId,
+        brandName,
+        talentName,
+        recipientEmails,
+        preloadedCtx: leyna,
+        preferChatGptWeb: true,
+        vpsPollTimeoutMs: 480_000,
+      });
+      commercialHistorySnap = {
+        analyzedAt: hist.analyzedAt,
+        fromCache: hist.fromCache,
+        source: hist.source,
+        scanStatus: hist.scanStatus,
+        synthesis: hist.synthesis,
+        exchangeRefs: hist.exchangeRefs,
+      };
+      if (hist.synthesis.suspendProspecting) {
+        return {
+          ok: false,
+          brandName,
+          error:
+            hist.synthesis.suspendReason ||
+            "Prospection suspendue — restriction / opt-out historique commercial.",
+        };
+      }
+    } catch (e) {
+      console.warn(
+        "[indiv-draft-job] commercial history soft-fail:",
+        e instanceof Error ? e.message : e
+      );
+    }
   }
 
   const niches = Array.isArray(talent.niches)
@@ -501,6 +878,25 @@ async function processOneMissionItem(itemId: string): Promise<{
     body?: string;
     error?: string;
     code?: string;
+    needsManualReview?: boolean;
+    promptVersion?: string;
+    issues?: string[];
+    senderVoice?: string;
+    fromEmail?: string;
+    ownerFirstname?: string;
+    historyTier?: string;
+    generatedBodyHash?: string;
+    writingProvider?: string;
+    decision?: string;
+    angleUsed?: string;
+    writingQc?: unknown;
+    writingMetrics?: unknown;
+    recipientDrafts?: Array<Record<string, unknown>>;
+    activeRecipientEmail?: string;
+    writingDebug?: unknown;
+    commercialOpportunityChosen?: string;
+    commercialOpportunityReason?: string;
+    commercialOpportunityFacts?: unknown[];
   }>("/api/casting/generate-email", {
     language: genLanguage,
     market: "FR",
@@ -519,6 +915,14 @@ async function processOneMissionItem(itemId: string): Promise<{
       },
     ],
     recipientEmails,
+    recipientContacts: contacts.map((c) => ({
+      email: c.email,
+      firstname: c.firstname,
+      lastname: c.lastname,
+      name: [c.firstname, c.lastname].filter(Boolean).join(" ") || null,
+    })),
+    contactMissionId: mission.id,
+    marqueId: mission.marqueId || undefined,
     fromEmail: fromEmail || undefined,
     requireLeynaScan: !joeyCold,
     skipLeynaScan: joeyCold || undefined,
@@ -528,9 +932,30 @@ async function processOneMissionItem(itemId: string): Promise<{
     missionStage: mission.stage,
     projectBrief,
     negotiationReviewAcknowledged: false,
+    // Workers : adminTest autorisé côté serveur (même règle que CI)
+    adminTest: adminTest || undefined,
   });
 
-  if (!genRes.ok) {
+  const subject = String(genRes.data.subject || "").trim();
+  const body = String(genRes.data.body || "").trim();
+  const qcManualReview =
+    genRes.data.code === "INDIV_QUALITY_REJECT" ||
+    genRes.data.needsManualReview === true;
+
+  // 200 + needsManualReview OU 422 avec body → on sauve ; sinon échec dur.
+  if (!subject || !body) {
+    if (!genRes.ok) {
+      return {
+        ok: false,
+        brandName,
+        error:
+          genRes.data.error ||
+          `Rédaction impossible (HTTP ${genRes.status}${
+            genRes.data.code ? ` · ${genRes.data.code}` : ""
+          })`,
+      };
+    }
+  } else if (!genRes.ok && !qcManualReview) {
     return {
       ok: false,
       brandName,
@@ -542,8 +967,6 @@ async function processOneMissionItem(itemId: string): Promise<{
     };
   }
 
-  const subject = String(genRes.data.subject || "").trim();
-  const body = String(genRes.data.body || "").trim();
   if (!subject || !body) {
     return { ok: false, brandName, error: "Brouillon vide" };
   }
@@ -553,32 +976,170 @@ async function processOneMissionItem(itemId: string): Promise<{
     brandResearch,
     talentResearch,
     leynaExchange: leyna,
+    commercialHistory: commercialHistorySnap,
+    commercialIntelligence: commercialIntelligenceSnap,
+    commercialIntelligenceSavedAt: new Date().toISOString(),
+    commercialIntelligenceSource: commercialIntelligenceSnap
+      ? "commercial-intel-agent"
+      : null,
+    commercialIntelligenceAccess: agentAccess?.reason || null,
+    pipeline: "indiv",
+    indivPipeline: true,
+    promptVersion:
+      String(genRes.data.promptVersion || "").trim() ||
+      agentPromptVersion ||
+      INDIV_SALES_PROMPT_VERSION,
+    writingProvider:
+      String(genRes.data.writingProvider || "").trim() || "grok",
+    writingDecision:
+      typeof genRes.data.decision === "string" ? genRes.data.decision : null,
+    writingAngleUsed:
+      typeof genRes.data.angleUsed === "string" ? genRes.data.angleUsed : null,
+    commercialOpportunityChosen:
+      typeof genRes.data.commercialOpportunityChosen === "string"
+        ? genRes.data.commercialOpportunityChosen
+        : null,
+    commercialOpportunityReason:
+      typeof genRes.data.commercialOpportunityReason === "string"
+        ? genRes.data.commercialOpportunityReason
+        : null,
+    commercialOpportunityFacts: Array.isArray(
+      genRes.data.commercialOpportunityFacts
+    )
+      ? genRes.data.commercialOpportunityFacts
+      : null,
+    writingQc: genRes.data.writingQc || null,
+    writingMetrics: genRes.data.writingMetrics || null,
+    recipientDrafts: Array.isArray(genRes.data.recipientDrafts)
+      ? genRes.data.recipientDrafts
+      : null,
+    activeRecipientEmail:
+      typeof genRes.data.activeRecipientEmail === "string"
+        ? genRes.data.activeRecipientEmail
+        : null,
+    writingDebug: genRes.data.writingDebug || null,
+    senderVoice:
+      genRes.data.senderVoice || portfolio.voice || (joeyCold ? "joey" : "leyna"),
+    fromEmail: genRes.data.fromEmail || fromEmail || null,
+    ownerFirstname:
+      genRes.data.ownerFirstname || portfolio.ownerFirstname || null,
+    historyTier: genRes.data.historyTier || null,
+    generatedBodyHash:
+      String(genRes.data.generatedBodyHash || "").trim() || null,
+    needsManualReview: qcManualReview === true,
+    manualReviewAcknowledged: false,
+    draftManuallyEdited: false,
+    qualityIssues: qcManualReview ? genRes.data.issues || [] : undefined,
     savedAt: new Date().toISOString(),
-    // Succès → efface l’éventuel motif d’échec précédent.
-    draftFailure: null,
+    // Succès → efface l’éventuel motif d’échec précédent (sauf revue QC).
+    draftFailure: qcManualReview
+      ? `REVUE QC INDIV — ${Array.isArray(genRes.data.issues) ? genRes.data.issues.join(", ") : "qualité"}`
+      : null,
   };
+
+  // ADAPT + pression élevée : brouillon OK, pas « Prêt à envoyer » sans validation humaine.
+  let nextStage: "DRAFTED_FOR_VALIDATION" | "TO_DRAFT" =
+    "DRAFTED_FOR_VALIDATION";
+  try {
+    const {
+      resolveCommercialSendGatesFromSnapshot,
+      assertCanSendCommercial,
+    } = await import("@/lib/commercial-intelligence-agent/send-gates");
+    const gates = resolveCommercialSendGatesFromSnapshot(
+      castingResearchSnapshot as Record<string, unknown>
+    );
+    const sendOk = assertCanSendCommercial(gates);
+    if (!sendOk.ok) {
+      nextStage = "TO_DRAFT";
+      (castingResearchSnapshot as Record<string, unknown>).commercialSendHold = {
+        at: new Date().toISOString(),
+        reason:
+          sendOk.error ||
+          "Validation humaine commerciale requise avant « Prêt à envoyer ».",
+        requiresHumanApproval: sendOk.requiresHumanApproval === true,
+        blockingReasons: sendOk.blockingReasons || gates.blockingReasons,
+        cooldownUntil: sendOk.cooldownUntil ?? gates.cooldownUntil,
+      };
+    }
+  } catch {
+    /* soft — défaut DRAFTED_FOR_VALIDATION si gates indisponibles */
+  }
 
   await prisma.contactMission.update({
     where: { id: mission.id },
     data: {
-      stage: "DRAFTED_FOR_VALIDATION",
+      stage: nextStage,
       status: "EMAIL_DRAFTED",
       draftEmailSubject: subject,
       draftEmailBody: body,
       draftLanguage: genLanguage,
-      castingResearchSnapshot,
+      castingResearchSnapshot:
+        castingResearchSnapshot as unknown as Prisma.InputJsonValue,
+      // QC KO → pas de planif tant que revue manuelle
+      scheduledSendAt: null,
       ...(contacts.length > 0
         ? {
-            clientContacts: contacts.map((c) => ({
-              firstname: c.firstname,
-              lastname: c.lastname,
-              email: c.email,
-              role: c.role,
-            })),
+            clientContacts: contacts.map((c) => {
+              const em = String(c.email || "").trim().toLowerCase();
+              const rd = Array.isArray(genRes.data.recipientDrafts)
+                ? genRes.data.recipientDrafts.find(
+                    (d) =>
+                      String((d as { email?: string }).email || "")
+                        .trim()
+                        .toLowerCase() === em
+                  )
+                : null;
+              return {
+                firstname: c.firstname,
+                lastname: c.lastname,
+                email: c.email,
+                role: c.role,
+                draftSubject:
+                  rd && typeof (rd as { subject?: string }).subject === "string"
+                    ? (rd as { subject: string }).subject
+                    : null,
+                draftBodyHtml:
+                  rd &&
+                  typeof (rd as { bodyHtml?: string }).bodyHtml === "string"
+                    ? (rd as { bodyHtml: string }).bodyHtml
+                    : null,
+                draftDecision:
+                  rd &&
+                  typeof (rd as { decision?: string }).decision === "string"
+                    ? (rd as { decision: string }).decision
+                    : null,
+                canSendCandidate: Boolean(
+                  (rd as { canSendCandidate?: boolean } | null)?.canSendCandidate
+                ),
+                needsManualReview: Boolean(
+                  (rd as { needsManualReview?: boolean } | null)
+                    ?.needsManualReview
+                ),
+              };
+            }),
           }
         : {}),
     },
   });
+
+  try {
+    const { upsertIndivProspectingMetric } = await import(
+      "@/lib/indiv-sales-copy"
+    );
+    await upsertIndivProspectingMetric({
+      missionId: mission.id,
+      promptVersion: String(castingResearchSnapshot.promptVersion),
+      senderEmail: fromEmail || null,
+      senderVoice: String(castingResearchSnapshot.senderVoice || ""),
+      talentId: talent.id,
+      talentName,
+      marqueId: mission.marqueId,
+      brandName,
+      draftedAt: new Date(),
+    });
+  } catch {
+    /* soft */
+  }
 
   // Brouillon prêt mais ≤ 1 contact emailable CRM → file Enrichissement auto
   const { MIN_EMAILABLE_CONTACTS_TO_RESOLVE, autoMarkAwaitingContactsIfEmpty } =
@@ -737,7 +1298,11 @@ export async function processIndivDraftJobTick(
         });
         await prisma.castingIndivDraftJob.update({
           where: { id: jobId },
-          data: { completed: { increment: 1 } },
+          data: {
+            completed: { increment: 1 },
+            // Efface le payload de progression live
+            error: null,
+          },
         });
       } else {
         const errMsg = result.error || "Échec";

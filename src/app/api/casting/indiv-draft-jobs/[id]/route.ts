@@ -62,6 +62,37 @@ export async function GET(
       }
     }
 
+    let commercialIntelLive: {
+      brandName?: string;
+      step?: string;
+      label?: string;
+      detail?: string | null;
+      at?: string;
+    } | null = null;
+    if (job.status === "running" && job.error) {
+      try {
+        const parsed = JSON.parse(job.error) as {
+          kind?: string;
+          brandName?: string;
+          step?: string;
+          label?: string;
+          detail?: string | null;
+          at?: string;
+        };
+        if (parsed?.kind === "commercial_intel_progress") {
+          commercialIntelLive = {
+            brandName: parsed.brandName,
+            step: parsed.step,
+            label: parsed.label,
+            detail: parsed.detail ?? null,
+            at: parsed.at,
+          };
+        }
+      } catch {
+        /* error texte classique */
+      }
+    }
+
     return NextResponse.json({
       id: job.id,
       status: job.status,
@@ -71,6 +102,7 @@ export async function GET(
       failed: job.failed,
       currentBrandName: job.currentBrandName,
       cancelRequested: job.cancelRequested,
+      commercialIntelLive,
       items: job.items.map((it) => {
         const draft = draftsByMission.get(it.missionId);
         return {

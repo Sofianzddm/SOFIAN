@@ -7,8 +7,8 @@ import { todayParisYmd } from "@/lib/user-activity-constants";
 
 /**
  * POST /api/bureau/chatgpt/morning-plan
- * Custom GPT Actions — génère / régénère le planning du jour.
- * Body optionnel: { "day": "YYYY-MM-DD", "force": true }
+ * Génère le planning du jour à partir du Bureau + notes conversation.
+ * Body: { day?, force?, conversationNotes? }
  */
 export async function POST(request: NextRequest) {
   const auth = requireBureauChatgptToken(request);
@@ -26,12 +26,19 @@ export async function POST(request: NextRequest) {
       ? body.day
       : todayParisYmd();
   const force = body.force !== false;
+  const conversationNotes =
+    typeof body.conversationNotes === "string"
+      ? body.conversationNotes
+      : typeof body.notes === "string"
+        ? body.notes
+        : null;
 
   try {
     const result = await generateAndStoreDailyPlan({
       dayYmd: day,
       source: "chatgpt",
       force,
+      conversationNotes,
     });
 
     return NextResponse.json({
@@ -39,16 +46,21 @@ export async function POST(request: NextRequest) {
       usedAi: result.usedAi,
       dayYmd: result.plan.dayYmd,
       summary: result.plan.summary,
+      strategyOutlook: result.strategyOutlook,
+      delegations: result.delegations,
       model: result.plan.model,
       generatedAt: result.plan.generatedAt.toISOString(),
       items: result.plan.items.map((it, i) => ({
         rank: i + 1,
         title: it.title,
         why: it.why,
+        mode: it.mode,
+        assigneeHint: it.assigneeHint,
+        ventureHint: it.ventureHint,
         done: Boolean(it.doneAt),
         actionId: it.actionId,
       })),
-      tip: "Présente ce planning clairement à Sofian, puis propose d’ajuster selon son énergie du jour.",
+      tip: "Présente 1) les DO Sofian 2) les DELEGATE avec le nom 3) strategyOutlook. Propose d’ajuster selon l’énergie du jour.",
     });
   } catch (e) {
     console.error("[api.bureau.chatgpt.morning-plan]", e);

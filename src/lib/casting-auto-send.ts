@@ -46,6 +46,13 @@ import { isBelgianPays } from "@/lib/pays";
 import { enrollIfMissingAfterPipelineSend } from "@/lib/outreach-bridge";
 import { scrubIdentityLabels } from "@/lib/identity-label-ban";
 import {
+  isSalesWritingAgentMission,
+  resolveSwaRecipientDrafts,
+  assertSwaRecipientDraftSendable,
+  resolveSwaTemplateVars,
+  evaluateSwaMissionSendReadiness,
+} from "@/lib/sales-writing-agent/recipient-drafts";
+import {
   filterEmailsBySendGuard,
   resolveMissionSendLine,
   evaluateIndivBrandSendGuard,
@@ -90,6 +97,12 @@ export type CastingContact = {
   role?: string;
   /** Marché CRM — FR et BE ne doivent pas se mélanger à l’envoi. */
   market?: "FR" | "BENELUX";
+  /** Miroir SWA multi-draft (INDIV). */
+  draftSubject?: string | null;
+  draftBodyHtml?: string | null;
+  draftDecision?: string | null;
+  canSendCandidate?: boolean;
+  needsManualReview?: boolean;
 };
 
 type SentMessageRecord = {
@@ -212,6 +225,14 @@ export function parseCastingContacts(raw: unknown): CastingContact[] {
         lastname: String(c?.lastname || "").trim(),
         email: String(c?.email || "").trim().toLowerCase(),
         role: String(c?.role || "").trim(),
+        draftSubject:
+          typeof c?.draftSubject === "string" ? c.draftSubject : null,
+        draftBodyHtml:
+          typeof c?.draftBodyHtml === "string" ? c.draftBodyHtml : null,
+        draftDecision:
+          typeof c?.draftDecision === "string" ? c.draftDecision : null,
+        canSendCandidate: c?.canSendCandidate === true,
+        needsManualReview: Boolean(c?.needsManualReview),
         ...(market ? { market } : {}),
       };
     })
@@ -222,6 +243,98 @@ export function parseCastingContacts(raw: unknown): CastingContact[] {
         isValidEmail(c.email) &&
         !isInternalGlowUpEmail(c.email)
     );
+}
+
+/**
+ * Contenu à envoyer pour un contact.
+ * SWA INDIV → recipientDraft individuel uniquement (jamais le body mission partagé).
+ * Legacy → subject/body mission + variables.
+ */
+export function resolveCastingMailContentForContact(args: {
+  snap: unknown;
+  clientContacts?: unknown;
+  contact: CastingContact;
+  legacySubject: string;
+  legacyBodyHtml: string;
+  targetBrand: string;
+  ownerFirstname: string;
+}): {
+  ok: true;
+  subject: string;
+  bodyHtml: string;
+  source: "swa" | "legacy";
+} | {
+  ok: false;
+  code: string;
+  error: string;
+  source: "swa" | "legacy";
+} {
+  const email = String(args.contact.email || "").trim().toLowerCase();
+
+  // Brouillon figé à la planification (envoi séparé Rédiger) — prime sur SWA/legacy.
+  const snapObj =
+    args.snap && typeof args.snap === "object" && !Array.isArray(args.snap)
+      ? (args.snap as Record<string, unknown>)
+      : null;
+  const pendingDrafts =
+    snapObj?.pendingSendDrafts &&
+    typeof snapObj.pendingSendDrafts === "object" &&
+    !Array.isArray(snapObj.pendingSendDrafts)
+      ? (snapObj.pendingSendDrafts as Record<string, unknown>)
+      : null;
+  const pendingHit =
+    pendingDrafts && email
+      ? (pendingDrafts[email] as
+          | { subject?: string; bodyHtml?: string }
+          | undefined)
+      : null;
+  const pendingSubject = String(pendingHit?.subject || "").trim();
+  const pendingBody = String(pendingHit?.bodyHtml || "").trim();
+  if (pendingSubject && pendingBody) {
+    return {
+      ok: true,
+      source: "legacy",
+      subject: pendingSubject,
+      bodyHtml: pendingBody,
+    };
+  }
+
+  if (isSalesWritingAgentMission(args.snap)) {
+    const drafts = resolveSwaRecipientDrafts({
+      snap: args.snap,
+      clientContacts: args.clientContacts,
+    });
+    const draft = drafts.find((d) => d.email === email) || null;
+    const check = assertSwaRecipientDraftSendable(draft, email);
+    if (!check.ok) {
+      return {
+        ok: false,
+        code: check.code,
+        error: check.error,
+        source: "swa",
+      };
+    }
+    const subject = resolveSwaTemplateVars(check.subject, {
+      company: args.targetBrand,
+      firstname: args.contact.firstname || "",
+      lastname: args.contact.lastname || "",
+      ownerFirstname: args.ownerFirstname,
+    });
+    const bodyHtml = resolveSwaTemplateVars(check.bodyHtml, {
+      company: args.targetBrand,
+      firstname: args.contact.firstname || "",
+      lastname: args.contact.lastname || "",
+      ownerFirstname: args.ownerFirstname,
+    });
+    return { ok: true, subject, bodyHtml, source: "swa" };
+  }
+
+  return {
+    ok: true,
+    source: "legacy",
+    subject: args.legacySubject,
+    bodyHtml: args.legacyBodyHtml,
+  };
 }
 
 /** Talent belge → marché BENELUX (L’Oréal/Nyx autorisés) ; sinon FR. */
@@ -314,6 +427,7 @@ export async function preflightCastingSend(
     draftEmailSubject: string | null;
     draftEmailBody: string | null;
     clientContacts: unknown;
+    castingResearchSnapshot?: unknown;
     sentMessageIds?: unknown;
     talentId?: string | null;
     creatorName?: string | null;
@@ -323,10 +437,103 @@ export async function preflightCastingSend(
   },
   options: { force?: boolean } = {}
 ): Promise<ScheduleSendPreflight> {
+  const snap = mission.castingResearchSnapshot;
+  const swaMode = isSalesWritingAgentMission(snap);
+  if (swaMode) {
+    const readiness = evaluateSwaMissionSendReadiness({
+      snap,
+      clientContacts: mission.clientContacts,
+    });
+    if (!readiness.canShowReadyToSend) {
+      return {
+        ok: false,
+        error:
+          readiness.blockingReasons[0] ||
+          "Brouillons SWA non envoyables (QC / validation).",
+      };
+    }
+    const contacts = parseCastingContacts(mission.clientContacts);
+    if (contacts.length === 0) {
+      return { ok: false, error: "Aucun destinataire email sur la mission." };
+    }
+    for (const c of contacts) {
+      const resolved = resolveCastingMailContentForContact({
+        snap,
+        clientContacts: mission.clientContacts,
+        contact: c,
+        legacySubject: "",
+        legacyBodyHtml: "",
+        targetBrand: String(mission.targetBrand || ""),
+        ownerFirstname: "Leyna",
+      });
+      if (!resolved.ok) {
+        return { ok: false, error: resolved.error };
+      }
+    }
+  }
   const subject = String(mission.draftEmailSubject || "").trim();
   const body = String(mission.draftEmailBody || "").trim();
-  if (!subject || !body) {
-    return { ok: false, error: "Le brouillon est incomplet (sujet et corps requis)." };
+  if (!swaMode && (!subject || !body)) {
+    return {
+      ok: false,
+      error: "Le brouillon est incomplet (sujet et corps requis).",
+    };
+  }
+  // Sécurité technique : pas de localhost / tokens cassés (+ identité si indiv).
+  try {
+    const {
+      assessIndivSalesSecurity,
+      hasBlockingIndivSecurityIssue,
+      rewriteLocalhostKitUrlsInHtml,
+    } = await import("@/lib/indiv-sales-copy");
+    const payloads = swaMode
+      ? resolveSwaRecipientDrafts({
+          snap,
+          clientContacts: mission.clientContacts,
+        }).map((d) => ({ subject: d.subject, body: d.bodyHtml }))
+      : [{ subject, body }];
+    let assignedSender = undefined as
+      | {
+          ownerFirstname: string;
+          fromEmail: string;
+          voice: "leyna" | "joey";
+          hasGmailToken: boolean;
+        }
+      | undefined;
+    if (mission.talentId && (mission.marqueId || mission.id)) {
+      try {
+        const { resolveIndivAssignedSender } = await import(
+          "@/lib/indiv-sales-copy/mission-sender-server"
+        );
+        assignedSender = await resolveIndivAssignedSender({
+          contactMissionId: mission.id,
+          marqueId: mission.marqueId,
+        });
+      } catch {
+        assignedSender = undefined;
+      }
+    }
+    for (const payload of payloads) {
+      const cleanedBody = rewriteLocalhostKitUrlsInHtml(payload.body);
+      const sec = assessIndivSalesSecurity(
+        `${payload.subject}\n${cleanedBody}`,
+        {
+          stage: "draft",
+          assignedSender,
+        }
+      );
+      if (hasBlockingIndivSecurityIssue(sec)) {
+        return {
+          ok: false,
+          error: `Brouillon refusé (sécurité) : ${sec
+            .filter((i) => i.blocking)
+            .map((i) => i.message)
+            .join(" · ")}`,
+        };
+      }
+    }
+  } catch {
+    /* soft — ne bloque pas si module KO */
   }
   // Toujours passer missionId : schedule-send n’envoie pas toujours talentId,
   // sinon le garde-fou retombe en FR et rebloque les @loreal.com Benelux.
@@ -894,6 +1101,99 @@ async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutc
   if (!mission) {
     throw new Error("Mission introuvable");
   }
+  try {
+    const snap =
+      mission.castingResearchSnapshot &&
+      typeof mission.castingResearchSnapshot === "object"
+        ? (mission.castingResearchSnapshot as Record<string, unknown>)
+        : null;
+    const isIndiv =
+      snap?.indivPipeline === true ||
+      String(snap?.promptVersion || "").startsWith("indiv-sales") ||
+      Boolean(snap?.senderVoice);
+    if (isIndiv) {
+      const {
+        isIndivQcBlockingSend,
+        assessIndivSalesSecurity,
+        hasBlockingIndivSecurityIssue,
+        rewriteLocalhostKitUrlsInHtml,
+        enforceIndivSenderIdentityInHtml,
+      } = await import("@/lib/indiv-sales-copy");
+      const { resolveIndivAssignedSender } = await import(
+        "@/lib/indiv-sales-copy/mission-sender-server"
+      );
+      if (isIndivQcBlockingSend(mission.castingResearchSnapshot)) {
+        throw new Error(
+          "INDIV_QC_REVIEW_REQUIRED — revue manuelle obligatoire avant envoi."
+        );
+      }
+      // Aligné schedule-send : sans analyse commerciale, pas de gate CI.
+      const hasCommercialIntel =
+        snap?.commercialIntelligence &&
+        typeof snap.commercialIntelligence === "object";
+      if (hasCommercialIntel) {
+        const {
+          resolveCommercialSendGatesFromSnapshot,
+          assertCanSendCommercial,
+        } = await import("@/lib/commercial-intelligence-agent/send-gates");
+        const ciGates = resolveCommercialSendGatesFromSnapshot(snap);
+        const sendGate = assertCanSendCommercial(ciGates);
+        if (!sendGate.ok) {
+          throw new Error(
+            `${sendGate.code || "INDIV_COMMERCIAL_SEND_BLOCKED"} — ${
+              sendGate.error || "Envoi bloqué par la politique commerciale."
+            }`
+          );
+        }
+      }
+      const assigned = await resolveIndivAssignedSender({
+        contactMissionId: mission.id,
+        marqueId: mission.marqueId,
+      });
+      const lang =
+        String(mission.draftLanguage || "").toLowerCase() === "en"
+          ? "en"
+          : "fr";
+      let bodyHtml = String(mission.draftEmailBody || "");
+      bodyHtml = rewriteLocalhostKitUrlsInHtml(bodyHtml);
+      bodyHtml = enforceIndivSenderIdentityInHtml(
+        bodyHtml,
+        assigned.ownerFirstname,
+        lang
+      );
+      if (bodyHtml !== String(mission.draftEmailBody || "")) {
+        await contactMissionModel.update({
+          where: { id: mission.id },
+          data: { draftEmailBody: bodyHtml },
+        });
+        mission.draftEmailBody = bodyHtml;
+      }
+      const sec = assessIndivSalesSecurity(
+        `${mission.draftEmailSubject || ""}\n${bodyHtml}`,
+        { stage: "send", assignedSender: assigned, language: lang }
+      );
+      if (hasBlockingIndivSecurityIssue(sec)) {
+        throw new Error(
+          `INDIV_TECH_BLOCK — ${sec
+            .filter((i) => i.blocking)
+            .map((i) => i.message)
+            .join(" · ")}`
+        );
+      }
+      // Envoi depuis la boîte portefeuille (pas de bascule silencieuse Leyna)
+      (mission as { __indivAssignedFrom?: string }).__indivAssignedFrom =
+        assigned.fromEmail;
+      (mission as { __indivOwnerFirstname?: string }).__indivOwnerFirstname =
+        assigned.ownerFirstname;
+    }
+  } catch (e) {
+    if (
+      e instanceof Error &&
+      (e.message.startsWith("INDIV_QC") || e.message.startsWith("INDIV_TECH"))
+    ) {
+      throw e;
+    }
+  }
   const guardMarket = await castingGuardMarketForMission({
     missionId,
     talentId: mission.talentId,
@@ -907,6 +1207,21 @@ async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutc
   const presentationAttachments = await loadCampaignPresentationAttachment(
     mission.campaignId
   );
+
+  if (isSalesWritingAgentMission(mission.castingResearchSnapshot)) {
+    const readiness = evaluateSwaMissionSendReadiness({
+      snap: mission.castingResearchSnapshot,
+      clientContacts: mission.clientContacts,
+    });
+    if (!readiness.canShowReadyToSend) {
+      throw new Error(
+        `SWA_SEND_BLOCKED — ${
+          readiness.blockingReasons[0] ||
+          "Brouillons SWA non envoyables (QC / validation)."
+        }`
+      );
+    }
+  }
 
   const subjectTpl = String(mission.draftEmailSubject || "").trim();
   const bodyRaw = String(mission.draftEmailBody || "").trim();
@@ -941,7 +1256,22 @@ async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutc
     if (missionLang) return missionLang;
     return fallbackLang;
   };
-  const sender = await resolvePortfolioSender(mission.marqueId);
+  const indivFrom = String(
+    (mission as { __indivAssignedFrom?: string }).__indivAssignedFrom || ""
+  )
+    .trim()
+    .toLowerCase();
+  const indivOwner = String(
+    (mission as { __indivOwnerFirstname?: string }).__indivOwnerFirstname || ""
+  ).trim();
+  const sender = indivFrom.includes("@")
+    ? {
+        fromEmail: indivFrom,
+        ownerFirstname: indivOwner || (await resolvePortfolioSender(mission.marqueId)).ownerFirstname,
+        assignedToId: null as string | null,
+        usedFallback: false,
+      }
+    : await resolvePortfolioSender(mission.marqueId);
   const fromEmail = sender.fromEmail;
   const ownerFirstname = sender.ownerFirstname;
 
@@ -981,8 +1311,25 @@ async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutc
     }
   };
 
+  const snapPending =
+    mission.castingResearchSnapshot &&
+    typeof mission.castingResearchSnapshot === "object"
+      ? (mission.castingResearchSnapshot as Record<string, unknown>)
+      : null;
+  const pendingSendEmails = Array.isArray(snapPending?.pendingSendEmails)
+    ? (snapPending!.pendingSendEmails as unknown[])
+        .map((e) => String(e || "").trim().toLowerCase())
+        .filter((e) => e.includes("@"))
+    : [];
+  const pendingSet =
+    pendingSendEmails.length > 0 ? new Set(pendingSendEmails) : null;
+
   const allContacts = await filterAllowedCastingContacts(
-    parseCastingContacts(mission.clientContacts),
+    parseCastingContacts(mission.clientContacts).filter((c) =>
+      pendingSet
+        ? pendingSet.has(String(c.email || "").trim().toLowerCase())
+        : true
+    ),
     mission.targetBrand,
     guardMarket
   );
@@ -1132,14 +1479,54 @@ async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutc
   // 1 mail Gmail max / passage si vague multi-contacts (cron toutes les ~5 min).
   const sendQueue = stagger ? dueSendable.slice(0, 1) : dueSendable;
 
+  const swaSnap = mission.castingResearchSnapshot;
+  const swaSend = isSalesWritingAgentMission(swaSnap);
+
   for (const contact of sendQueue) {
     const email = (contact.email || "").toLowerCase();
     if (!email) continue;
     outcome.attempted += 1;
     const contactLang = resolveContactLang(email);
-    const version = await getVersion(contactLang);
+    const content = resolveCastingMailContentForContact({
+      snap: swaSnap,
+      clientContacts: mission.clientContacts,
+      contact,
+      legacySubject: subjectTpl,
+      legacyBodyHtml: bodyTpl,
+      targetBrand: String(mission.targetBrand || ""),
+      ownerFirstname,
+    });
+    if (!content.ok) {
+      outcome.failed += 1;
+      outcome.errors.push(content.error);
+      outcome.byEmail[email] = { error: content.error };
+      continue;
+    }
+    // SWA : contenu individuel. Legacy : version traduite du template partagé.
+    let versionSubject = content.subject;
+    let versionBody = content.bodyHtml;
+    if (!swaSend) {
+      const version = await getVersion(contactLang);
+      versionSubject = version.subject;
+      versionBody = version.body;
+    } else if (contactLang !== sourceLang) {
+      try {
+        const tr = await translateEmail({
+          subject: content.subject,
+          bodyHtml: content.bodyHtml,
+          targetLanguage: contactLang,
+        });
+        versionSubject = tr.subject;
+        versionBody = tr.body;
+      } catch (e) {
+        if (!(e instanceof TranslateEmailError)) throw e;
+        translationErrors.push(
+          `Traduction SWA ${email} → ${contactLang} indisponible — version source.`
+        );
+      }
+    }
     const personalizedSubject = ensureBrandInSubject(
-      applyCastingTemplateVars(version.subject, {
+      applyCastingTemplateVars(versionSubject, {
         firstname: contact.firstname || "",
         lastname: contact.lastname || "",
         company: String(mission.targetBrand || ""),
@@ -1147,12 +1534,19 @@ async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutc
       }),
       String(mission.targetBrand || "")
     );
-    const personalizedBody = applyCastingTemplateVars(version.body, {
+    const personalizedBody = applyCastingTemplateVars(versionBody, {
       firstname: contact.firstname || "",
       lastname: contact.lastname || "",
       company: String(mission.targetBrand || ""),
       ownerFirstname,
     });
+    if (swaSend && /\{\{\s*[\w.\s]+\s*\}\}/.test(`${personalizedSubject}\n${personalizedBody}`)) {
+      outcome.failed += 1;
+      const err = `Variables non résolues — envoi SWA bloqué pour ${email}`;
+      outcome.errors.push(err);
+      outcome.byEmail[email] = { error: err };
+      continue;
+    }
     const trackedBody = injectCastingTracking(
       scrubIdentityLabels(personalizedBody),
       missionId,
@@ -1251,6 +1645,14 @@ async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutc
       ? [...translationErrors, ...outcome.errors]
       : outcome.errors;
 
+  const clearPendingSend =
+    pendingSet &&
+    (!remainingToSend ||
+      [...pendingSet].every((e) => {
+        const rec = mergedMessages[e];
+        return Boolean(rec?.messageId && !rec.error);
+      }));
+
   await contactMissionModel.update({
     where: { id: missionId },
     data: {
@@ -1267,6 +1669,37 @@ async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutc
           }
         : {}),
       ...(outcome.succeeded > 0 && bodyTpl !== bodyRaw ? { draftEmailBody: bodyTpl } : {}),
+      ...(snapPending && (clearPendingSend || pendingSet)
+        ? {
+            castingResearchSnapshot: (() => {
+              const next = { ...snapPending };
+              if (clearPendingSend) {
+                delete next.pendingSendEmails;
+                delete next.pendingSendDrafts;
+                return next;
+              }
+              // Envois partiels : retire seulement les emails déjà partis.
+              const stillPending = [...(pendingSet || [])].filter((e) => {
+                const rec = mergedMessages[e];
+                return !(rec?.messageId && !rec.error);
+              });
+              next.pendingSendEmails = stillPending;
+              const drafts =
+                next.pendingSendDrafts &&
+                typeof next.pendingSendDrafts === "object" &&
+                !Array.isArray(next.pendingSendDrafts)
+                  ? {
+                      ...(next.pendingSendDrafts as Record<string, unknown>),
+                    }
+                  : {};
+              for (const e of Object.keys(drafts)) {
+                if (!stillPending.includes(e)) delete drafts[e];
+              }
+              next.pendingSendDrafts = drafts;
+              return next;
+            })(),
+          }
+        : {}),
     },
   });
 
@@ -1285,6 +1718,41 @@ async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutc
       });
     } catch (mirrorErr) {
       console.error("mirrorCondensationSend:", mirrorErr);
+    }
+
+    // Métriques indiv (prompt version / envoi) — soft-fail.
+    try {
+      const line = await resolveMissionSendLine(missionId);
+      if (line === "indiv") {
+        const snap =
+          mission.castingResearchSnapshot &&
+          typeof mission.castingResearchSnapshot === "object"
+            ? (mission.castingResearchSnapshot as Record<string, unknown>)
+            : {};
+        const { upsertIndivProspectingMetric } = await import(
+          "@/lib/indiv-sales-copy"
+        );
+        const { resolvePortfolioSender } = await import(
+          "@/lib/marque-portfolio-server"
+        );
+        const portfolio = await resolvePortfolioSender(mission.marqueId);
+        await upsertIndivProspectingMetric({
+          missionId,
+          promptVersion: String(snap.promptVersion || "legacy"),
+          senderEmail: portfolio.fromEmail || null,
+          senderVoice: String(snap.senderVoice || ""),
+          talentId: mission.talentId,
+          talentName: mission.creatorName,
+          marqueId: mission.marqueId,
+          brandName: String(mission.targetBrand || ""),
+          sentAt:
+            (stageUpdate as { sentAt?: Date }).sentAt ||
+            mission.sentAt ||
+            new Date(),
+        });
+      }
+    } catch (metricErr) {
+      console.warn("[indiv-metrics] send hook:", metricErr);
     }
 
     // Enrôlement CRM outreach si le contact n'y est pas encore.
@@ -1757,6 +2225,7 @@ export async function buildCastingRelanceDraft(
   let bodyTemplate: string | null = null;
   try {
     const { generateCastingRelanceBody } = await import("@/lib/casting-relance-ai");
+    const sendLine = await resolveMissionSendLine(missionId);
     const ai = await generateCastingRelanceBody({
       missionId,
       round,
@@ -1766,6 +2235,7 @@ export async function buildCastingRelanceDraft(
       previousBodyHtml: String(mission.draftEmailBody || ""),
       firstSentAt: mission.sentAt ? new Date(mission.sentAt) : null,
       creatorNames: condensationNames,
+      sendLine,
     });
     bodyTemplate = ai?.bodyHtml?.trim() || null;
   } catch {
@@ -2267,6 +2737,7 @@ async function executeCastingRelanceAfterClaim(args: {
           const { generateCastingRelanceBody } = await import(
             "@/lib/casting-relance-ai"
           );
+          const sendLine = await resolveMissionSendLine(missionId);
           const ai = await generateCastingRelanceBody({
             missionId,
             round,
@@ -2276,6 +2747,7 @@ async function executeCastingRelanceAfterClaim(args: {
             previousBodyHtml: originalSrcRaw,
             firstSentAt: mission.sentAt ? new Date(mission.sentAt) : null,
             creatorNames: condensationNames,
+            sendLine,
           });
           aiBodyByLang.set(lang, ai?.bodyHtml?.trim() || null);
         } catch (e) {

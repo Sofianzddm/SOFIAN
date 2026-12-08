@@ -10,6 +10,7 @@ import prisma from "@/lib/prisma";
 import {
   buildReachFromResearchText,
   buildTalentPerfReachHighlight,
+  buildCrmFactualReferenceBlock,
   mergeReachHighlights,
 } from "@/lib/talent-perf-reach";
 import { getLeynaExchangeContext } from "@/lib/leyna-exchange-context";
@@ -44,9 +45,79 @@ import {
 import {
   collectCustomKitTalents,
   ensureCustomKitLinksInHtml,
+  resolveTalentCustomKitUrl,
 } from "@/lib/custom-kit-media";
+import {
+  GLOWUP_SALES_ANTI_IA_BANS_EN,
+  GLOWUP_SALES_ANTI_IA_BANS_FR,
+  GLOWUP_SALES_COPYWRITING_PROMPT_FR,
+} from "@/lib/glowup-sales-copywriting-prompt";
+import {
+  INDIV_SALES_PROMPT_VERSION,
+  assessIndivSalesEmailQuality,
+  assessIndivSalesSecurity,
+  buildIndivHistoryTierBlock,
+  buildIndivSelectedContextBrief,
+  buildIndivSalesWritingPrompt,
+  buildIndivSenderVoiceBlock,
+  formatIndivQualityFeedback,
+  loadRecentIndivSenderFingerprints,
+  resolveIndivHistoryTier,
+  resolveIndivClosing,
+  enforceIndivSenderIdentityInHtml,
+  rewriteLocalhostKitUrlsInHtml,
+  buildIndivAssignedSenderFromParts,
+  leynaIndivAssignedSender,
+  formatIndivCommercialHistoryForPrompt,
+  hashDraftBody,
+  type IndivAssignedSender,
+  type IndivCommercialHistoryResult,
+} from "@/lib/indiv-sales-copy";
+import { resolveIndivAssignedSender } from "@/lib/indiv-sales-copy/mission-sender-server";
+import { getOrRefreshIndivCommercialHistory } from "@/lib/indiv-sales-copy/commercial-history-server";
+import {
+  canRunCommercialIntelAgent,
+  runCommercialIntelligenceAgent,
+  commercialIntelToIndivHistory,
+  formatCommercialIntelForPrompt,
+  snapshotCommercialIntelligence,
+  isFreshCommercialIntelOnMission,
+  isValidCommercialIntelSnapshot,
+  persistCommercialIntelOnMission,
+  INDIV_SALES_AGENT_PROMPT_VERSION,
+} from "@/lib/commercial-intelligence-agent";
+import {
+  resolveSalesWritingAccess,
+  buildSalesWritingContext,
+  buildCompactSalesWritingContext,
+  runSalesWritingAgent,
+  runSalesWritingMultiDraft,
+  regenerateOneRecipientDraft,
+  buildMultiSystemPrompt,
+  buildSalesWritingDebugPayload,
+  previewSingleSystemPrompt,
+  assessWritingContextCompleteness,
+  selectLibraryExamples,
+  resolveRecipientTutoiement,
+  resolveSwaTemplateVars,
+  resolveWritingPromptProfile,
+  shouldUseCompactSalesWritingContext,
+  getSalesWritingReasoningEffort,
+  describeSalesWritingReference,
+  SALES_WRITING_PROMPT_VERSION,
+  type RecipientDraftResult,
+  type SalesWritingPromptProfile,
+} from "@/lib/sales-writing-agent";
+import {
+  coerceSalesWritingBodyHtml,
+  deriveBodyTextFromFinalHtml,
+} from "@/lib/sales-writing-agent/body-html";
+import {
+  isJoeyPortfolioEmail,
+  ownerFirstnameFromEmail,
+} from "@/lib/marque-portfolio";
 
-export const maxDuration = 180;
+export const maxDuration = 300;
 
 const ALLOWED_ROLES = ["CASTING_MANAGER", "HEAD_OF_SALES", "BUSINESS_DEVELOPER", "ADMIN"] as const;
 
@@ -217,6 +288,12 @@ export interface GenerateEmailBody {
   recipientEmails?: string[];
   /** Expéditeur Gmail (joey@… → cold gold ; leyna@… → histo + gold). */
   fromEmail?: string | null;
+  /**
+   * Pipeline indiv : IDs pour résoudre le commercial portefeuille côté serveur
+   * (source de vérité — pas l’IA, pas un fromEmail client seul).
+   */
+  contactMissionId?: string | null;
+  marqueId?: string | null;
   /** Statut cycle outreach (TO_CONTACT, etc.). */
   outreachStatus?: string | null;
   /** Joey : ne pas scanner la boîte Leyna. */
@@ -263,6 +340,48 @@ export interface GenerateEmailBody {
    * la rédaction (pas de prospection auto batch — uniquement parcours manuel).
    */
   negotiationReviewAcknowledged?: boolean;
+  /** Admin : force Sales Writing Agent même si flag global off. */
+  adminTest?: boolean;
+  /**
+   * Admin : compare Grok vs Sales Writing Agent sur le même contexte factuel.
+   * N’écrase pas le brouillon actif / ne change pas le statut mission.
+   */
+  compareWritingProviders?: boolean;
+  /** Régénération individuelle d’un destinataire (moteur single, inchangé). */
+  regenerateRecipientEmail?: string | null;
+  /** Brouillons existants à fusionner lors d’une regen individuelle. */
+  existingRecipientDrafts?: Array<{
+    email: string;
+    name?: string | null;
+    subject?: string;
+    bodyHtml?: string;
+    bodyText?: string;
+    decision?: string;
+    angleUsed?: string;
+    language?: string;
+    commercialOpportunityChosen?: string;
+    commercialOpportunityReason?: string;
+    commercialOpportunityFacts?: string[];
+    blockedReason?: string | null;
+    noAngleReason?: string | null;
+    needsManualReview?: boolean;
+    canSendCandidate?: boolean;
+    qc?: { passed?: boolean; blocking?: string[]; warnings?: string[] };
+  }> | null;
+  /** Contacts destinataires (noms) pour personnalisation multi-draft. */
+  recipientContacts?: Array<{
+    email: string;
+    firstname?: string | null;
+    lastname?: string | null;
+    name?: string | null;
+  }> | null;
+  /**
+   * Profil prompt pour comparaison mesurable :
+   * baseline | no_contradiction | no_contradiction_with_examples
+   */
+  writingPromptProfile?: SalesWritingPromptProfile | null;
+  /** Simulation : n’écrase pas brouillon / statut mission (ex. FOREO SENT). */
+  simulationOnly?: boolean;
   /**
    * Condensation multi-projets : N briefs (Alice + Bob…) pour UN mail à UNE marque.
    * Prioritaire sur projectBrief si length >= 2.
@@ -341,6 +460,7 @@ function tryParseEmailJson(raw: string): { subject: string; body: string } {
 export async function POST(request: NextRequest) {
   try {
     const internal = isInternalJobAuth(request);
+    let requestUserRole: string | null = null;
     if (!internal) {
       const session = await getAppSession(request);
       if (!session?.user) {
@@ -352,6 +472,9 @@ export async function POST(request: NextRequest) {
           { status: 403 }
         );
       }
+      requestUserRole = String(session.user.role || "") || null;
+    } else {
+      requestUserRole = "ADMIN";
     }
 
     if (!process.env.XAI_API_KEY?.trim()) {
@@ -1065,6 +1188,7 @@ PDF ATTACHMENT (mandatory): the project presentation PDF will be attached to thi
       : [];
 
     function resolveReachForTalent(t: TalentPayload) {
+      // CRM structuré d’abord — plateforme / métrique / période conservées
       const crmReach = buildTalentPerfReachHighlight(t);
       const name = String(t.name || "").trim().toLowerCase();
       const research = researchListForReach.find((r) => {
@@ -1082,11 +1206,14 @@ PDF ATTACHMENT (mandatory): the project presentation PDF will be attached to thi
             .map((x) => String(x || ""))
             .join("\n")
         : "";
+      // platformHint auto : jamais forcer TikTok sur un pic stories du texte
       const researchReach = buildReachFromResearchText(researchBlob, {
         ttFollowers: t.ttFollowers,
-        platformHint: "tiktok",
+        igFollowers: t.igFollowers,
+        platformHint: "auto",
       });
-      return mergeReachHighlights(researchReach, crmReach);
+      // CRM prime ; recherche ne peut pas ré-étiqueter une valeur CRM
+      return mergeReachHighlights(crmReach, researchReach);
     }
 
     const talentsString = body.talents
@@ -1105,11 +1232,19 @@ PDF ATTACHMENT (mandatory): the project presentation PDF will be attached to thi
           typeof t.engagementRate === "number" && !Number.isNaN(t.engagementRate)
             ? `, ${t.engagementRate}% engagement`
             : "";
+        // Niches CRM ≠ spécialités éditoriales démontrées par les contenus
+        const nicheRaw = String(t.niche || "").trim();
+        const nicheLabel = nicheRaw
+          ? language === "en"
+            ? `CRM niches (declared, not proven specialties): ${nicheRaw}`
+            : `niches CRM (déclarées, ≠ spécialités prouvées): ${nicheRaw}`
+          : "";
         const reach = resolveReachForTalent(t);
+        // Info disponible — pas un argument imposé (Astra choisit librement)
         const reachLabel = reach
           ? language === "en"
-            ? ` | REACH ${reach.priority.toUpperCase()}: ${reach.en}`
-            : ` | PORTÉE ${reach.priority === "must" ? "OBLIGATOIRE" : "OPTIONNELLE"}: ${reach.fr}`
+            ? ` | REACH (available${reach.priority === "must" ? ", strong signal" : ""}): ${reach.en}`
+            : ` | PORTÉE (disponible${reach.priority === "must" ? ", signal fort" : ""}): ${reach.fr}`
           : "";
         const notesRaw = typeof t.perfNotes === "string" ? t.perfNotes.trim() : "";
         const notesInternesRaw =
@@ -1182,6 +1317,18 @@ PDF ATTACHMENT (mandatory): the project presentation PDF will be attached to thi
               ? `stories peak ${formatFollowersCompact(t.storyViewsMax)}`
               : `peak stories ${formatFollowersCompact(t.storyViewsMax)}`
           );
+        if (t.storyViews30d)
+          crmContentBits.push(
+            language === "en"
+              ? `peak stories 30d ${formatFollowersCompact(t.storyViews30d)}`
+              : `peak stories 30j ${formatFollowersCompact(t.storyViews30d)}`
+          );
+        if (t.storyViews7d)
+          crmContentBits.push(
+            language === "en"
+              ? `peak stories 7d ${formatFollowersCompact(t.storyViews7d)}`
+              : `peak stories 7j ${formatFollowersCompact(t.storyViews7d)}`
+          );
         if (t.moyenneVuesStory)
           crmContentBits.push(
             language === "en"
@@ -1202,13 +1349,17 @@ PDF ATTACHMENT (mandatory): the project presentation PDF will be attached to thi
         const kitTalent = collectCustomKitTalents([t])[0];
         const kitLabel = kitTalent
           ? language === "en"
-            ? ` | MEDIA KIT LIVE (MANDATORY link): <a href='${kitTalent.kitUrl}'>${kitTalent.kitUrl}</a>`
-            : ` | MEDIA KIT LIVE (lien OBLIGATOIRE): <a href='${kitTalent.kitUrl}'>${kitTalent.kitUrl}</a>`
+            ? ` | VERIFIED MEDIA KIT (URL provided): <a href='${kitTalent.kitUrl}'>${kitTalent.kitUrl}</a>`
+            : ` | KIT MÉDIA VÉRIFIÉ (URL fournie): <a href='${kitTalent.kitUrl}'>${kitTalent.kitUrl}</a>`
           : "";
+        const head =
+          nicheLabel || eng
+            ? `(${stats}${nicheLabel ? ` – ${nicheLabel}` : ""}${eng})`
+            : `(${stats})`;
         if (instagramUrl) {
-          return `- <a href='${instagramUrl}'><strong>${t.name}</strong></a> (${stats} – ${t.niche}${eng})${reachLabel}${crmContentLabel}${momentumLabel}${notesLabel}${kitLabel}`;
+          return `- <a href='${instagramUrl}'><strong>${t.name}</strong></a> ${head}${reachLabel}${crmContentLabel}${momentumLabel}${notesLabel}${kitLabel}`;
         }
-        return `- <strong>${t.name}</strong> (${stats} – ${t.niche}${eng})${reachLabel}${crmContentLabel}${momentumLabel}${notesLabel}${kitLabel}`;
+        return `- <strong>${t.name}</strong> ${head}${reachLabel}${crmContentLabel}${momentumLabel}${notesLabel}${kitLabel}`;
       })
       .join("\n\n");
 
@@ -1216,28 +1367,28 @@ PDF ATTACHMENT (mandatory): the project presentation PDF will be attached to thi
     const customKitRuleFr =
       customKitTalents.length > 0 && isProjectMail
         ? `
-MEDIA KIT CUSTOM IMPORTÉ (OBLIGATOIRE — uniquement pour ces talents) :
+KIT MÉDIA VÉRIFIÉ (URL fournie — uniquement pour ces talents) :
 ${customKitTalents
   .map(
     (t) =>
-      `- ${t.name} : inclure OBLIGATOIREMENT un lien HTML cliquable vers son kit média → <a href="${t.kitUrl}">kit média</a> (URL exacte : ${t.kitUrl}).`
+      `- ${t.name} : kit média vérifié disponible → <a href="${t.kitUrl}">kit média</a> (URL exacte : ${t.kitUrl}).`
   )
   .join("\n")}
-- Intègre le lien dans le paragraphe du talent (ou juste après), de façon naturelle — pas une promesse « je peux envoyer le kit » sans URL.
+- Si tu partages le kit, utilise cette URL exacte (pas de promesse « je peux envoyer le kit » sans lien).
 - N'invente PAS de kit pour les autres talents : seulement ceux listés ici (kits importés CRM).
 `
         : "";
     const customKitRuleEn =
       customKitTalents.length > 0 && isProjectMail
         ? `
-IMPORTED CUSTOM MEDIA KIT (MANDATORY — only for these talents):
+VERIFIED MEDIA KIT (URL provided — only for these talents):
 ${customKitTalents
   .map(
     (t) =>
-      `- ${t.name}: you MUST include a clickable HTML link to their media kit → <a href="${t.kitUrl}">media kit</a> (exact URL: ${t.kitUrl}).`
+      `- ${t.name}: verified media kit available → <a href="${t.kitUrl}">media kit</a> (exact URL: ${t.kitUrl}).`
   )
   .join("\n")}
-- Place the link in that talent's paragraph (or right after) naturally — never promise "I can send the kit" without the URL.
+- If you share the kit, use this exact URL (never promise "I can send the kit" without the link).
 - Do NOT invent kits for other talents: only those listed here (CRM-imported kits).
 `
         : "";
@@ -1251,11 +1402,11 @@ ${customKitTalents
         (typeof t.notesInternes === "string" && t.notesInternes.trim().length > 0)
     );
     const reachRuleEn = hasMustReach
-      ? `\nREACH / VIEWS (MANDATORY when labeled REACH MUST): you MUST cite the viral proof with the EXACT peak using "up to …" (e.g. if labeled "hits TikTok up to 10.9M views" → write something like "her TikToks regularly hit millions of views, up to ~10.9M"). Forbidden: vague "millions of views" alone when a peak number is provided. Prefer TikTok peaks over a mediocre Reel ≤ IG followers. Do NOT invent counts. REACH NICE may be brief.\n`
-      : `\nREACH / VIEWS: if labeled REACH NICE, mention briefly with "up to …" when a number is given. Never invent numbers. Never sell a view count ≤ follower count as exceptional. If CREATOR RESEARCH cites a peak (e.g. 10.9M), use "up to …".\n`;
+      ? `\nREACH / VIEWS (available data — optional pitch argument): if you choose to use a reach proof, keep platform + metric + exact peak with "up to …". Do NOT invent counts. Do NOT move a story/Reel peak onto TikTok (or vice versa) without proof. A "strong signal" reach is information, not a mandatory argument.\n`
+      : `\nREACH / VIEWS (available data): optional. If you cite a number, keep platform + "up to …". Never invent counts. Never sell a view count ≤ follower count as exceptional.\n`;
     const reachRuleFr = hasMustReach
-      ? `\nPORTÉE / VUES (OBLIGATOIRE si marqué PORTÉE OBLIGATOIRE) : tu DOIS citer la preuve virale avec le pic EXACT en formulant « jusqu'à … » (ex. si marqué « hits TikTok jusqu'à 10,9M vues » → « ses TikToks montent régulièrement à plusieurs millions de vues, jusqu'à ~10,9M »). Interdit : se contenter de « plusieurs millions de vues » sans le plafond quand un chiffre est fourni. Préfère les pics TikTok à un Reel médiocre ≤ abonnés IG. N'invente aucun chiffre.\n`
-      : `\nPORTÉE / VUES : si « PORTÉE OPTIONNELLE », cite brièvement avec « jusqu'à … » quand un chiffre est donné. N'invente aucun chiffre. Ne vends jamais un volume ≤ abonnés comme exceptionnel. Si la RECHERCHE CRÉATEUR cite un pic (ex. 10,9M), utilise « jusqu'à … ».\n`;
+      ? `\nPORTÉE / VUES (données disponibles — argument optionnel) : si tu choisis d'utiliser une preuve de portée, conserve plateforme + métrique + pic exact avec « jusqu'à … ». N'invente aucun chiffre. Ne transfère jamais une perf stories/Reels vers TikTok (ou l'inverse) sans preuve. Un « signal fort » est une information, pas un argument imposé.\n`
+      : `\nPORTÉE / VUES (données disponibles) : optionnel. Si tu cites un chiffre, conserve la plateforme et « jusqu'à … ». N'invente aucun chiffre. Ne vends jamais un volume ≤ abonnés comme exceptionnel.\n`;
     const hasMomentum = body.talents.some((t) => {
       const tt = typeof t.ttFollowersEvol === "number" ? t.ttFollowersEvol : 0;
       const ig = typeof t.igFollowersEvol === "number" ? t.igFollowersEvol : 0;
@@ -1268,19 +1419,17 @@ ${customKitTalents
       ? `\nNOTES TM / INTERNES (IMPORTANT) : quand un talent a « NOTES TM: … » ou « NOTES INTERNES: … », ce sont des observations du talent manager (perfs mensuelles ou fiche profil) sur le momentum / angle actuel. Utilise-les pour renforcer naturellement le pitch — ne les cite PAS mot pour mot comme « notes », n'invente rien au-delà, et reste vendeur (1 courte proposition max).\n`
       : "";
     const momentumRuleEn = hasMustReach || hasMomentum || hasPerfNotes
-      ? `\nCONTENT HEAT / MOMENTUM (PRIORITY = content, not vanity followers):
-- Use ALL available signals: REACH MUST, CRM CONTENT (best/avg TikTok, Reels, stories, Snap), CREATOR RESEARCH peaks, TM NOTES / INTERNAL NOTES, follower MOMENTUM.
-- Prioritize what is truly crushing vs account size: especially TikToks, then Reels/posts, then stories.
-- You MAY add one short natural clause, e.g. "her TikToks are performing especially well right now, up to ~10.9M", "she's on a strong run with Reels".
-- Follower growth is secondary. Vary wording; never invent; never sell mediocre views as heat.\n`
-      : `\nCONTENT HEAT / MOMENTUM: if CRM CONTENT / CREATOR RESEARCH shows content crushing it (TikToks / Reels / posts / stories), you may add one short natural clause. Prefer content performance over follower growth. Never invent.\n`;
+      ? `\nCONTENT HEAT / MOMENTUM (available signals — choose freely):
+- Available: REACH (available), CRM CONTENT (best/avg TikTok, Reels, stories, Snap), CREATOR RESEARCH peaks, TM NOTES / INTERNAL NOTES, follower MOMENTUM.
+- You may use none, one, or several — pick what is most convincing for THIS brand × talent × relationship.
+- If you cite a peak, keep its platform + "up to …". Never invent; never sell mediocre views as heat.\n`
+      : `\nCONTENT HEAT / MOMENTUM: optional. If CRM CONTENT / CREATOR RESEARCH shows strong content vs account size, you may add one short natural clause. Never invent.\n`;
     const momentumRuleFr = hasMustReach || hasMomentum || hasPerfNotes
-      ? `\nPERF CONTENU / MOMENTUM (PRIORITÉ = le contenu, pas les abonnés) :
-- Utilise TOUTES les données dispo : PORTÉE OBLIGATOIRE, CONTENU CRM (best/moy. TikTok, Reels, stories, Snap), RECHERCHE CRÉATEUR (pics web), NOTES TM / NOTES INTERNES, MOMENTUM abonnés.
-- Priorise ce qui cartonne vraiment vs la taille du compte : surtout TikToks, puis Reels/posts, puis stories.
-- Tu PEUX ajouter une courte proposition naturelle, ex. « ses TikToks performent particulièrement bien en ce moment, jusqu'à ~10,9M », « elle est sur une très bonne dynamique Reels ».
-- La croissance d'abonnés est secondaire. Varie ; n'invente rien ; ne vends pas des vues médiocres.\n`
-      : `\nPERF CONTENU / MOMENTUM : si CONTENU CRM / RECHERCHE CRÉATEUR montre du contenu qui cartonne (TikToks / Reels / posts / stories), tu peux ajouter une courte proposition naturelle. Préfère la perf contenu à la croissance d'abonnés. N'invente rien.\n`;
+      ? `\nPERF CONTENU / MOMENTUM (signaux disponibles — choix libre) :
+- Disponible : PORTÉE (disponible), CONTENU CRM (best/moy. TikTok, Reels, stories, Snap), RECHERCHE CRÉATEUR, NOTES TM / INTERNES, MOMENTUM abonnés.
+- Tu peux n'en utiliser aucun, un seul, ou plusieurs — choisis ce qui est le plus convaincant pour CETTE marque × talent × relation.
+- Si tu cites un pic, conserve sa plateforme + « jusqu'à … ». N'invente rien ; ne vends pas des vues médiocres.\n`
+      : `\nPERF CONTENU / MOMENTUM : optionnel. Si CONTENU CRM / RECHERCHE CRÉATEUR montre du contenu fort vs la taille du compte, tu peux ajouter une courte proposition naturelle. N'invente rien.\n`;
 
     const talentResearchList = scrubIdentityLabelsDeep(
       Array.isArray(body.talentResearch)
@@ -1303,7 +1452,7 @@ ${customKitTalents
     );
     const talentResearchBlockEn = hasTalentResearch
       ? `
-CREATOR RESEARCH (MANDATORY — this is the source of truth for WHY each creator is pitched${isProjectMail ? " for THIS project" : ""}):
+CREATOR RESEARCH (available facts — do not invent beyond this):
 ${talentResearchList
   .map(
     (r, i) => {
@@ -1316,19 +1465,19 @@ ${talentResearchList
 - Content themes: ${String(r.contentThemes || "").trim() || "—"}
 - Why relevant for this ${isProjectMail ? "project × brand" : "brand"}: ${String(r.whyRelevant || "").trim() || "—"}
 - Proof points: ${String(r.proofPoints || "").trim() || "—"}
-${angle ? `- CASTING ANGLE (use this as the pitch through-line): ${angle}` : ""}
-${castingWhy ? `- CASTING WHY-FIT: ${castingWhy}` : ""}`;
+${angle ? `- CASTING ANGLE (optional creative hint): ${angle}` : ""}
+${castingWhy ? `- CASTING WHY-FIT (optional): ${castingWhy}` : ""}`;
     }
   )
   .join("\n\n")}
-CRITICAL: for EACH talent in the email, the reason MUST come from this research (what they actually do + why they fit ${isProjectMail ? `this project with ${brandName}` : brandName}). Forbidden: generic niche labels alone ("lifestyle", "beauty", "fashion") with no concrete explanation.
-${hasCastingAngles ? `CASTING ANGLES: when a talent has "CASTING ANGLE", the talent bullet MUST be built around that angle (concrete activation / format / hook). Do NOT replace it with a vague sober fit. Soften wording for email tone if needed, but keep the substance of the angle.\n` : ""}VIRAL REACH: if proof points / profile analysis (or REACH MUST) mention a TikTok peak (e.g. 10.9M), you MUST weave it in with "up to …" (e.g. "up to ~10.9M views"). Never lead with a weak Reel (~follower-sized views) when research shows millions on TikTok.
+FACT RULE: do not invent what a creator does. Prefer reasons grounded in this research when pitching. Generic niches alone ("lifestyle", "beauty") without substance are weak unless the research supports more.
+${hasCastingAngles ? `CASTING ANGLES: "CASTING ANGLE" is an available creative hint — optional. Use it only if it strengthens the commercial pitch for THIS brand; you may ignore it or rephrase freely.\n` : ""}VIRAL REACH: reach peaks in proof points / REACH (available) are optional arguments. If you cite one, keep platform + "up to …". Never invent counts; never move a peak across platforms without proof.
 CONTENT HEAT: if TikToks / Reels / posts are clearly crushing it right now, you may add a short clause like "her TikToks are performing especially well right now" (vary). Prioritize content heat over follower growth.
 `
       : "";
     const talentResearchBlockFr = hasTalentResearch
       ? `
-RECHERCHE CRÉATEUR (OBLIGATOIRE — c'est la source de vérité pour POURQUOI chaque créateur est pitché${isProjectMail ? " pour CE projet" : ""}) :
+RECHERCHE CRÉATEUR (faits disponibles — ne pas inventer au-delà) :
 ${talentResearchList
   .map(
     (r, i) => {
@@ -1341,13 +1490,13 @@ ${talentResearchList
 - Thèmes de contenu : ${String(r.contentThemes || "").trim() || "—"}
 - Pourquoi pertinent pour ${isProjectMail ? "ce projet × cette marque" : "cette marque"} : ${String(r.whyRelevant || "").trim() || "—"}
 - Preuves : ${String(r.proofPoints || "").trim() || "—"}
-${angle ? `- ANGLE CASTING (fil conducteur du pitch) : ${angle}` : ""}
-${castingWhy ? `- WHY-FIT CASTING : ${castingWhy}` : ""}`;
+${angle ? `- ANGLE CASTING (piste créative optionnelle) : ${angle}` : ""}
+${castingWhy ? `- WHY-FIT CASTING (optionnel) : ${castingWhy}` : ""}`;
     }
   )
   .join("\n\n")}
-CRITIQUE : pour CHAQUE talent dans le mail, la raison DOIT venir de cette recherche (ce qu'il/elle fait vraiment + pourquoi ça colle ${isProjectMail ? `à CE projet auprès de ${brandName}` : `à ${brandName}`}). Interdit : se contenter d'une niche générique (« lifestyle », « beauté », « mode ») sans explication concrète.
-${hasCastingAngles ? `ANGLES CASTING : quand un talent a « ANGLE CASTING », le tiret talent DOIT s'appuyer sur cet angle (activation / format / accroche concrets). Ne le remplace PAS par un fit sobre vague. Tu peux adoucir le ton mail, mais tu gardes la substance de l'angle.\n` : ""}PORTÉE VIRALE : si les preuves / l'analyse (ou PORTÉE OBLIGATOIRE) citent un pic TikTok (ex. 10,9M), tu DOIS l'intégrer avec « jusqu'à … » (ex. « jusqu'à ~10,9M de vues »). Ne mets jamais en avant un Reel faible (~niveau abonnés IG) quand la recherche montre des millions sur TikTok.
+RÈGLE FAITS : n'invente pas ce que fait un créateur. Préfère des raisons ancrées dans cette recherche. Une niche générique seule (« lifestyle », « beauté ») est faible sauf si la recherche permet d'aller plus loin.
+${hasCastingAngles ? `ANGLES CASTING : « ANGLE CASTING » est une piste créative disponible — optionnelle. Utilise-la seulement si elle renforce le pitch commercial pour CETTE marque ; tu peux l'ignorer ou la reformuler librement.\n` : ""}PORTÉE : les pics dans les preuves / PORTÉE (disponible) sont des arguments optionnels. Si tu en cites un, conserve plateforme + « jusqu'à … ». N'invente aucun chiffre ; ne transfère jamais un pic d'une plateforme à une autre sans preuve.
 DYNAMIQUE CONTENU : si TikToks / Reels / posts performent clairement en ce moment, tu peux glisser une courte formule du type « ses TikToks performent particulièrement bien en ce moment » (varie). Priorité au contenu qui cartonne, pas à la croissance d'abonnés.
 `
       : "";
@@ -1361,18 +1510,18 @@ DYNAMIQUE CONTENU : si TikToks / Reels / posts performent clairement en ce momen
   - Real sentence (subject + verb), natural, scannable.
   - Fit MUST cross CREATOR RESEARCH × brand research (influenceStrategy / recentCampaigns / brandPositioning) — what the brand ACTUALLY does with creators.
   ${hasCastingAngles
-    ? `- If "CASTING ANGLE" is provided for that talent: PRIORITIZE that angle (validated casting brief). You may soften wording for email tone, but do not replace it with a generic fit. Formats cited in the angle (unboxing, tutorial, local store…) are ALLOWED because they come from casting.`
+    ? `- If "CASTING ANGLE" is provided: optional creative hint. Use only if it strengthens THIS pitch; you may ignore or rephrase. Formats in the angle are allowed when used.`
     : `- FORBIDDEN: inventing a campaign format the brand may not run (e.g. "costume teaser for a series drop", "unboxing", "haul", "GRWM for your launch") unless clearly supported by brand research.
   - Prefer sober fit ("could fit the lifestyle / entertainment creators you already work with") over invented creative briefs.`}
   - FORBIDDEN: naming another brand / competitor / past collab of the talent. No follower counts; no TikTok/Instagram/Category stats block. No prices.
-  - Exception: if "REACH MUST" is present for that talent, weave in the real view/reach proof (e.g. millions of TikTok views) in the same sentence — never invent numbers.
+  - Reach peaks labeled REACH (available) are optional; if cited, keep platform + exact peak — never invent numbers.
   - 1 sentence per talent (max 2), no marketing fluff.
 - A short sentence after the list that simply states what these profiles can bring — without stacking qualities. Keep it factual and vary the wording every time.`
       : `- Transition BEFORE the talent list — MANDATORY: always include an observation showing you analyzed the market and their current collaborations, based on the "Current influence strategy of the brand". Something like: "Looking at the market, I noticed you currently work mostly with [profile types from the analysis, e.g. mom / lifestyle / beauty] creators" then continue with "at our agency we have several creators who could be a fit:". Use the REAL profile types inferred from the provided strategy (do not invent them). If the strategy is "—" or empty, use instead: "Looking at the market and your positioning, at our agency we have several creators who could be a fit:". Keep it measured and natural, 1-2 sentences max.
 - List the talents in a clear, airy bullet format:
   Firstname Lastname (TikTok followers count - Instagram followers count - Category) -> short reason (10-15 words max), concrete and relevant, not a marketing line
-  You MUST include the creator's TikTok followers count as provided in "Available talents" (never omit it when provided), in addition to the Instagram followers count.
-  If "REACH MUST" is present, also mention that reach proof (views) in the same bullet.
+  Include TikTok + Instagram follower counts when provided in "Available talents".
+  Reach peaks (REACH available) are optional; if cited, keep platform + peak.
 - A short sentence after the list that simply states what these profiles can bring — without stacking qualities. Keep it factual and vary the wording every time (avoid a canned "awareness + credibility + lived-in content" line).`;
 
     const rosterTalentListFr = hasTalentResearch
@@ -1384,18 +1533,18 @@ DYNAMIQUE CONTENU : si TikToks / Reels / posts performent clairement en ce momen
   - Vraie phrase (sujet + verbe), naturelle, scannable.
   - Le FIT doit croiser RECHERCHE CRÉATEUR × recherche marque (influenceStrategy / recentCampaigns / brandPositioning) — ce que la marque FAIT vraiment en influence.
   ${hasCastingAngles
-    ? `- Si « ANGLE CASTING » est fourni pour ce talent : PRIORITÉ à cet angle (c'est le brief casting validé). Tu peux le reformuler en ton mail, mais tu ne le remplaces pas par un fit générique. Les formats cités dans l'angle (unboxing, tutoriel, magasin local…) sont AUTORISÉS car issus du casting.`
+    ? `- Si « ANGLE CASTING » est fourni : piste créative optionnelle. Utilise-la seulement si elle renforce CE pitch ; tu peux l'ignorer ou la reformuler. Les formats de l'angle sont autorisés s'ils sont utilisés.`
     : `- INTERDIT d'inventer un format de campagne que la marque ne fait pas forcément (ex. « teaser costume pour une sortie de série », « unboxing », « haul », « GRWM pour votre lancement ») sauf si ce format est clairement supporté par la recherche marque.
   - Préférer un fit sobre (« pourrait coller aux profils lifestyle / entertainment avec lesquels vous travaillez déjà ») plutôt qu'un brief créatif inventé.`}
   - INTERDIT de nommer une autre marque / concurrent / collab passée du talent. Pas d'abonnés ; pas de bloc TikTok / Instagram / Catégorie. Pas de prix.
-  - Exception : si « PORTÉE OBLIGATOIRE » est présente pour ce talent, intègre la preuve de vues/portée réelle (ex. millions de vues TikTok) dans la même phrase — n'invente aucun chiffre.
+  - Les pics de PORTÉE (disponible) sont optionnels ; si cités, conserve plateforme + pic exact — n'invente aucun chiffre.
   - 1 phrase par talent (2 max), sans bla-bla marketing.
 - Une courte phrase après la liste qui dit, simplement, ce que ces profils peuvent apporter — sans empiler les qualités. Reste factuel et varie la formulation à chaque mail.`
       : `- Transition AVANT la liste — OBLIGATOIRE : inclure systématiquement une observation qui montre que vous avez analysé le marché et leurs collaborations actuelles, en vous appuyant sur la "Stratégie d'influence actuelle de la marque". Formule du type : "En regardant le marché, j'ai vu qu'en ce moment vous travaillez surtout avec des profils [type de profils issus de l'analyse, ex. mamans / lifestyle / beauté]" puis enchaîne sur "dans notre agence nous avons plusieurs créateurs qui peuvent correspondre :". Reprends le type de profils RÉEL déduit de la stratégie fournie (ne l'invente pas). Si la stratégie est "—" ou vide, formule plutôt : "En regardant le marché et votre positionnement, dans notre agence nous avons plusieurs créateurs qui peuvent correspondre :". Reste sobre et naturel, 1 à 2 phrases max.
 - Lister les talents en format clair et aéré avec des tirets :
   Prénom Nom (nombre d’abonnés TikTok – nombre d’abonnés Instagram – Catégorie) → raison courte (10-15 mots max), concrète et pertinente, pas une formule marketing
-  Tu DOIS reprendre le nombre d’abonnés TikTok du créateur tel qu’indiqué dans "Talents disponibles" (ne jamais l’omettre quand il est fourni), en plus du nombre d’abonnés Instagram.
-  Si « PORTÉE OBLIGATOIRE » est présente, cite aussi cette preuve de portée (vues) dans le même tiret.
+  Reprends les abonnés TikTok + Instagram quand fournis dans « Talents disponibles ».
+  Les pics de PORTÉE (disponible) sont optionnels ; si cités, conserve plateforme + pic.
 - Une courte phrase après la liste qui dit, simplement, ce que ces profils peuvent apporter — sans empiler les qualités. Reste factuel et varie la formulation à chaque mail (évite la phrase toute faite type "notoriété + crédibilité + contenu vécu").`;
 
     const beneluxContextEn = isBenelux
@@ -1453,21 +1602,116 @@ DYNAMIQUE CONTENU : si TikToks / Reels / posts performent clairement en ce momen
       }>;
     };
 
-    const fromEmailRaw = String(
+    let fromEmailRaw = String(
       (body as GenerateEmailBody).fromEmail || ""
     )
       .trim()
       .toLowerCase();
-    const joeyCold =
-      isJoeySender(fromEmailRaw) || body.skipLeynaScan === true;
+
+    /** Pipeline indiv : commercial = portefeuille marque (déterministe). */
+    const missionIdEarly = String(
+      (body as GenerateEmailBody).contactMissionId || ""
+    ).trim();
+    const commercialIntelAccess = canRunCommercialIntelAgent({
+      contactMissionId: missionIdEarly || null,
+      role: requestUserRole,
+      adminTest: Boolean(
+        (body as GenerateEmailBody & { adminTest?: boolean }).adminTest
+      ),
+    });
+    const commercialIntelEnabled =
+      isTalentProspecting && commercialIntelAccess.allowed;
+    let indivAssignedSender: IndivAssignedSender | null = null;
+    let commercialIntelSnap: ReturnType<
+      typeof snapshotCommercialIntelligence
+    > | null = null;
+    if (isTalentProspecting) {
+      const missionId = missionIdEarly;
+      let marqueId = String(
+        (body as GenerateEmailBody).marqueId || ""
+      ).trim();
+      // Résoudre marqueId depuis la mission si omis.
+      if (!marqueId && missionId) {
+        const m = await prisma.contactMission.findUnique({
+          where: { id: missionId },
+          select: { marqueId: true },
+        });
+        marqueId = String(m?.marqueId || "").trim();
+      }
+      if (missionId || marqueId) {
+        indivAssignedSender = await resolveIndivAssignedSender({
+          contactMissionId: missionId || null,
+          marqueId: marqueId || null,
+          strictNoSilentLeynaFallback: commercialIntelEnabled,
+        });
+        if (
+          commercialIntelEnabled &&
+          indivAssignedSender.invalidAssignment
+        ) {
+          return NextResponse.json(
+            {
+              error:
+                indivAssignedSender.invalidAssignmentReason ||
+                "Affectation commerciale incohérente — revue manuelle.",
+              code: "INDIV_SENDER_INVALID",
+              promptVersion: INDIV_SALES_AGENT_PROMPT_VERSION,
+            },
+            { status: 422 }
+          );
+        }
+        fromEmailRaw = indivAssignedSender.fromEmail;
+        // Réinjecte marqueId résolu pour la suite.
+        if (marqueId) {
+          (body as GenerateEmailBody).marqueId = marqueId;
+        }
+      } else if (fromEmailRaw.includes("@")) {
+        indivAssignedSender = buildIndivAssignedSenderFromParts({
+          fromEmail: fromEmailRaw,
+          ownerFirstname: ownerFirstnameFromEmail(fromEmailRaw),
+          hasGmailToken: true,
+          usedUnassignedFallback: false,
+        });
+      } else {
+        indivAssignedSender = leynaIndivAssignedSender(null);
+        fromEmailRaw = indivAssignedSender.fromEmail;
+      }
+    }
+
+    // Indiv Joey : portefeuille seul décide (jamais skipLeynaScan client / IA).
+    // Hors indiv : comportement casting inchangé (SOLO/MULTI).
+    const joeyCold = isTalentProspecting
+      ? indivAssignedSender?.voice === "joey" ||
+        isJoeyPortfolioEmail(fromEmailRaw) ||
+        isJoeySender(fromEmailRaw)
+      : isJoeySender(fromEmailRaw) ||
+        isJoeyPortfolioEmail(fromEmailRaw) ||
+        body.skipLeynaScan === true;
 
     let leynaExchange: LeynaRuntime | null = null;
     if (joeyCold) {
+      // Zéro getLeynaExchangeContext / zéro analyse boîte Joey.
       leynaExchange = {
         hasExchange: false,
         hasSentNoReplyOnly: false,
         tone: null,
-        bannerLabel: "Joey · branche A cold · pas de scan Leyna",
+        bannerLabel: isTalentProspecting
+          ? "Joey · cold prospecting · pas de scan Gmail"
+          : "Joey · branche A cold · pas de scan Leyna",
+        alerts: [],
+        promptBlockFr: "",
+        promptBlockEn: "",
+        scanStatus: "empty",
+        fetchedAt: new Date().toISOString(),
+        contacts: [],
+      };
+    } else if (commercialIntelEnabled) {
+      // Agent path : PAS de getLeynaExchangeContext / Grok / Contabo.
+      // L'historique est produit par le Commercial Intelligence Agent plus bas.
+      leynaExchange = {
+        hasExchange: false,
+        hasSentNoReplyOnly: false,
+        tone: null,
+        bannerLabel: "Commercial Intelligence Agent · analyse autonome",
         alerts: [],
         promptBlockFr: "",
         promptBlockEn: "",
@@ -1758,21 +2002,27 @@ ${angleAdaptEn}- LENGTH: no ~300-word ceiling. With several talents, develop eac
     const firstContactProspectingExtraFr =
       !hasLeynaExchange && isTalentProspecting
         ? `
-CONSIGNES PREMIER CONTACT PROSPECTION TALENT (hors relance) :
+CONSIGNES PREMIER CONTACT — PIPELINE INDIV (hors relance) :
+- Applique le PROMPT SYSTÈME SALES (identité BD, anti-IA, personnalisation concrète, présentation talent courte).
 - STRUCTURE COURTE (4 blocs max après le salut) : accroche marque minimale → UNE raison vérifiable → UNE idée de contenu alignée sur ce qu’il/elle publie vraiment (ou l’angle mission) → CTA 1 phrase.
-- LONGUEUR : ~80–140 mots hors salut/clôture.
+- LONGUEUR : ~70–130 mots hors salut/clôture (max 180).
 - Chaque affirmation doit être étayée (brief / recherche créateur / recherche marque). Sinon : supprimer.
 - INTERDIT d’empiler hashtags, listes de produits, KPI ; INTERDIT jargon interne (« côté strategy », etc.).
+- Lien talent déjà en hyperlien → JAMAIS « tu peux retrouver son profil » / « voici son profil ».
+- ${GLOWUP_SALES_ANTI_IA_BANS_FR}
 `
         : "";
     const firstContactProspectingExtraEn =
       !hasLeynaExchange && isTalentProspecting
         ? `
-FIRST-CONTACT TALENT PROSPECTING RULES (not for follow-ups):
+FIRST-CONTACT — INDIV PIPELINE (not for follow-ups):
+- Apply the SALES SYSTEM PROMPT (BD identity, anti-AI, concrete personalization, short talent pitch).
 - SHORT STRUCTURE (max 4 blocks after greeting): minimal brand hook → ONE verifiable reason → ONE content idea aligned with what they actually publish (or mission angle) → CTA 1 sentence.
-- LENGTH: ~80–140 words excluding greeting/closing.
+- LENGTH: ~70–130 words excluding greeting/closing (max 180).
 - Every claim must be backed (brief / creator research / brand research). Otherwise delete it.
 - FORBIDDEN stacking hashtags, product lists, KPIs; FORBIDDEN internal jargon ("strategy side", etc.).
+- Talent link is already a hyperlink → NEVER "you can find their profile" / "here's their profile".
+- ${GLOWUP_SALES_ANTI_IA_BANS_EN}
 `
         : "";
     /**
@@ -1807,9 +2057,33 @@ JOEY · INDIV PROSPECTING (priority):
     const groundingBlockEn =
       firstContactProspectingExtraEn + joeyIndivColdExtraEn;
 
+    const salesIdentityBlock = `${GLOWUP_SALES_COPYWRITING_PROMPT_FR}
+
+CONTRAINTES TECHNIQUES PRODUIT (prioritaires en cas de conflit avec le prompt ci-dessus) :
+- Respecte strictement la STRUCTURE, les salutations exactes, les CTA et la clôture imposées plus bas.
+- Multi-talents / brief projet long : la limite 70–130 mots ne s'applique pas.
+- N'invente rien hors contexte fourni.
+- Le @ / lien talent est déjà un hyperlien → jamais « retrouver son profil ».
+${
+  isTalentProspecting
+    ? `
+MODE PIPELINE INDIV (1 talent × 1 marque) — PRIORITAIRE :
+- C’est une recommandation de talent / prospection ciblée (sections 6–8 du prompt sales).
+- Longueur idéale 70–130 mots hors signature ; max 180.
+- Présentation talent courte : 1 différenciant + 1 preuve / contenu + fit marque — pas une bio.
+- Objectif = envie de répondre (brief / intérêt), pas un PowerPoint.
+- Ton section 11 (références de ton, pas de copier-coller systématique).
+`
+    : ""
+}
+
+---
+
+`;
+
     const GROK_SYSTEM_PROMPT =
       language === "en"
-        ? `You write like a human who works in influencer marketing and knows the field well, not like an AI. You're part of the Glow Up Agence team and you're writing to a professional (a brand, a marketing/influence team) you respect.
+        ? `${salesIdentityBlock}You write like a human who works in influencer marketing and knows the field well, not like an AI. You're part of the Glow Up Agence team and you're writing to a professional (a brand, a marketing/influence team) you respect.
 Expected tone: professional, composed and polished, yet natural and genuine — never corporate, never casual. The goal is that the recipient does not guess this was generated: it should read like a real, well-written email from a human, not like a calibrated sales pitch nor a chatty message between friends.
 Avoid stacking superlatives: maximum 1-2 compliments in the whole email, and only if deserved. Always prefer a concrete, verifiable observation (a specific product, a launch, a type of collaboration they run) over generic flattery. No slang or loose casual phrasing.
 
@@ -1957,7 +2231,7 @@ Reply ONLY with valid JSON and nothing else:
   "body": "full email text with \\n line breaks and allowed Markdown bold"
 }
 `
-        : `Tu écris comme un humain qui travaille dans l'influence et connaît bien le milieu, pas comme une IA. Tu fais partie de l'équipe Glow Up Agence et tu t'adresses à un·e professionnel·le (marque, équipe marketing/influence) que tu respectes.
+        : `${salesIdentityBlock}Tu écris comme un humain qui travaille dans l'influence et connaît bien le milieu, pas comme une IA. Tu fais partie de l'équipe Glow Up Agence et tu t'adresses à un·e professionnel·le (marque, équipe marketing/influence) que tu respectes.
 ${toneIntroFr} L'objectif est que la personne en face ne devine pas que c'est généré : ça doit ressembler à un vrai mail bien écrit par un humain, pas à un mail commercial calibré ni à un message décontracté entre potes.
 Évite l'accumulation de superlatifs : maximum 1 à 2 compliments dans tout le mail, et seulement s'ils sont mérités. Préfère toujours une observation concrète et vérifiable (un produit précis, un lancement, un type de collaboration qu'ils mènent) plutôt qu'une flatterie générale. Pas d'argot ni d'anglicismes relâchés.
 
@@ -2147,6 +2421,1585 @@ Réponds UNIQUEMENT avec un JSON valide et rien d’autre :
           );
         })
       );
+
+    // ── Pipeline indiv : prompt v2 + QC + retry (ne touche pas SOLO/MULTI) ──
+    if (isTalentProspecting) {
+      const assigned =
+        indivAssignedSender ||
+        leynaIndivAssignedSender(null);
+      const primaryTalent = body.talents[0];
+      const talentName = String(primaryTalent?.name || projectBrief?.creatorName || "").trim();
+      const tr0 = talentResearchList[0] || null;
+      const igUrl = getInstagramProfileUrl(primaryTalent?.instagram);
+      const talentIgHtml = igUrl
+        ? `<a href="${igUrl}"><strong>${talentName}</strong></a>`
+        : null;
+      const mediaKitUrl = resolveTalentCustomKitUrl({ fullName: talentName });
+      const senderVoice = assigned.voice;
+      const senderFirstName = assigned.ownerFirstname;
+      // Joey = toujours cold prospecting (pas d’historique Gmail exploité).
+      const historyTier = joeyCold
+        ? ("cold" as const)
+        : resolveIndivHistoryTier({
+            hasDirectRecipientExchange: Boolean(hasDirectRecipientExchange),
+            isOngoingThread:
+              Boolean(hasDirectRecipientExchange) &&
+              Boolean(leynaExchange?.hasExchange),
+            isRegularContact:
+              Boolean(hasDirectRecipientExchange) &&
+              (leynaExchange?.contacts?.length || 0) > 0 &&
+              (leynaExchange?.contacts || []).some(
+                (c) => (c.messageCount || 0) >= 3 || c.status === "exchange"
+              ),
+            isActiveClient: /client|en cours|ongoing|collab/i.test(
+              String(leynaExchange?.bannerLabel || "")
+            ),
+            isFormerClient: /ancien|former|passé|past collab/i.test(
+              String(leynaExchange?.bannerLabel || "") +
+                String(leynaExchange?.promptBlockFr || "")
+            ),
+          });
+      // Synthèse commerciale — Joey = skip ; agent path remplace Contabo/Grok.
+      let commercialHistory: IndivCommercialHistoryResult | null = null;
+      const promptVersionOut = commercialIntelEnabled
+        ? INDIV_SALES_AGENT_PROMPT_VERSION
+        : INDIV_SALES_PROMPT_VERSION;
+      if (!joeyCold && commercialIntelEnabled) {
+        try {
+          const marqueId = String(
+            (body as GenerateEmailBody).marqueId || ""
+          ).trim();
+          if (!marqueId) {
+            return NextResponse.json(
+              {
+                error:
+                  "marqueId manquant — Commercial Intelligence Agent impossible.",
+                code: "INDIV_MARQUE_MISSING",
+                promptVersion: promptVersionOut,
+              },
+              { status: 422 }
+            );
+          }
+          const talentId =
+            String(
+              (projectBrief as { talentId?: string } | null)?.talentId || ""
+            ).trim() ||
+            String(
+              (body.talents?.[0] as { talentId?: string } | undefined)?.talentId ||
+                ""
+            ).trim() ||
+            null;
+          const missionIdCi = String(
+            (body as GenerateEmailBody).contactMissionId || ""
+          ).trim();
+          let reusedMissionCi = false;
+          if (missionIdCi) {
+            const mRow = await prisma.contactMission.findUnique({
+              where: { id: missionIdCi },
+              select: { castingResearchSnapshot: true },
+            });
+            const mSnap =
+              mRow?.castingResearchSnapshot &&
+              typeof mRow.castingResearchSnapshot === "object" &&
+              !Array.isArray(mRow.castingResearchSnapshot)
+                ? (mRow.castingResearchSnapshot as Record<string, unknown>)
+                : null;
+            if (
+              mSnap &&
+              isFreshCommercialIntelOnMission(mSnap) &&
+              isValidCommercialIntelSnapshot(mSnap.commercialIntelligence)
+            ) {
+              commercialIntelSnap = mSnap.commercialIntelligence as ReturnType<
+                typeof snapshotCommercialIntelligence
+              >;
+              commercialHistory = {
+                analyzedAt: String(
+                  mSnap.commercialIntelligenceSavedAt ||
+                    new Date().toISOString()
+                ),
+                fromCache: true,
+                source: "commercial-intel-agent-mission-reuse",
+                scanStatus: String(
+                  (commercialIntelSnap.context as { scanStatus?: string })
+                    ?.scanStatus ||
+                    (commercialIntelSnap.global as { scanStatus?: string })
+                      ?.scanStatus ||
+                    "ok"
+                ),
+                synthesis: commercialIntelSnap as object,
+                exchangeRefs: {},
+              } as IndivCommercialHistoryResult;
+              reusedMissionCi = true;
+            }
+          }
+          if (!reusedMissionCi) {
+            const intel = await runCommercialIntelligenceAgent({
+              marqueId,
+              brandName,
+              talentId,
+              talentName,
+              recipientEmails,
+              contactMissionId: missionIdCi || null,
+            });
+            commercialIntelSnap = snapshotCommercialIntelligence(intel, {
+              missionRecipientEmails: recipientEmails,
+            });
+            commercialHistory = commercialIntelToIndivHistory(intel);
+            if (missionIdCi) {
+              try {
+                await persistCommercialIntelOnMission({
+                  contactMissionId: missionIdCi,
+                  snapshot: commercialIntelSnap as Record<string, unknown>,
+                  accessReason: commercialIntelAccess.reason,
+                });
+              } catch {
+                /* non-bloquant */
+              }
+            }
+          }
+          const decision = String(
+            (commercialIntelSnap?.context as { decision?: string })?.decision ||
+              (commercialIntelSnap?.global as { decision?: string })?.decision ||
+              ""
+          ).toUpperCase();
+          const scanStatus = String(
+            (commercialIntelSnap?.context as { scanStatus?: string })
+              ?.scanStatus ||
+              (commercialIntelSnap?.global as { scanStatus?: string })
+                ?.scanStatus ||
+              "ok"
+          );
+          if (leynaExchange) {
+            leynaExchange = {
+              ...leynaExchange,
+              hasExchange: Boolean(
+                (commercialIntelSnap?.global as { lastInboundAt?: string })
+                  ?.lastInboundAt ||
+                  (
+                    (commercialIntelSnap?.global as { contacts?: unknown[] })
+                      ?.contacts || []
+                  ).length
+              ),
+              bannerLabel: `Commercial Intelligence · ${decision}${
+                reusedMissionCi ? " (réutilisé)" : ""
+              }`,
+              scanStatus:
+                scanStatus === "failed"
+                  ? "failed"
+                  : scanStatus === "empty"
+                    ? "empty"
+                    : "ok",
+            };
+          }
+          // canDraft = source de vérité (opt-out CRM contact ≠ block marque).
+          if (commercialIntelSnap?.canDraft === false) {
+            return NextResponse.json(
+              {
+                error:
+                  String(commercialIntelSnap?.suspendReason || "") ||
+                  String(
+                    (commercialIntelSnap?.context as { decisionReason?: string })
+                      ?.decisionReason || ""
+                  ) ||
+                  (decision === "BLOCK"
+                    ? "Décision BLOCK — rédaction annulée."
+                    : "Rédaction bloquée par la politique commerciale."),
+                code: "INDIV_COMMERCIAL_INTEL_BLOCK",
+                commercialIntelligence: commercialIntelSnap,
+                promptVersion: promptVersionOut,
+              },
+              { status: 422 }
+            );
+          }
+          if (decision === "MANUAL_REVIEW" && scanStatus === "failed") {
+            return NextResponse.json(
+              {
+                error:
+                  String(
+                    (commercialIntelSnap?.context as { decisionReason?: string })
+                      ?.decisionReason || ""
+                  ) || "Analyse Gmail en échec — ne pas traiter en cold.",
+                code: "INDIV_COMMERCIAL_INTEL_FAILED",
+                commercialIntelligence: commercialIntelSnap,
+                promptVersion: promptVersionOut,
+              },
+              { status: 422 }
+            );
+          }
+        } catch (e) {
+          console.warn(
+            "[generate-email] commercial intel agent fail:",
+            e instanceof Error ? e.message : e
+          );
+          return NextResponse.json(
+            {
+              error: `Commercial Intelligence Agent: ${
+                e instanceof Error ? e.message : String(e)
+              }`,
+              code: "INDIV_COMMERCIAL_INTEL_FAILED",
+              promptVersion: promptVersionOut,
+            },
+            { status: 422 }
+          );
+        }
+      } else if (!joeyCold) {
+        try {
+          const marqueId = String(
+            (body as GenerateEmailBody).marqueId || ""
+          ).trim();
+          commercialHistory = await getOrRefreshIndivCommercialHistory({
+            marqueId: marqueId || null,
+            brandName,
+            talentName,
+            recipientEmails,
+            agencyName: agencyName || null,
+            preloadedCtx: (leynaExchange || null) as Parameters<
+              typeof getOrRefreshIndivCommercialHistory
+            >[0]["preloadedCtx"],
+            preferChatGptWeb: true,
+            vpsPollTimeoutMs: 100_000,
+          });
+        } catch (e) {
+          console.warn(
+            "[generate-email] indiv commercial history soft-fail:",
+            e instanceof Error ? e.message : e
+          );
+        }
+      }
+
+      if (commercialHistory?.synthesis.suspendProspecting) {
+        return NextResponse.json(
+          {
+            error:
+              commercialHistory.synthesis.suspendReason ||
+              "Prospection suspendue — historique commercial (opt-out / restriction).",
+            code: "INDIV_PROSPECTING_SUSPENDED",
+            commercialHistory: commercialHistory.synthesis,
+            commercialIntelligence: commercialIntelSnap,
+            promptVersion: promptVersionOut,
+          },
+          { status: 422 }
+        );
+      }
+
+      const commercialHistoryBlock = commercialIntelEnabled
+        ? commercialIntelSnap
+          ? formatCommercialIntelForPrompt(
+              {
+                global: commercialIntelSnap.global,
+                context: commercialIntelSnap.context,
+                metrics: commercialIntelSnap.metrics,
+                suspendProspecting: Boolean(
+                  commercialIntelSnap.suspendProspecting
+                ),
+                suspendReason: commercialIntelSnap.suspendReason,
+              },
+              language
+            )
+          : formatIndivCommercialHistoryForPrompt(commercialHistory, language)
+        : formatIndivCommercialHistoryForPrompt(commercialHistory, language);
+
+      const selectedContextBrief = buildIndivSelectedContextBrief({
+        brandName,
+        talentName,
+        strategyReason: projectBrief?.strategyReason,
+        recommendedAngle:
+          commercialHistory?.synthesis.preferredAngle ||
+          projectBrief?.recommendedAngle,
+        draftContext: projectBrief?.draftContext,
+        talentResearch: tr0
+          ? {
+              name: tr0.name,
+              whoTheyAre: tr0.whoTheyAre,
+              whatTheyDo: tr0.whatTheyDo,
+              whyRelevant: tr0.whyRelevant,
+              proofPoints: tr0.proofPoints,
+              contentThemes: tr0.contentThemes,
+              suggestedAngle: tr0.suggestedAngle,
+            }
+          : null,
+        brandResearch: {
+          newProducts: body.brandResearch?.newProducts,
+          brandPositioning: body.brandResearch?.brandPositioning,
+          influenceStrategy: body.brandResearch?.influenceStrategy,
+          recentCampaigns: body.brandResearch?.recentCampaigns,
+          availabilityFrEu: body.brandResearch?.availabilityFrEu,
+        },
+        // Ancrage perso court seulement — jamais le dump Gmail complet.
+        recipientPersonalHistory:
+          hasDirectRecipientExchange && !joeyCold
+            ? (
+                commercialHistory?.synthesis.historyToMention || []
+              ).slice(0, 2).join(" · ") || null
+            : null,
+        hasDirectRecipientExchange: Boolean(hasDirectRecipientExchange) && !joeyCold,
+        language,
+      });
+      const antiRepetitionBlock = await loadRecentIndivSenderFingerprints({
+        fromEmailHint: assigned.fromEmail,
+        limit: 8,
+      });
+
+      const greeting =
+        language === "en"
+          ? `Hi ${firstNameToken},`
+          : `${useTutoiement ? "Hello" : "Bonjour"} ${firstNameToken},`;
+      const hopeLine =
+        language === "en" ? "I hope you are doing well?" : hopeLineFr;
+      const closing = resolveIndivClosing(historyTier, language);
+
+      const brandContextBlock = [
+        newProducts ? `New products: ${newProducts}` : "",
+        brandPositioning ? `Positioning: ${brandPositioning}` : "",
+        influenceStrategy ? `Influence: ${influenceStrategy}` : "",
+        body.brandResearch?.recentCampaigns
+          ? `Campaigns: ${body.brandResearch.recentCampaigns}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      const adminTestWriting = Boolean(
+        (body as GenerateEmailBody).adminTest
+      );
+      const compareWriting = Boolean(
+        (body as GenerateEmailBody).compareWritingProviders
+      );
+      const salesWritingAccess = resolveSalesWritingAccess({
+        adminTest: adminTestWriting || compareWriting,
+      });
+      const useSalesWritingAgent =
+        isTalentProspecting && salesWritingAccess.allowed;
+
+      // ── Sales Writing Agent (INDIV) — 1 LLM + rewrite max ; pas de fallback silencieux ──
+      if (useSalesWritingAgent && !compareWriting) {
+        let libraryExamples: Awaited<
+          ReturnType<typeof selectLibraryExamples>
+        > = [];
+        // Référence admin gelée : Astra FREE_WRITING+EDITORIAL+Compact (voir reference-config).
+        // Body writingPromptProfile explicite prime. Rollback : SALES_WRITING_REFERENCE_CONFIG=legacy_c.
+        // Writing Library : approved:true uniquement — jamais les seeds pending.
+        const writingPromptProfile = resolveWritingPromptProfile({
+          requested: (body as GenerateEmailBody).writingPromptProfile,
+          adminTest: adminTestWriting,
+        }) as SalesWritingPromptProfile;
+        const writingReasoningEffort = getSalesWritingReasoningEffort();
+
+        try {
+          // V1 : FREE_WRITING / Compact / baseline → Writing Library désactivée.
+          // Code library conservé ; pending CEO non approved ; legacy_c peut encore
+          // charger des exemples approved si rollback explicite.
+          libraryExamples =
+            writingPromptProfile === "free_writing" ||
+            writingPromptProfile === "baseline" ||
+            writingPromptProfile === "compact_context"
+              ? []
+              : await selectLibraryExamples({
+                  language,
+                  voice: senderVoice,
+                  joeyCold,
+                  historyTier: String(historyTier || "cold"),
+                  excludeFollowUpForCold:
+                    String(historyTier || "") === "cold" || joeyCold,
+                  limit: 5,
+                });
+        } catch (e) {
+          console.warn(
+            "[generate-email] writing library unavailable:",
+            e instanceof Error ? e.message : e
+          );
+        }
+
+        const namedContacts = Array.isArray(
+          (body as GenerateEmailBody).recipientContacts
+        )
+          ? (body as GenerateEmailBody).recipientContacts || []
+          : [];
+        // Destinataires = mission/CRM explicites uniquement — jamais preferredContact CI.
+        const recipientList = (
+          body.recipientEmails ||
+          namedContacts.map((c) => c.email) ||
+          []
+        )
+          .map((email) => {
+            const em = String(email || "").trim().toLowerCase();
+            const named = namedContacts.find(
+              (c) => String(c.email || "").trim().toLowerCase() === em
+            );
+            const contact = (leynaExchange?.contacts || []).find(
+              (c) => String(c.email || "").toLowerCase() === em
+            );
+            const displayName =
+              String(named?.name || "").trim() ||
+              [named?.firstname, named?.lastname]
+                .map((x) => String(x || "").trim())
+                .filter(Boolean)
+                .join(" ") ||
+              (firstNameToken &&
+              !String(firstNameToken).includes("{{") &&
+              namedContacts.length <= 1
+                ? firstNameToken
+                : "") ||
+              em.split("@")[0] ||
+              null;
+            return {
+              email: em,
+              name: displayName,
+              messageCount: contact?.messageCount,
+              status: contact?.status || null,
+              // Leyna contact tone OU preuve CI individuelle explicite (jamais warm seul).
+              useTutoiement: resolveRecipientTutoiement({
+                email: em,
+                name: displayName,
+                joeyCold,
+                leynaContactTone: contact?.tone ?? null,
+                ciSnap: joeyCold ? null : commercialIntelSnap,
+              }),
+            };
+          })
+          .filter((r) => r.email.includes("@"));
+
+        // Enrichir Brand/Talent depuis snapshot mission si le body est pauvre
+        // Compact Context : Brand Research / Talent Research / CRM séparés.
+        // CRM (talentsString) ≠ traits éditoriaux observés.
+        const crmTalentBlock = talentsString;
+        // Observé uniquement — whyRelevant = hypothèse de fit (via selectedContextBrief).
+        const formatTalentResearchObserved = (
+          t: Record<string, unknown> | null | undefined
+        ) =>
+          [
+            t?.whoTheyAre,
+            t?.whatTheyDo,
+            t?.profileAnalysis,
+            t?.contentThemes,
+            t?.proofPoints,
+          ]
+            .map((x) => String(x || "").trim())
+            .filter(Boolean)
+            .join("\n");
+        const talentResearchFromBody = formatTalentResearchObserved(
+          tr0 as Record<string, unknown> | null
+        );
+        let effectiveBrandBlock = brandContextBlock;
+        let effectiveTalentBlock = talentResearchFromBody;
+        let hasBrandResearchFields = Boolean(
+          body.brandResearch?.brandPositioning ||
+            body.brandResearch?.influenceStrategy ||
+            body.brandResearch?.newProducts ||
+            body.brandResearch?.recentCampaigns
+        );
+        // Complétude : champs observés OU whyRelevant encore présent dans le body/snapshot
+        let hasTalentResearchFields =
+          effectiveTalentBlock.length >= 60 ||
+          Boolean(tr0?.whoTheyAre || tr0?.whyRelevant || tr0?.contentThemes);
+        if (
+          (!hasBrandResearchFields || !hasTalentResearchFields) &&
+          missionIdEarly
+        ) {
+          try {
+            const mSnapRow = await prisma.contactMission.findUnique({
+              where: { id: missionIdEarly },
+              select: { castingResearchSnapshot: true },
+            });
+            const mSnap =
+              mSnapRow?.castingResearchSnapshot &&
+              typeof mSnapRow.castingResearchSnapshot === "object" &&
+              !Array.isArray(mSnapRow.castingResearchSnapshot)
+                ? (mSnapRow.castingResearchSnapshot as Record<string, unknown>)
+                : null;
+            const br = mSnap?.brandResearch as
+              | Record<string, string>
+              | undefined;
+            const trList = Array.isArray(mSnap?.talentResearch)
+              ? (mSnap!.talentResearch as Array<Record<string, string>>)
+              : [];
+            if (br && !hasBrandResearchFields) {
+              effectiveBrandBlock = [
+                br.newProducts ? `New products: ${br.newProducts}` : "",
+                br.brandPositioning ? `Positioning: ${br.brandPositioning}` : "",
+                br.influenceStrategy ? `Influence: ${br.influenceStrategy}` : "",
+                br.recentCampaigns ? `Campaigns: ${br.recentCampaigns}` : "",
+              ]
+                .filter(Boolean)
+                .join("\n");
+              hasBrandResearchFields = effectiveBrandBlock.length >= 40;
+            }
+            if (trList[0] && effectiveTalentBlock.length < 60) {
+              effectiveTalentBlock = formatTalentResearchObserved(trList[0]);
+              hasTalentResearchFields =
+                effectiveTalentBlock.length >= 60 ||
+                Boolean(
+                  trList[0].whoTheyAre ||
+                    trList[0].whyRelevant ||
+                    trList[0].contentThemes
+                );
+            }
+          } catch {
+            /* soft */
+          }
+        }
+        // Dernier recours affichage : CRM seul, clairement non-observé
+        if (!effectiveTalentBlock.trim() && crmTalentBlock.trim()) {
+          effectiveTalentBlock =
+            "(Talent Research indisponible — ne pas inventer de contenus ; stats CRM ci-dessous uniquement.)";
+        }
+
+        const completeness = assessWritingContextCompleteness({
+          brandContextBlock: effectiveBrandBlock,
+          talentBlock: effectiveTalentBlock,
+          hasBrandResearchFields,
+          hasTalentResearchFields,
+          recipientCount: recipientList.length,
+          hasCommercialIntel: Boolean(commercialIntelSnap) && !joeyCold,
+          joeyCold,
+        });
+        if (!completeness.ok) {
+          return NextResponse.json(
+            {
+              error:
+                "Contexte rédactionnel incomplet — Brand/Talent Research ou destinataires manquants.",
+              code: "WRITING_CONTEXT_INCOMPLETE",
+              missing: completeness.missing,
+              promptVersion: SALES_WRITING_PROMPT_VERSION,
+              commercialIntelligence: commercialIntelSnap,
+            },
+            { status: 422 }
+          );
+        }
+
+        // Référence factuelle CRM (stats structurées) — pas le brief PORTÉE/recherche
+        const factualReferenceBlock = body.talents
+          .map((t) => {
+            const ref = buildCrmFactualReferenceBlock(
+              t,
+              language === "en" ? "en" : "fr"
+            );
+            return ref
+              ? `${String(t.name || "").trim()}: ${ref}`
+              : "";
+          })
+          .filter(Boolean)
+          .join("\n");
+
+        let compactBriefForDebug: unknown = null;
+        const useCompactCtx = shouldUseCompactSalesWritingContext(
+          writingPromptProfile
+        );
+        const writingCtx = (() => {
+          if (useCompactCtx) {
+            const built = buildCompactSalesWritingContext({
+              language,
+              brandName,
+              talentName,
+              talentInstagramHtml: talentIgHtml,
+              mediaKitUrl,
+              senderVoice,
+              senderFirstName,
+              recipients: recipientList,
+              commercialIntelSnap: joeyCold ? null : commercialIntelSnap,
+              brandContextBlock: effectiveBrandBlock,
+              talentBlock: effectiveTalentBlock,
+              crmTalentBlock,
+              selectedAngleBrief: selectedContextBrief,
+              factualReferenceBlock,
+              joeyCold,
+              multiSolicitGuards: [],
+            });
+            compactBriefForDebug = built.compactBrief;
+            return built.context;
+          }
+          return buildSalesWritingContext({
+            language,
+            brandName,
+            talentName,
+            talentInstagramHtml: talentIgHtml,
+            mediaKitUrl,
+            senderVoice,
+            senderFirstName,
+            historyTier,
+            recipients: recipientList,
+            commercialIntelSnap: joeyCold ? null : commercialIntelSnap,
+            brandContextBlock: effectiveBrandBlock,
+            talentBlock: effectiveTalentBlock,
+            selectedAngleBrief: selectedContextBrief,
+            antiRepetitionBlock,
+            libraryExamples:
+              writingPromptProfile === "baseline" ? [] : libraryExamples,
+            joeyCold,
+            multiSolicitGuards: [],
+            factualReferenceBlock,
+          });
+        })();
+
+        const polishRecipientHtml = (rawHtml: string, rawText: string) => {
+          // Préserver le HTML riche inline (FREE_WRITING commence souvent par « Bonjour »)
+          let asHtml = coerceSalesWritingBodyHtml(rawHtml, rawText);
+          asHtml = upgradeTalentLinksInHtml(
+            asHtml,
+            (body.talents ?? []).map((t) => {
+              const parts = String(t.name || "").trim().split(/\s+/);
+              return {
+                prenom: parts[0] || "",
+                nom: parts.slice(1).join(" ") || "",
+                instagram: t.instagram,
+              };
+            })
+          );
+          asHtml = stripTalentbookFromHtml(asHtml);
+          asHtml = stripDuplicateGreeting(asHtml);
+          asHtml = stripOwnerFirstnameToken(asHtml);
+          asHtml = scrubIdentityLabels(asHtml);
+          asHtml = enforceIndivSenderIdentityInHtml(
+            asHtml,
+            senderFirstName,
+            language
+          );
+          asHtml = rewriteLocalhostKitUrlsInHtml(asHtml);
+          // Une seule passe kit, APRÈS rewrite localhost → idempotente
+          if (customKitTalents.length > 0) {
+            asHtml = ensureCustomKitLinksInHtml(
+              asHtml,
+              customKitTalents,
+              language === "en" ? "en" : "fr"
+            );
+          }
+          return asHtml;
+        };
+
+        const regenerateEmail = String(
+          (body as GenerateEmailBody).regenerateRecipientEmail || ""
+        )
+          .trim()
+          .toLowerCase();
+
+        let recipientDrafts: RecipientDraftResult[] = [];
+        let writingMetrics: Record<string, unknown> = {};
+        let modelOut = "";
+        const writingMode =
+          regenerateEmail
+            ? ("regenerate-one" as const)
+            : writingCtx.recipients.length > 1
+              ? ("multi" as const)
+              : ("single" as const);
+        const systemPromptForDebug =
+          writingMode === "multi"
+            ? buildMultiSystemPrompt(writingCtx, null, writingPromptProfile)
+            : previewSingleSystemPrompt(
+                regenerateEmail
+                  ? {
+                      ...writingCtx,
+                      recipients: writingCtx.recipients.filter(
+                        (r) => r.email === regenerateEmail
+                      ),
+                    }
+                  : writingCtx,
+                writingPromptProfile
+              );
+        let writingDebug: Record<string, unknown> | null = adminTestWriting
+          ? {
+              ...buildSalesWritingDebugPayload({
+                context: writingCtx,
+                systemPrompt: systemPromptForDebug,
+                mode: writingMode,
+              }),
+              promptProfile: writingPromptProfile,
+              useCompactContext: useCompactCtx,
+              reasoningEffort: writingReasoningEffort,
+              referenceConfig: describeSalesWritingReference(),
+              note:
+                "DRAFT_READY ≠ autorisation d'envoi — gates CI / canSendCandidate / revue humaine restent actifs.",
+              ...(compactBriefForDebug
+                ? { compactCommercialBrief: compactBriefForDebug }
+                : {}),
+            }
+          : null;
+
+        try {
+          if (regenerateEmail) {
+            // Contexte LLM : 1 destinataire (périmètre) + faits commerciaux partagés
+            const oneRecipients = recipientList.filter(
+              (r) => r.email === regenerateEmail
+            );
+            const regenCtx = useCompactCtx
+              ? buildCompactSalesWritingContext({
+                  language,
+                  brandName,
+                  talentName,
+                  talentInstagramHtml: talentIgHtml,
+                  mediaKitUrl,
+                  senderVoice,
+                  senderFirstName,
+                  recipients: oneRecipients.length
+                    ? oneRecipients
+                    : writingCtx.recipients.filter(
+                        (r) => r.email === regenerateEmail
+                      ),
+                  commercialIntelSnap: joeyCold ? null : commercialIntelSnap,
+                  brandContextBlock: effectiveBrandBlock,
+                  talentBlock: effectiveTalentBlock,
+                  crmTalentBlock,
+                  selectedAngleBrief: selectedContextBrief,
+                  factualReferenceBlock,
+                  joeyCold,
+                  multiSolicitGuards: [],
+                }).context
+              : {
+                  ...writingCtx,
+                  recipients: writingCtx.recipients.filter(
+                    (r) => r.email === regenerateEmail
+                  ),
+                };
+            if (!regenCtx.recipients.length) {
+              throw new Error(
+                `Destinataire introuvable pour régénération: ${regenerateEmail}`
+              );
+            }
+
+            const { draft, single } = await regenerateOneRecipientDraft({
+              context: regenCtx,
+              recipientEmail: regenerateEmail,
+              adminTest: adminTestWriting,
+              correctionFeedback: null,
+              promptProfile: writingPromptProfile,
+              captureRawLlmIo: adminTestWriting,
+              reasoningEffort: writingReasoningEffort,
+            });
+
+            const mapDraft = (
+              d: Record<string, unknown>
+            ): (RecipientDraftResult & {
+              needsManualReview?: boolean;
+              qualityIssues?: string[];
+              canSendCandidate?: boolean;
+            }) | null => {
+              const em = String(d.email || "")
+                .trim()
+                .toLowerCase();
+              if (!em.includes("@")) return null;
+              return {
+                email: em,
+                name: (d.name as string | null | undefined) || null,
+                decision:
+                  (d.decision as RecipientDraftResult["decision"]) ||
+                  "DRAFT_READY",
+                subject: String(d.subject || ""),
+                bodyHtml: String(d.bodyHtml || ""),
+                bodyText: String(d.bodyText || ""),
+                angleUsed: String(d.angleUsed || ""),
+                commercialOpportunityChosen: String(
+                  d.commercialOpportunityChosen || ""
+                ),
+                commercialOpportunityReason: String(
+                  d.commercialOpportunityReason || ""
+                ),
+                commercialOpportunityFacts: Array.isArray(
+                  d.commercialOpportunityFacts
+                )
+                  ? d.commercialOpportunityFacts.map(String)
+                  : [],
+                language: d.language === "en" ? "en" : "fr",
+                qc: {
+                  passed: Boolean(
+                    (d.qc as { passed?: boolean } | undefined)?.passed
+                  ),
+                  blocking: Array.isArray(
+                    (d.qc as { blocking?: unknown } | undefined)?.blocking
+                  )
+                    ? (
+                        (d.qc as { blocking: unknown[] }).blocking || []
+                      ).map(String)
+                    : [],
+                  warnings: Array.isArray(
+                    (d.qc as { warnings?: unknown } | undefined)?.warnings
+                  )
+                    ? (
+                        (d.qc as { warnings: unknown[] }).warnings || []
+                      ).map(String)
+                    : [],
+                },
+                blockedReason:
+                  d.blockedReason == null ? null : String(d.blockedReason),
+                noAngleReason:
+                  d.noAngleReason == null ? null : String(d.noAngleReason),
+                // Préserver gates / revue pour les siblings (pas de recalcul)
+                needsManualReview:
+                  typeof d.needsManualReview === "boolean"
+                    ? d.needsManualReview
+                    : undefined,
+                qualityIssues: Array.isArray(d.qualityIssues)
+                  ? d.qualityIssues.map(String)
+                  : undefined,
+                canSendCandidate:
+                  typeof d.canSendCandidate === "boolean"
+                    ? d.canSendCandidate
+                    : undefined,
+              };
+            };
+
+            const map = new Map<string, RecipientDraftResult>();
+            // 1) Snapshot mission = source de vérité persistée
+            try {
+              const missionIdForDrafts = String(
+                (body as GenerateEmailBody).contactMissionId ||
+                  missionIdEarly ||
+                  ""
+              ).trim();
+              if (missionIdForDrafts) {
+                const row = await prisma.contactMission.findUnique({
+                  where: { id: missionIdForDrafts },
+                  select: { castingResearchSnapshot: true },
+                });
+                const snap =
+                  row?.castingResearchSnapshot &&
+                  typeof row.castingResearchSnapshot === "object" &&
+                  !Array.isArray(row.castingResearchSnapshot)
+                    ? (row.castingResearchSnapshot as Record<string, unknown>)
+                    : null;
+                const snapDrafts = Array.isArray(snap?.recipientDrafts)
+                  ? (snap!.recipientDrafts as Array<Record<string, unknown>>)
+                  : [];
+                for (const d of snapDrafts) {
+                  const mapped = mapDraft(d);
+                  if (mapped) map.set(mapped.email, mapped);
+                }
+              }
+            } catch {
+              /* soft — on continue avec le body UI */
+            }
+            // 2) Overlay UI (peut contenir des edits manuels plus récents)
+            const existing = Array.isArray(
+              (body as GenerateEmailBody).existingRecipientDrafts
+            )
+              ? (body as GenerateEmailBody).existingRecipientDrafts || []
+              : [];
+            for (const d of existing) {
+              const mapped = mapDraft(d as Record<string, unknown>);
+              if (!mapped) continue;
+              const prev = map.get(mapped.email);
+              const incomingUsable = Boolean(
+                mapped.subject.trim() && mapped.bodyHtml.trim()
+              );
+              const prevUsable = Boolean(
+                prev && prev.subject.trim() && prev.bodyHtml.trim()
+              );
+              // Ne jamais écraser un brouillon utilisable par un shell vide UI
+              if (!incomingUsable && prevUsable) continue;
+              map.set(mapped.email, mapped);
+            }
+            // 3) Remplacer UNIQUEMENT le destinataire régénéré
+            map.set(draft.email, draft);
+
+            // 4) Ordre = destinataires contexte — sans inventer de MISSING_DRAFT vide
+            recipientDrafts = writingCtx.recipients
+              .map((r) => map.get(r.email))
+              .filter((d): d is RecipientDraftResult => Boolean(d));
+            if (!recipientDrafts.some((d) => d.email === draft.email)) {
+              recipientDrafts.push(draft);
+            }
+
+            writingMetrics = {
+              ...single.metrics,
+              draftsCount: recipientDrafts.length,
+              totalEstimatedCostUsd: single.metrics.estimatedCostUsd,
+              regeneratedEmail: regenerateEmail,
+            };
+            modelOut = single.model;
+            if (writingDebug && single.rawLlmIo) {
+              writingDebug = {
+                ...writingDebug,
+                rawLlmIo: single.rawLlmIo,
+                regenScopedRecipients: regenCtx.recipients.map((r) => r.email),
+              };
+            }
+          } else {
+            const multi = await runSalesWritingMultiDraft({
+              context: writingCtx,
+              adminTest: adminTestWriting,
+              promptProfile: writingPromptProfile,
+              comparisonOnly: Boolean(
+                (body as GenerateEmailBody).simulationOnly
+              ),
+              captureRawLlmIo: adminTestWriting,
+              reasoningEffort: writingReasoningEffort,
+            });
+            recipientDrafts = multi.drafts;
+            writingMetrics = multi.metrics;
+            modelOut = multi.model;
+            if (writingDebug && multi.rawLlmIo) {
+              writingDebug = { ...writingDebug, rawLlmIo: multi.rawLlmIo };
+            }
+          }
+        } catch (e: unknown) {
+          console.error("[generate-email] Sales Writing Agent:", e);
+          const msg =
+            e instanceof Error ? e.message : "Erreur Sales Writing Agent.";
+          return NextResponse.json(
+            {
+              error: msg,
+              code: "SALES_WRITING_AGENT_FAILED",
+              promptVersion: SALES_WRITING_PROMPT_VERSION,
+            },
+            { status: 502 }
+          );
+        }
+
+        // Post-traitement HTML + QC indiv par destinataire.
+        // regenerate-one : ne retravailler QUE le destinataire régénéré
+        // (édits manuels / QC / validations des autres restent intacts).
+        const polished = recipientDrafts.map((d) => {
+          const isRegenTarget =
+            Boolean(regenerateEmail) && d.email === regenerateEmail;
+          const skipSiblingPolish =
+            Boolean(regenerateEmail) && !isRegenTarget;
+
+          if (skipSiblingPolish) {
+            // Passthrough strict — aucune réécriture HTML / QC / gates
+            const prev = d as RecipientDraftResult & {
+              needsManualReview?: boolean;
+              qualityIssues?: string[];
+              canSendCandidate?: boolean;
+            };
+            const bodyHtml = String(prev.bodyHtml || "");
+            return {
+              ...prev,
+              subject: String(prev.subject || ""),
+              bodyHtml,
+              bodyText:
+                String(prev.bodyText || "").trim() ||
+                deriveBodyTextFromFinalHtml(bodyHtml),
+              needsManualReview: Boolean(prev.needsManualReview),
+              qualityIssues: Array.isArray(prev.qualityIssues)
+                ? prev.qualityIssues
+                : [...(prev.qc?.blocking || [])],
+              canSendCandidate: Boolean(prev.canSendCandidate),
+            };
+          }
+
+          const firstName =
+            String(d.name || "")
+              .trim()
+              .split(/\s+/)[0] || "";
+          const resolvedSubject = resolveSwaTemplateVars(d.subject, {
+            company: brandName,
+            firstname: firstName,
+            ownerFirstname: senderFirstName,
+          });
+          const resolvedBody = resolveSwaTemplateVars(d.bodyHtml, {
+            company: brandName,
+            firstname: firstName,
+            ownerFirstname: senderFirstName,
+          });
+          const bodyHtml = polishRecipientHtml(resolvedBody, d.bodyText);
+          // SWA : jamais laisser {{ contact.company }} — injecter le nom marque réel.
+          const subject = scrubIdentityLabels(
+            ensureBrandInSubject(
+              resolvedSubject.replace(/\{\{\s*contact\.company\s*\}\}/gi, brandName),
+              brandName
+            )
+          );
+          const qIssues = assessIndivSalesEmailQuality({
+            subject,
+            bodyHtml,
+            language,
+            talentName,
+            brandName,
+            hasDirectRecipientExchange:
+              Boolean(hasDirectRecipientExchange) && !joeyCold,
+            hasRealAttachment: Boolean(presentationPdfAttached),
+            historyTier,
+            mediaKitUrl,
+            senderFirstName,
+          });
+          const sIssues = assessIndivSalesSecurity(bodyHtml, {
+            stage: "draft",
+            assignedSender: assigned,
+            language,
+          });
+          const blockingSec = sIssues.filter((i) => i.blocking);
+          // Gifting explicite → revue humaine obligatoire, jamais d'envoi auto
+          const giftingPitch = (d.qc.warnings || []).includes(
+            "POSSIBLE_AUTO_GIFTING_PITCH"
+          );
+          const factContamination = (d.qc.warnings || []).some((w) =>
+            String(w).startsWith("FACT_BRIEF_PLATFORM_CONTAMINATION")
+          );
+          const needsManualReview =
+            !d.qc.passed ||
+            qIssues.length > 0 ||
+            blockingSec.length > 0 ||
+            d.decision !== "DRAFT_READY" ||
+            giftingPitch ||
+            factContamination;
+          return {
+            ...d,
+            subject,
+            bodyHtml,
+            // Toujours dériver du HTML final (post-polish), jamais du raw LLM
+            bodyText: deriveBodyTextFromFinalHtml(bodyHtml),
+            needsManualReview,
+            qualityIssues: [
+              ...d.qc.blocking,
+              ...qIssues.map((i) => i.code),
+              ...blockingSec.map((i) => i.code),
+              ...(giftingPitch ? ["POSSIBLE_AUTO_GIFTING_PITCH"] : []),
+              ...(factContamination
+                ? [
+                    (d.qc.warnings || []).find((w) =>
+                      String(w).startsWith("FACT_BRIEF_PLATFORM_CONTAMINATION")
+                    ) || "FACT_BRIEF_PLATFORM_CONTAMINATION",
+                  ]
+                : []),
+            ],
+            canSendCandidate:
+              d.decision === "DRAFT_READY" &&
+              d.qc.passed &&
+              qIssues.length === 0 &&
+              blockingSec.length === 0 &&
+              !giftingPitch &&
+              !factContamination,
+          };
+        });
+
+        const allBlocked =
+          polished.length > 0 &&
+          polished.every((d) => d.decision === "BLOCKED");
+        const allNoAngle =
+          polished.length > 0 &&
+          polished.every((d) => d.decision === "NO_RELEVANT_ANGLE");
+        if (allBlocked) {
+          return NextResponse.json(
+            {
+              error:
+                polished[0]?.blockedReason ||
+                "Rédaction bloquée — interdiction commerciale (≠ absence d’angle).",
+              code: "SALES_WRITING_BLOCKED",
+              decision: "BLOCKED",
+              recipientDrafts: polished,
+              writingMetrics,
+              promptVersion: SALES_WRITING_PROMPT_VERSION,
+              commercialIntelligence: commercialIntelSnap,
+            },
+            { status: 422 }
+          );
+        }
+        if (allNoAngle) {
+          return NextResponse.json(
+            {
+              error:
+                polished[0]?.noAngleReason ||
+                "Aucun angle rédactionnel pertinent (≠ interdiction commerciale).",
+              code: "SALES_WRITING_NO_ANGLE",
+              decision: "NO_RELEVANT_ANGLE",
+              recipientDrafts: polished,
+              writingMetrics,
+              promptVersion: SALES_WRITING_PROMPT_VERSION,
+              commercialIntelligence: commercialIntelSnap,
+            },
+            { status: 422 }
+          );
+        }
+
+        const primary =
+          polished.find((d) => d.canSendCandidate) ||
+          polished.find((d) => d.subject && d.bodyHtml) ||
+          polished[0];
+        if (!primary?.subject || !primary?.bodyHtml) {
+          return NextResponse.json(
+            {
+              error:
+                "Impossible de produire un brouillon utilisable pour les destinataires.",
+              code: "SALES_WRITING_AGENT_FAILED",
+              recipientDrafts: polished,
+              writingMetrics,
+              promptVersion: SALES_WRITING_PROMPT_VERSION,
+            },
+            { status: 422 }
+          );
+        }
+
+        const needsManualReview = polished.some((d) => d.needsManualReview);
+        const totalCost =
+          typeof writingMetrics.totalEstimatedCostUsd === "number"
+            ? writingMetrics.totalEstimatedCostUsd
+            : typeof writingMetrics.estimatedCostUsd === "number"
+              ? writingMetrics.estimatedCostUsd
+              : null;
+
+        return NextResponse.json({
+          subject: primary.subject,
+          body: primary.bodyHtml,
+          promptVersion: SALES_WRITING_PROMPT_VERSION,
+          writingProvider: "sales-writing-agent",
+          writingPromptProfile,
+          simulationOnly: Boolean(
+            (body as GenerateEmailBody).simulationOnly
+          ),
+          indivPipeline: true,
+          senderVoice,
+          fromEmail: assigned.fromEmail,
+          ownerFirstname: assigned.ownerFirstname,
+          historyTier,
+          decision: primary.decision,
+          angleUsed: primary.angleUsed,
+          commercialOpportunityChosen:
+            primary.commercialOpportunityChosen || "",
+          commercialOpportunityReason:
+            primary.commercialOpportunityReason || "",
+          commercialOpportunityFacts:
+            primary.commercialOpportunityFacts || [],
+          writingQc: primary.qc,
+          writingMetrics: {
+            ...writingMetrics,
+            model: modelOut || writingMetrics.model,
+            totalEstimatedCostUsd: totalCost,
+            draftsCount: polished.length,
+          },
+          recipientDrafts: polished,
+          activeRecipientEmail: primary.email,
+          ...(writingDebug ? { writingDebug } : {}),
+          commercialHistory: commercialHistory
+            ? {
+                fromCache: commercialHistory.fromCache,
+                analyzedAt: commercialHistory.analyzedAt,
+                source: commercialHistory.source,
+                scanStatus: commercialHistory.scanStatus,
+                synthesis: commercialHistory.synthesis,
+                exchangeRefs: commercialHistory.exchangeRefs,
+              }
+            : null,
+          commercialIntelligence: commercialIntelSnap,
+          generatedBodyHash: hashDraftBody(primary.bodyHtml),
+          needsManualReview,
+          ...(needsManualReview
+            ? {
+                code: "INDIV_QUALITY_REJECT",
+                issues: polished.flatMap((d) => d.qualityIssues),
+                warning:
+                  "QC post-rédaction — brouillon(s) sauvé(s), revue manuelle obligatoire avant envoi.",
+              }
+            : {}),
+          draftPrepBrief: prepBrief,
+          leynaExchange: leynaExchange
+            ? {
+                hasExchange: hasLeynaExchange,
+                hasSentNoReplyOnly: Boolean(leynaExchange.hasSentNoReplyOnly),
+                tone: leynaExchange.tone,
+                bannerLabel: leynaExchange.bannerLabel,
+                scanStatus: leynaExchange.scanStatus,
+                fetchedAt: leynaExchange.fetchedAt,
+                alerts: leynaExchange.alerts,
+                promptBlockFr: leynaExchange.promptBlockFr,
+                promptBlockEn: leynaExchange.promptBlockEn,
+                contacts: leynaExchange.contacts.map((c) => ({
+                  email: c.email,
+                  subject: c.subject,
+                  status: c.status,
+                  tone: c.tone,
+                })),
+              }
+            : null,
+        });
+      }
+
+      // ── Compare admin : même contexte factuel, sans écraser le brouillon actif ──
+      if (compareWriting && salesWritingAccess.allowed) {
+        const tCompare = Date.now();
+        let libraryExamples: Awaited<
+          ReturnType<typeof selectLibraryExamples>
+        > = [];
+        try {
+          libraryExamples = await selectLibraryExamples({
+            language,
+            voice: senderVoice,
+            joeyCold,
+            limit: 4,
+          });
+        } catch {
+          /* empty library ok */
+        }
+        const recipientListCompare = (
+          body.recipientEmails ||
+          leynaExchange?.contacts?.map((c) => c.email) ||
+          []
+        )
+          .map((email) => {
+            const em = String(email || "").trim().toLowerCase();
+            const contact = (leynaExchange?.contacts || []).find(
+              (c) => String(c.email || "").toLowerCase() === em
+            );
+            return {
+              email: em,
+              name: firstNameToken || null,
+              messageCount: contact?.messageCount,
+              status: contact?.status || null,
+              useTutoiement:
+                Boolean(useTutoiement) &&
+                contact?.tone === "tu" &&
+                !joeyCold,
+            };
+          })
+          .filter((r) => r.email.includes("@"));
+
+        const writingCtx = buildSalesWritingContext({
+          language,
+          brandName,
+          talentName,
+          talentInstagramHtml: talentIgHtml,
+          mediaKitUrl,
+          senderVoice,
+          senderFirstName,
+          historyTier,
+          recipients: recipientListCompare.length
+            ? recipientListCompare
+            : [
+                {
+                  email: "unknown@recipient.local",
+                  name: firstNameToken,
+                  useTutoiement: Boolean(useTutoiement) && !joeyCold,
+                },
+              ],
+          commercialIntelSnap: joeyCold ? null : commercialIntelSnap,
+          brandContextBlock,
+          talentBlock: talentsString,
+          selectedAngleBrief: selectedContextBrief,
+          antiRepetitionBlock,
+          libraryExamples,
+          joeyCold,
+        });
+
+        const grokPrompt = buildIndivSalesWritingPrompt({
+          language,
+          brandName,
+          brandNameToken,
+          firstNameToken,
+          talentName,
+          talentInstagramHtml: talentIgHtml,
+          mediaKitUrl,
+          useTutoiement: Boolean(useTutoiement) && !joeyCold,
+          selectedContextBrief,
+          senderVoiceBlock: buildIndivSenderVoiceBlock(senderVoice, language),
+          historyTierBlock: buildIndivHistoryTierBlock(
+            historyTier,
+            language,
+            senderFirstName
+          ),
+          commercialHistoryBlock,
+          antiRepetitionBlock,
+          talentsBlock: talentsString,
+          brandContextBlock,
+          exchangeBlock: "",
+          correctionFeedback: null,
+          hopeLine,
+          greeting,
+          closing,
+          senderFirstName,
+        });
+
+        const tGrok = Date.now();
+        let grokText = "";
+        let grokError: string | null = null;
+        try {
+          grokText = await xaiResponse(grokPrompt, {
+            model: "grok-4.20-reasoning",
+            timeoutMs: 150_000,
+          });
+        } catch (e: unknown) {
+          grokError = e instanceof Error ? e.message : "grok_failed";
+        }
+        const grokDurationMs = Date.now() - tGrok;
+        const grokParsed = grokText
+          ? tryParseEmailJson(grokText)
+          : { subject: "", body: "" };
+
+        const tSwa = Date.now();
+        let swaCompare = null as Awaited<
+          ReturnType<typeof runSalesWritingAgent>
+        > | null;
+        let swaError: string | null = null;
+        try {
+          swaCompare = await runSalesWritingAgent({
+            context: writingCtx,
+            adminTest: true,
+            comparisonOnly: true,
+          });
+        } catch (e: unknown) {
+          swaError = e instanceof Error ? e.message : "swa_failed";
+        }
+        const swaDurationMs = Date.now() - tSwa;
+
+        return NextResponse.json({
+          comparisonOnly: true,
+          // Ne pas fournir subject/body racine pour éviter d’écraser le brouillon actif
+          promptVersion: SALES_WRITING_PROMPT_VERSION,
+          writingProvider: "compare",
+          indivPipeline: true,
+          totalDurationMs: Date.now() - tCompare,
+          commercialIntelligence: commercialIntelSnap,
+          compare: {
+            sharedContext: {
+              brandName,
+              talentName,
+              historyTier,
+              joeyCold,
+              strategicFactsCount: writingCtx.strategicFacts.length,
+              promptVersionCi: promptVersionOut,
+            },
+            grok: {
+              subject: grokParsed.subject,
+              body: grokParsed.body,
+              durationMs: grokDurationMs,
+              error: grokError,
+              model: "grok-4.20-reasoning",
+              promptVersion: promptVersionOut,
+            },
+            salesWritingAgent: swaCompare
+              ? {
+                  subject: swaCompare.subject,
+                  body: swaCompare.bodyHtml || swaCompare.bodyText,
+                  decision: swaCompare.decision,
+                  angleUsed: swaCompare.angleUsed,
+                  qc: swaCompare.qc,
+                  metrics: swaCompare.metrics,
+                  durationMs: swaDurationMs,
+                  model: swaCompare.model,
+                  promptVersion: swaCompare.promptVersion,
+                  error: null,
+                }
+              : {
+                  subject: "",
+                  body: "",
+                  durationMs: swaDurationMs,
+                  error: swaError,
+                },
+          },
+        });
+      }
+
+      const MAX_INDIV_ATTEMPTS = 3;
+      let lastIssues: string[] = [];
+      let correctionFeedback: string | null = null;
+      let bestParsed: { subject: string; body: string } | null = null;
+
+      for (let attempt = 1; attempt <= MAX_INDIV_ATTEMPTS; attempt++) {
+        const indivPrompt = buildIndivSalesWritingPrompt({
+          language,
+          brandName,
+          brandNameToken,
+          firstNameToken,
+          talentName,
+          talentInstagramHtml: talentIgHtml,
+          mediaKitUrl,
+          useTutoiement: Boolean(useTutoiement) && !joeyCold,
+          selectedContextBrief,
+          senderVoiceBlock: buildIndivSenderVoiceBlock(senderVoice, language),
+          historyTierBlock: buildIndivHistoryTierBlock(
+            historyTier,
+            language,
+            senderFirstName
+          ),
+          commercialHistoryBlock,
+          antiRepetitionBlock,
+          talentsBlock: talentsString,
+          brandContextBlock,
+          // Indiv : brief structuré déjà injecté — pas de dump exchangeBlock brut.
+          exchangeBlock: "",
+          correctionFeedback,
+          hopeLine,
+          greeting,
+          closing,
+          senderFirstName,
+        });
+
+        let text: string;
+        try {
+          text = await xaiResponse(indivPrompt, {
+            model: "grok-4.20-reasoning",
+            timeoutMs: 150_000,
+          });
+        } catch (e: unknown) {
+          console.error("x.ai generate-email indiv:", e);
+          const msg = e instanceof Error ? e.message : "Erreur API x.ai.";
+          return NextResponse.json({ error: msg }, { status: 502 });
+        }
+
+        const parsed = tryParseEmailJson(text);
+        if (!parsed.subject.trim() || !parsed.body.trim()) {
+          correctionFeedback =
+            language === "en"
+              ? "Invalid JSON / empty subject or body."
+              : "JSON invalide / sujet ou corps vide.";
+          lastIssues = ["PARSE"];
+          continue;
+        }
+
+        let asHtml = parsed.body.trim().startsWith("<")
+          ? parsed.body
+          : plainTextToEmailHtml(parsed.body) || parsed.body;
+        asHtml = upgradeTalentLinksInHtml(
+          asHtml,
+          body.talents.map((t) => {
+            const parts = String(t.name || "").trim().split(/\s+/);
+            return {
+              prenom: parts[0] || "",
+              nom: parts.slice(1).join(" ") || "",
+              instagram: t.instagram,
+            };
+          })
+        );
+        if (customKitTalents.length > 0) {
+          asHtml = ensureCustomKitLinksInHtml(
+            asHtml,
+            customKitTalents,
+            language === "en" ? "en" : "fr"
+          );
+        }
+        // Indiv : pas d’intro Joey « projet / pôle BD » forcée — voix Joey gérée dans le prompt.
+        asHtml = stripTalentbookFromHtml(asHtml);
+        asHtml = stripDuplicateGreeting(asHtml);
+        asHtml = stripOwnerFirstnameToken(asHtml);
+        asHtml = scrubIdentityLabels(asHtml);
+        // Identité commerciale + kits : déterministe (jamais l’IA)
+        asHtml = enforceIndivSenderIdentityInHtml(
+          asHtml,
+          senderFirstName,
+          language
+        );
+        asHtml = rewriteLocalhostKitUrlsInHtml(asHtml);
+        parsed.subject = scrubIdentityLabels(
+          ensureBrandInSubject(parsed.subject, brandNameToken)
+        );
+        parsed.body = asHtml;
+
+        const qIssues = assessIndivSalesEmailQuality({
+          subject: parsed.subject,
+          bodyHtml: parsed.body,
+          language,
+          talentName,
+          brandName,
+          hasDirectRecipientExchange:
+            Boolean(hasDirectRecipientExchange) && !joeyCold,
+          hasRealAttachment: Boolean(presentationPdfAttached),
+          historyTier,
+          mediaKitUrl,
+          senderFirstName,
+        });
+        const sIssues = assessIndivSalesSecurity(parsed.body, {
+          stage: "draft",
+          assignedSender: assigned,
+          language,
+        });
+        const blockingSec = sIssues.filter((i) => i.blocking);
+        bestParsed = { subject: parsed.subject, body: parsed.body };
+
+        if (qIssues.length === 0 && blockingSec.length === 0) {
+          return NextResponse.json({
+            subject: parsed.subject,
+            body: parsed.body,
+            promptVersion: promptVersionOut,
+            writingProvider: "grok",
+            indivPipeline: true,
+            senderVoice,
+            fromEmail: assigned.fromEmail,
+            ownerFirstname: assigned.ownerFirstname,
+            historyTier,
+            commercialHistory: commercialHistory
+              ? {
+                  fromCache: commercialHistory.fromCache,
+                  analyzedAt: commercialHistory.analyzedAt,
+                  source: commercialHistory.source,
+                  scanStatus: commercialHistory.scanStatus,
+                  synthesis: commercialHistory.synthesis,
+                  exchangeRefs: commercialHistory.exchangeRefs,
+                }
+              : null,
+            commercialIntelligence: commercialIntelSnap,
+            generatedBodyHash: hashDraftBody(parsed.body),
+            needsManualReview: false,
+            draftPrepBrief: prepBrief,
+            leynaExchange: leynaExchange
+              ? {
+                  hasExchange: hasLeynaExchange,
+                  hasSentNoReplyOnly: Boolean(leynaExchange.hasSentNoReplyOnly),
+                  tone: leynaExchange.tone,
+                  bannerLabel: leynaExchange.bannerLabel,
+                  scanStatus: leynaExchange.scanStatus,
+                  fetchedAt: leynaExchange.fetchedAt,
+                  alerts: leynaExchange.alerts,
+                  promptBlockFr: leynaExchange.promptBlockFr,
+                  promptBlockEn: leynaExchange.promptBlockEn,
+                  contacts: leynaExchange.contacts.map((c) => ({
+                    email: c.email,
+                    subject: c.subject,
+                    status: c.status,
+                    tone: c.tone,
+                  })),
+                }
+              : null,
+          });
+        }
+
+        lastIssues = [
+          ...qIssues.map((i) => i.code),
+          ...blockingSec.map((i) => i.code),
+        ];
+        correctionFeedback = [
+          formatIndivQualityFeedback(qIssues),
+          ...blockingSec.map((i) => `- [SEC:${i.code}] ${i.message}`),
+        ]
+          .filter(Boolean)
+          .join("\n");
+        console.warn(
+          `[generate-email] indiv QC reject attempt=${attempt}/${MAX_INDIV_ATTEMPTS} issues=${lastIssues.join(",")}`
+        );
+      }
+
+      // Si on a un brouillon utilisable → 200 + needsManualReview (sauvé, envoi bloqué).
+      // 422 uniquement s’il n’y a rien à sauver (sinon le wizard / batch jette l’erreur).
+      if (bestParsed?.subject && bestParsed?.body) {
+        return NextResponse.json({
+          subject: bestParsed.subject,
+          body: bestParsed.body,
+          promptVersion: promptVersionOut,
+          writingProvider: "grok",
+          indivPipeline: true,
+          senderVoice,
+          fromEmail: assigned.fromEmail,
+          ownerFirstname: assigned.ownerFirstname,
+          historyTier,
+          commercialHistory: commercialHistory
+            ? {
+                fromCache: commercialHistory.fromCache,
+                analyzedAt: commercialHistory.analyzedAt,
+                source: commercialHistory.source,
+                scanStatus: commercialHistory.scanStatus,
+                synthesis: commercialHistory.synthesis,
+                exchangeRefs: commercialHistory.exchangeRefs,
+              }
+            : null,
+          commercialIntelligence: commercialIntelSnap,
+          generatedBodyHash: hashDraftBody(bestParsed.body),
+          needsManualReview: true,
+          code: "INDIV_QUALITY_REJECT",
+          issues: lastIssues,
+          warning:
+            "QC indiv échoué après retries — brouillon sauvé, revue manuelle obligatoire avant envoi.",
+          draftPrepBrief: prepBrief,
+        });
+      }
+      return NextResponse.json(
+        {
+          error:
+            "INDIV_QUALITY_REJECT — impossible de produire un brouillon utilisable après retries.",
+          code: "INDIV_QUALITY_REJECT",
+          issues: lastIssues,
+          promptVersion: promptVersionOut,
+          senderVoice,
+          historyTier,
+          commercialIntelligence: commercialIntelSnap,
+        },
+        { status: 422 }
+      );
+    }
 
     const goldPrompt = useGoldCasting
       ? buildGrokCastingOutreachGoldPrompt({

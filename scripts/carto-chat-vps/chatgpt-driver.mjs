@@ -2384,7 +2384,9 @@ export class ChatGptDriver {
   isRecoverableAskError(err) {
     if (this.isClosedTargetError(err)) return true;
     const msg = err instanceof Error ? err.message : String(err || "");
-    return /champ prompt.*introuvable|prompt.*introuvable|evaluate-failed|empty-shell|cdp down|chrome cdp/i.test(
+    // Effort vide / UI pas prête, timeout composer, faux négatif login
+    // au démarrage parallèle → heal + retry plutôt qu’abandon définitif.
+    return /champ prompt.*introuvable|prompt.*introuvable|zone prompt|locator\.click:\s*Timeout|effort non appliqu|session expir|non connecté|evaluate-failed|empty-shell|cdp down|chrome cdp/i.test(
       msg
     );
   }
@@ -2521,7 +2523,18 @@ export class ChatGptDriver {
           this.activeEndMarker = endMarker;
           slot.endMarker = endMarker;
 
-          if (!(await this.isLoggedIn())) {
+          // Login flaky au boot parallèle (page encore vide / soft-wall) :
+          // 1–2 relectures avant d’abandonner en « session expirée ».
+          let loggedIn = await this.isLoggedIn();
+          if (!loggedIn) {
+            await this._sleep(1500);
+            loggedIn = await this.isLoggedIn();
+          }
+          if (!loggedIn) {
+            await this.recoverComposer({ timeoutMs: 10_000 }).catch(() => {});
+            loggedIn = await this.isLoggedIn();
+          }
+          if (!loggedIn) {
             throw new Error(
               "ChatGPT non connecté — session expirée : reconnecte-toi via VNC Contabo"
             );
@@ -2726,6 +2739,24 @@ export class ChatGptDriver {
             console.warn(
               `[carto-chat-vps] slot ${slot.id} effort encore « ${effortNow} » attr=${effortAttrNow} (cible ${targetEffort}) — 2e passe`
             );
+            effortOk = await this.ensureHighEffort(effortLevel);
+            effortNow = await this.readEffortLabel();
+            effortAttrNow = await this.readEffortAttr();
+          }
+          // Sélecteur Effort invisible (label+attr vides) = UI pas prête /
+          // collision multi-slots — 3e passe après pause, pas abandon immédiat.
+          if (
+            !this.isEffortMatch(effortNow, effortAttrNow, targetEffort) &&
+            !String(effortNow || "").trim() &&
+            !String(effortAttrNow || "").trim()
+          ) {
+            console.warn(
+              `[carto-chat-vps] slot ${slot.id} effort UI vide — pause + 3e passe`
+            );
+            await this._sleep(2000);
+            await this.page.keyboard.press("Escape").catch(() => {});
+            box = (await this.findPromptHandle()) || box;
+            await box?.click({ timeout: 3000 }).catch(() => {});
             effortOk = await this.ensureHighEffort(effortLevel);
             effortNow = await this.readEffortLabel();
             effortAttrNow = await this.readEffortAttr();

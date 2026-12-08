@@ -48,6 +48,11 @@ export async function POST(
     const force = body?.force === true;
     const forceReason =
       typeof body?.forceReason === "string" ? body.forceReason.trim() : "";
+    const recipientEmail = String(body?.recipientEmail || "")
+      .trim()
+      .toLowerCase();
+    const onlyRecipient =
+      recipientEmail.includes("@") ? recipientEmail : null;
 
     if (force) {
       if (!FORCE_ROLES.includes(role as (typeof FORCE_ROLES)[number])) {
@@ -69,12 +74,168 @@ export async function POST(
       }
     }
 
+    // QC indiv bloquant : revue manuelle + cohérence commercial / kits.
+    try {
+      const snap =
+        mission.castingResearchSnapshot &&
+        typeof mission.castingResearchSnapshot === "object"
+          ? (mission.castingResearchSnapshot as Record<string, unknown>)
+          : null;
+      const isIndiv =
+        snap?.indivPipeline === true ||
+        String(snap?.promptVersion || "").startsWith("indiv-sales") ||
+        Boolean(snap?.senderVoice);
+      if (isIndiv) {
+        const {
+          isIndivQcBlockingSend,
+          assessIndivSalesSecurity,
+          hasBlockingIndivSecurityIssue,
+          rewriteLocalhostKitUrlsInHtml,
+          enforceIndivSenderIdentityInHtml,
+        } = await import("@/lib/indiv-sales-copy");
+        const { resolveIndivAssignedSender } = await import(
+          "@/lib/indiv-sales-copy/mission-sender-server"
+        );
+        if (isIndivQcBlockingSend(mission.castingResearchSnapshot)) {
+          return NextResponse.json(
+            {
+              error:
+                "Brouillon en revue QC indiv — valide-le manuellement avant de planifier l’envoi.",
+              code: "INDIV_QC_REVIEW_REQUIRED",
+              needsManualReview: true,
+            },
+            { status: 400 }
+          );
+        }
+        const {
+          isSalesWritingAgentMission,
+          evaluateSwaMissionSendReadiness,
+          resolveSwaRecipientDrafts,
+        } = await import("@/lib/sales-writing-agent/recipient-drafts");
+        // SWA : QC technique / NEEDS_REWRITE non contournable par validation CI humaine.
+        if (isSalesWritingAgentMission(snap)) {
+          const readiness = evaluateSwaMissionSendReadiness({
+            snap,
+            clientContacts: mission.clientContacts,
+          });
+          if (!readiness.canShowReadyToSend) {
+            return NextResponse.json(
+              {
+                error:
+                  readiness.blockingReasons[0] ||
+                  "Brouillons SWA non envoyables.",
+                code: "SWA_SEND_BLOCKED",
+                blockingReasons: readiness.blockingReasons,
+              },
+              { status: 400 }
+            );
+          }
+        }
+        // Rédaction manuelle sans analyse commerciale : ne bloque pas sur les gates CI.
+        const hasCommercialIntel =
+          snap?.commercialIntelligence &&
+          typeof snap.commercialIntelligence === "object";
+        if (hasCommercialIntel) {
+          const {
+            resolveCommercialSendGatesFromSnapshot,
+            assertCanSendCommercial,
+          } = await import("@/lib/commercial-intelligence-agent/send-gates");
+          const ciGates = resolveCommercialSendGatesFromSnapshot(snap);
+          const sendGate = assertCanSendCommercial(ciGates);
+          if (!sendGate.ok) {
+            return NextResponse.json(
+              {
+                error: sendGate.error,
+                code: sendGate.code,
+                requiresHumanApproval: sendGate.requiresHumanApproval === true,
+                blockingReasons:
+                  sendGate.blockingReasons || ciGates.blockingReasons,
+                cooldownUntil: sendGate.cooldownUntil ?? ciGates.cooldownUntil,
+                canDraft: ciGates.canDraft,
+                canSend: ciGates.canSend,
+              },
+              { status: 400 }
+            );
+          }
+        }
+        const assigned = await resolveIndivAssignedSender({
+          contactMissionId: mission.id,
+          marqueId: mission.marqueId,
+        });
+        const lang =
+          String(mission.draftLanguage || "").toLowerCase() === "en"
+            ? "en"
+            : "fr";
+        const bodies = isSalesWritingAgentMission(snap)
+          ? resolveSwaRecipientDrafts({
+              snap,
+              clientContacts: mission.clientContacts,
+            }).map((d) => ({
+              subject: d.subject,
+              body: d.bodyHtml,
+            }))
+          : [
+              {
+                subject: String(mission.draftEmailSubject || ""),
+                body: String(mission.draftEmailBody || ""),
+              },
+            ];
+        for (const item of bodies) {
+          let bodyHtml = rewriteLocalhostKitUrlsInHtml(item.body);
+          bodyHtml = enforceIndivSenderIdentityInHtml(
+            bodyHtml,
+            assigned.ownerFirstname,
+            lang
+          );
+          const sec = assessIndivSalesSecurity(
+            `${item.subject}\n${bodyHtml}`,
+            { stage: "send", assignedSender: assigned, language: lang }
+          );
+          if (hasBlockingIndivSecurityIssue(sec)) {
+            return NextResponse.json(
+              {
+                error: `Contrôles techniques bloquants : ${sec
+                  .filter((i) => i.blocking)
+                  .map((i) => i.message)
+                  .join(" · ")}`,
+                code: "INDIV_TECH_BLOCK",
+              },
+              { status: 400 }
+            );
+          }
+        }
+      }
+      } catch {
+      /* soft hors contrôles indiv explicites déjà retournés */
+    }
+
+    const allContacts = Array.isArray(mission.clientContacts)
+      ? mission.clientContacts
+      : [];
+    const scopedContacts = onlyRecipient
+      ? allContacts.filter(
+          (c: { email?: string }) =>
+            String(c?.email || "")
+              .trim()
+              .toLowerCase() === onlyRecipient
+        )
+      : allContacts;
+    if (onlyRecipient && scopedContacts.length === 0) {
+      return NextResponse.json(
+        {
+          error: `Contact ${onlyRecipient} introuvable sur la mission.`,
+        },
+        { status: 400 }
+      );
+    }
+
     const preflight = await preflightCastingSend(
       {
         id: mission.id,
         draftEmailSubject: mission.draftEmailSubject,
         draftEmailBody: mission.draftEmailBody,
-        clientContacts: mission.clientContacts,
+        clientContacts: scopedContacts,
+        castingResearchSnapshot: mission.castingResearchSnapshot,
         sentMessageIds: mission.sentMessageIds,
         talentId: mission.talentId,
         creatorName: mission.creatorName,
@@ -96,6 +257,24 @@ export async function POST(
     // "Envoye" et on programme juste l'envoi additionnel.
     const wasAlreadySent = Boolean(mission.sentAt);
     const scheduledSendAt = new Date(Date.now() + CASTING_SEND_DELAY_MS);
+    const prevSnap =
+      mission.castingResearchSnapshot &&
+      typeof mission.castingResearchSnapshot === "object"
+        ? (mission.castingResearchSnapshot as Record<string, unknown>)
+        : {};
+    const prevPending = Array.isArray(prevSnap.pendingSendEmails)
+      ? (prevSnap.pendingSendEmails as unknown[])
+          .map((e) => String(e || "").trim().toLowerCase())
+          .filter((e) => e.includes("@"))
+      : [];
+    const prevDrafts =
+      prevSnap.pendingSendDrafts &&
+      typeof prevSnap.pendingSendDrafts === "object" &&
+      !Array.isArray(prevSnap.pendingSendDrafts)
+        ? { ...(prevSnap.pendingSendDrafts as Record<string, unknown>) }
+        : {};
+    const draftSubject = String(mission.draftEmailSubject || "").trim();
+    const draftBody = String(mission.draftEmailBody || "").trim();
     const updated = await contactMissionModel.update({
       where: { id },
       data: {
@@ -105,6 +284,24 @@ export async function POST(
         scheduledSendAt,
         sendError: null,
         forceSend: force,
+        ...(onlyRecipient
+          ? {
+              castingResearchSnapshot: {
+                ...prevSnap,
+                // File d’attente : plusieurs clients = mails distincts, sans écraser.
+                pendingSendEmails: Array.from(
+                  new Set([...prevPending, onlyRecipient])
+                ),
+                pendingSendDrafts: {
+                  ...prevDrafts,
+                  [onlyRecipient]: {
+                    subject: draftSubject,
+                    bodyHtml: draftBody,
+                  },
+                },
+              },
+            }
+          : {}),
       },
     });
 

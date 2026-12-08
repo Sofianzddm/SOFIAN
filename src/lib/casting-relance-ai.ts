@@ -17,6 +17,12 @@ import {
   IDENTITY_LABEL_BAN_FR,
   scrubIdentityLabels,
 } from "@/lib/identity-label-ban";
+import {
+  GLOWUP_SALES_ANTI_IA_BANS_EN,
+  GLOWUP_SALES_ANTI_IA_BANS_FR,
+} from "@/lib/glowup-sales-copywriting-prompt";
+import { buildIndivRelancePrompt } from "@/lib/indiv-sales-copy";
+import type { SendLine } from "@/lib/contact-cooldown";
 
 /** Style lien IG (surligné / gras) — même rendu que presskit. */
 const INSTAGRAM_LINK_STYLE =
@@ -33,6 +39,8 @@ export type CastingRelanceAiInput = {
   previousBodyHtml: string;
   firstSentAt: Date | null;
   creatorNames?: string[] | null;
+  /** Pipeline indiv → relances courtes (20–50 / 30–70 mots). */
+  sendLine?: SendLine | null;
 };
 
 export type CastingRelanceAiResult = {
@@ -762,7 +770,11 @@ RÈGLES MÉTIER :
 - INTERDIT ABSOLU — ne JAMAIS se projeter sans retour client : « Tu veux qu’on avance », « On avance sur ce projet/sujet », « on peut avancer », « next steps », « on lance ». Pas de projection / closing. CTA = intérêt seulement : « Ce projet te parlerait ? », « Est-ce que ce projet pourrait t’intéresser ? », « On en discute ? ».
 - INTERDIT ABSOLU écriture inclusive / IA : jamais « intéressé(e) », « ouvert(e) », « prêt(e) », « motivé(e) », ni AUCUNE parenthèse de genre « (e) », « (ne) », « (se) ».
 - Pour CHAQUE talent (1, 2 ou 3) avec Instagram : OBLIGATOIRE d’inclure SON lien @handle dans SON paragraphe, HTML rose surligné/gras : <a href="https://instagram.com/HANDLE" style="color:#E1306C;text-decoration:underline;font-weight:bold">@HANDLE</a>. Jamais un talent sans lien si le handle est fourni. Pas de @ brut sans balise <a>.
-- INTERDIT ABSOLU — trop IA : jamais « rends-toi sur son profil », « rendez-vous sur son profil », « va sur son Instagram », « jette un œil à son profil », « check out their profile », ni aucune invite à aller voir le profil. Le lien IG suffit.
+- INTERDIT ABSOLU — trop IA / redondant : le @handle est DÉJÀ un hyperlien rose → JAMAIS d’invite à aller voir le profil.
+  Interdit notamment : « tu peux retrouver son profil », « tu retrouves son profil », « retrouve son profil », « son profil ici », « voici son profil », « rends-toi sur son profil », « rendez-vous sur son profil », « va sur son Instagram », « jette un œil à son profil », « disponible sur son profil », « check out their profile », « you can find her/his profile », « her/his profile here ».
+  Écrire le lien @handle dans la phrase (ex. « … [@handle](…) … ») sans phrase d’invitation autour.
+- ${GLOWUP_SALES_ANTI_IA_BANS_FR}
+- ${GLOWUP_SALES_ANTI_IA_BANS_EN}
 - ${IDENTITY_LABEL_BAN_FR}
 - ${IDENTITY_LABEL_BAN_EN}
 - Garder EXACTEMENT {{contact.firstname}} dans le salut.
@@ -964,13 +976,46 @@ function ensureCta(
   return `${cleaned.trim()}<br /><br />${cta}<br /><br />${closing}`;
 }
 
+/** Retire les invites « va voir / retrouver son profil » (redondant si le @ est déjà un lien). */
+function scrubAiProfileInvites(html: string): string {
+  return String(html || "")
+    .replace(
+      /(?:<br\s*\/?>|\s)*[^.?<]*\b(?:tu\s+peux\s+)?(?:retrouver|retrouves?|consulter|voir|checker)\s+(?:son|leur|ses|le)\s+profil(?:\s+(?:ici|ci[- ]dessous|en\s+lien|ci[- ]dessus))?[^.?<]*[!.?]?(?:\s*<br\s*\/?>)*/gi,
+      " "
+    )
+    .replace(
+      /(?:<br\s*\/?>|\s)*[^.?<]*\b(?:voici|disponible\s+sur|accessible\s+sur)\s+(?:son|leur|ses|le)\s+profil[^.?<]*[!.?]?(?:\s*<br\s*\/?>)*/gi,
+      " "
+    )
+    .replace(
+      /(?:<br\s*\/?>|\s)*[^.?<]*\b(?:rends?-toi|rendez[- ]vous|va|allez|n['’]hésite(?:z)?\s+pas\s+à)\s+(?:sur|voir|checker|consulter|jeter\s+un\s+[œoe]il\s+(?:à|sur))\s+(?:son|leur|ses|vos)?\s*(?:profil|instagram|compte)[^.?<]*[!.?]?(?:\s*<br\s*\/?>)*/gi,
+      " "
+    )
+    .replace(
+      /(?:<br\s*\/?>|\s)*[^.?<]*\b(?:you\s+can\s+)?(?:find|check(?:\s+out)?|have\s+a\s+look\s+at|take\s+a\s+look\s+at|go\s+(?:to|check)|visit)\s+(?:his|her|their|the)\s+(?:profile|instagram|page)(?:\s+here)?[^.?<]*[!.?]?(?:\s*<br\s*\/?>)*/gi,
+      " "
+    )
+    .replace(
+      /\b(?:her|his|their)\s+profile\s+here\b[^.?<]*[!.?]?/gi,
+      ""
+    )
+    .replace(
+      /\bson\s+profil\s+ici\b[^.?<]*[!.?]?/gi,
+      ""
+    )
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
 function postProcessBody(
   body: string,
   suggestedCta: string,
   language: "fr" | "en",
   brand: string,
-  talents: TalentSnap[] = []
+  talents: TalentSnap[] = [],
+  opts?: { mode?: "default" | "indiv" }
 ): string | null {
+  const indivMode = opts?.mode === "indiv";
   let out = body.trim();
   if (!out) return null;
   const brandSafe = (brand || "").trim();
@@ -1197,22 +1242,24 @@ function postProcessBody(
   let html = forceLetterHtmlStructure(out, language);
   // Re-force les liens IG après reformatage (multi : 1 lien par talent)
   html = ensureTalentIgLinks(html, talents);
+  html = scrubAiProfileInvites(html);
   html = scrubIdentityLabels(html);
   if (!html || html.length < 40) return null;
   if (html.length > MAX_BODY_CHARS) return null;
-  // Rejette les mini-mails télégraphiques (force retry / fallback plutôt qu’envoyer un blurb)
   const plainLen = stripHtmlToText(html).length;
-  if (plainLen < 520) {
+  // Indiv : relances courtes OK. Autres pipelines : lettre longue.
+  const minPlain = indivMode ? 80 : 520;
+  if (plainLen < minPlain) {
     console.warn(
-      `[casting-relance-ai] body trop court (${plainLen} chars) — rejeté`
+      `[casting-relance-ai] body trop court (${plainLen} chars, mode=${indivMode ? "indiv" : "default"}) — rejeté`
     );
     return null;
   }
-  // Garde-fou format : au moins 4 séparations de paragraphe
   const breaks = (html.match(/(?:<br\s*\/?>\s*){2}/gi) || []).length;
-  if (breaks < 4) {
+  const minBreaks = indivMode ? 2 : 4;
+  if (breaks < minBreaks) {
     console.warn(
-      `[casting-relance-ai] format pavé (breaks=${breaks}) — rejeté`
+      `[casting-relance-ai] format pavé (breaks=${breaks}, mode=${indivMode ? "indiv" : "default"}) — rejeté`
     );
     return null;
   }
@@ -1451,33 +1498,60 @@ export async function generateCastingRelanceBody(
         )
       : null;
     const suggestedCta = pickCta(input.missionId, input.round, input.language);
+    const indivMode = input.sendLine === "indiv";
+    const heroName =
+      ctx.talents[0]?.name ||
+      (Array.isArray(input.creatorNames) ? input.creatorNames[0] : "") ||
+      "";
 
-    const prompt = buildPrompt({
-      language: input.language,
-      round: input.round,
-      brand: input.targetBrand,
-      previousSubject: input.previousSubject,
-      previousBodyText,
-      firstSentLabel,
-      ctx,
-      suggestedCta,
-    });
+    const prompt = indivMode
+      ? buildIndivRelancePrompt({
+          language: input.language,
+          round: input.round,
+          brand: input.targetBrand,
+          talentName: heroName || "le talent",
+          previousSubject: input.previousSubject,
+          previousBodyExcerpt: previousBodyText,
+          suggestedCta,
+          extraVerifiedFact:
+            input.round === 2
+              ? ctx.talents[0]?.perfNotes?.trim() ||
+                (ctx.talents[0]?.igMeilleurReelVues
+                  ? `meilleur Reel ~${ctx.talents[0].igMeilleurReelVues} vues`
+                  : null)
+              : null,
+        })
+      : buildPrompt({
+          language: input.language,
+          round: input.round,
+          brand: input.targetBrand,
+          previousSubject: input.previousSubject,
+          previousBodyText,
+          firstSentLabel,
+          ctx,
+          suggestedCta,
+        });
 
     const openai = new OpenAI({ apiKey });
     // Sanitize prompt for OpenAI JSON transport (rare control chars from CRM/Apify).
     const safePrompt = prompt.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
+    const systemContent = indivMode
+      ? input.language === "en"
+        ? 'You write SHORT BD follow-ups for individual talent outreach. Hello + Hope you\'re well? + brief natural bump + CTA. No pressure. Never invent stats. Never "check out their profile". Close with Have a great day, only. JSON {"body":"..."}.'
+        : 'Tu rédiges des RELANCES COURTES BD (pipeline indiv). Hello + J\'espère que tu vas bien ? + up naturel + CTA. Sans pression. N\'invente rien. Jamais « retrouver son profil ». Termine par Belle journée, uniquement. JSON {"body":"..."}.'
+      : input.language === "en"
+        ? 'You write COMPLETE BD follow-ups in ENGLISH ONLY: Hello + "Hope you\'re well?" + talent + proof points + project reminder + CTA. Never French. Never Salut/Bonjour. Never competitor brands. Never telegraphic style. The @handle is already a hyperlink — NEVER "you can find her/his profile" / "check out their profile" / profile invites. Never orientation/identity labels (lesbian/gay/LGBTQ). Pink bold underlined IG link required. Close with "Have a great day," ONLY — NEVER sign Leyna / Glow Up Agence. JSON {"body":"..."}.'
+        : 'Tu rédiges des relances BD COMPLÈTES en FRANÇAIS : Hello + « J\'espère que tu vas bien ? » + tutoiement, preuves, rappel projet, CTA. Jamais Salut/Bonjour, jamais autre marque/concurrent, jamais vouvoiement, jamais « (e) », jamais style télégraphique. Le @handle est déjà un hyperlien — JAMAIS « tu peux retrouver son profil » / « rends-toi sur son profil » / invite profil. Jamais « couple lesbien » / labels d\'orientation. Lien IG rose souligné gras obligatoire. Termine UNIQUEMENT par « Belle journée, » — JAMAIS signer Leyna / Glow Up Agence. JSON {"body":"..."}.';
+
     const completion = await openai.chat.completions.create({
       model: AI_MODEL,
-      temperature: 0.55,
-      max_tokens: 900,
+      temperature: indivMode ? 0.65 : 0.55,
+      max_tokens: indivMode ? 450 : 900,
       response_format: { type: "json_object" },
       messages: [
         {
           role: "system",
-          content:
-            input.language === "en"
-              ? 'You write COMPLETE BD follow-ups in ENGLISH ONLY: Hello + "Hope you\'re well?" + talent + proof points + project reminder + CTA. Never French. Never Salut/Bonjour. Never competitor brands. Never telegraphic style. Never "check out their profile". Never orientation/identity labels (lesbian/gay/LGBTQ). Pink bold underlined IG link required. Close with "Have a great day," ONLY — NEVER sign Leyna / Glow Up Agence. JSON {"body":"..."}.'
-              : 'Tu rédiges des relances BD COMPLÈTES en FRANÇAIS : Hello + « J\'espère que tu vas bien ? » + tutoiement, preuves, rappel projet, CTA. Jamais Salut/Bonjour, jamais autre marque/concurrent, jamais vouvoiement, jamais « (e) », jamais style télégraphique. Jamais « rends-toi sur son profil ». Jamais « couple lesbien » / labels d\'orientation. Lien IG rose souligné gras obligatoire. Termine UNIQUEMENT par « Belle journée, » — JAMAIS signer Leyna / Glow Up Agence. JSON {"body":"..."}.',
+          content: systemContent,
         },
         { role: "user", content: safePrompt },
       ],
@@ -1494,7 +1568,8 @@ export async function generateCastingRelanceBody(
       suggestedCta,
       input.language,
       brandName,
-      ctx.talents
+      ctx.talents,
+      { mode: indivMode ? "indiv" : "default" }
     );
     if (!bodyHtml) {
       console.warn("[casting-relance-ai] body post-process rejeté");

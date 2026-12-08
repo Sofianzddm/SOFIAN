@@ -541,7 +541,7 @@ function jsonSchemaHint(): string {
   }],
   "similarBrands": [{
     "name":"…",
-    "reason":"pourquoi similaire (1 phrase)",
+    "reason":"pourquoi similaire + preuve qu'elle fait de l'influence (1 phrase)",
     "website":"https://… ou null"
   }]
 }`;
@@ -807,7 +807,7 @@ Règles EXHAUSTIVES (critique — ne pas sous-extraire):
 ${perimeterRules()}
 ${marketRules}
 - agencies[]: agences nommées; primary:true = mandat influence/RP le plus solide.
-- similarBrands[]: section « Marques similaires à prospecter » — jusqu'à 10 marques (pas d'agences), hors ${opts.company}.
+- similarBrands[]: section « Marques similaires qui font de l'influence » — jusqu'à 10 marques avec activité creator/influence (pas d'agences), hors ${opts.company}.
   Si la section manque: []. N'invente PAS de marques absentes du texte.
 - poste: rôle réel — PAS "Profil LinkedIn…".
 - note: preuve courte.

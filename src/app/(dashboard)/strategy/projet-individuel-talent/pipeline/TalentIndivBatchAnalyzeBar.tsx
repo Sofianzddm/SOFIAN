@@ -11,6 +11,36 @@ import {
 } from "@/lib/indiv-talent-batch-cache";
 import { buildDraftPrepBrief } from "@/lib/draft-prep-brief";
 import { isRecontactHoldActive } from "@/lib/recontact-hold";
+import { isJoeyPortfolioEmail } from "@/lib/marque-portfolio";
+
+function missionIsJoeyPortfolio(m: {
+  portfolioFromEmail?: string | null;
+}): boolean {
+  return isJoeyPortfolioEmail(m.portfolioFromEmail);
+}
+
+const JOEY_EMPTY_LEYNA = {
+  hasExchange: false,
+  hasSentNoReplyOnly: false,
+  tone: null as "tu" | "vous" | null,
+  bannerLabel: "Compte Joey — cold prospecting · pas de scan Gmail",
+  alerts: [] as string[],
+  promptBlockFr: "",
+  promptBlockEn: "",
+  scanStatus: "empty" as const,
+  fetchedAt: new Date().toISOString(),
+  contacts: [] as Array<{
+    email: string;
+    subject?: string | null;
+    tone?: "tu" | "vous" | null;
+    notes?: string;
+    alerts?: string[];
+    lastExchangeAt?: string | null;
+    clientSnippet?: string | null;
+    status?: "exchange" | "sent_no_reply";
+    messageCount?: number;
+  }>,
+};
 
 type MissionLite = {
   id: string;
@@ -18,9 +48,12 @@ type MissionLite = {
   talentName?: string | null;
   creatorName: string;
   targetBrand: string;
+  castingResearchSnapshot?: unknown;
+  marqueId?: string | null;
   marqueNom?: string | null;
   /** Boîte d’envoi portefeuille (Joey/Leyna) pour skip scan Leyna si Joey. */
   portfolioFromEmail?: string | null;
+  portfolioOwnerName?: string | null;
   strategyReason: string;
   recommendedAngle: string | null;
   objective: string | null;
@@ -325,6 +358,11 @@ type Props = {
   /** Contacts saisis dans le formulaire mais pas encore « Enregistrer ». */
   draftContactsByMissionId?: Record<string, DraftContact[]>;
   canRun: boolean;
+  /**
+   * ADMIN only : flag SWA/CI global off → adminTest pour activer le Sales Writing Agent figé.
+   * Ne jamais passer true hors ADMIN.
+   */
+  adminTest?: boolean;
   onChanged: () => Promise<void>;
   setError: (v: string | null) => void;
   setSuccess: (v: string | null) => void;
@@ -348,6 +386,7 @@ export function TalentIndivBatchAnalyzeBar({
   preferTalentId = null,
   draftContactsByMissionId,
   canRun,
+  adminTest = false,
   onChanged,
   setError,
   setSuccess,
@@ -1154,8 +1193,16 @@ export function TalentIndivBatchAnalyzeBar({
       return false;
     }
 
+    // Joey : aucun scan Gmail — cache cold vide, hors targets Leyna.
+    const joeyPool = withBrand.filter((m) => missionIsJoeyPortfolio(m));
+    for (const m of joeyPool) {
+      const t = resolveTalent(m);
+      cacheLeynaExchange(t.id, brandLabel(m), { ...JOEY_EMPTY_LEYNA });
+    }
+
     const targets = withBrand.filter(
       (m) =>
+        !missionIsJoeyPortfolio(m) &&
         !hasBrandCacheEntry(
           loadIndivLeynaExchangeCache(m.talentId!),
           m.marqueNom,
@@ -1164,7 +1211,13 @@ export function TalentIndivBatchAnalyzeBar({
         )
     );
     if (targets.length === 0) {
-      if (!opts?.quiet) setSuccess("Boîte mail déjà scannée pour ces marques.");
+      if (!opts?.quiet) {
+        setSuccess(
+          joeyPool.length > 0
+            ? `Boîte mail : ${joeyPool.length} marque(s) Joey en cold (pas de scan) · Leyna déjà à jour.`
+            : "Boîte mail déjà scannée pour ces marques."
+        );
+      }
       return true;
     }
 
@@ -1178,6 +1231,11 @@ export function TalentIndivBatchAnalyzeBar({
     const analyzeOne = async (m: MissionLite) => {
       const brandName = brandLabel(m);
       const t = resolveTalent(m);
+      // Garde-fou : Joey ne doit jamais atteindre l’API Leyna.
+      if (missionIsJoeyPortfolio(m)) {
+        cacheLeynaExchange(t.id, brandName, { ...JOEY_EMPTY_LEYNA });
+        return;
+      }
       const contacts = await resolveContactsForMission(m, {
         signal: ac.signal,
         draftContacts: draftsFor(m),
@@ -1430,15 +1488,18 @@ export function TalentIndivBatchAnalyzeBar({
       });
       await persistContactsIfNeeded(m, contacts).catch(() => {});
 
+      const isJoeySender = missionIsJoeyPortfolio(m);
       // Sans contact carte : emails éventuels du scan Leyna (marque) pour le contexte.
       let recipientEmails = contacts.map((c) => c.email).filter(Boolean);
-      const leynaHit = lookupBrandCache(
-        loadIndivLeynaExchangeCache(t.id),
-        m.marqueNom,
-        m.targetBrand,
-        brandName
-      );
-      if (recipientEmails.length === 0) {
+      const leynaHit = isJoeySender
+        ? { ...JOEY_EMPTY_LEYNA }
+        : lookupBrandCache(
+            loadIndivLeynaExchangeCache(t.id),
+            m.marqueNom,
+            m.targetBrand,
+            brandName
+          );
+      if (!isJoeySender && recipientEmails.length === 0) {
         recipientEmails = Array.from(
           new Set(
             (Array.isArray(leynaHit?.contacts) ? leynaHit!.contacts! : [])
@@ -1448,7 +1509,7 @@ export function TalentIndivBatchAnalyzeBar({
         );
       }
 
-      if (leynaHit?.scanStatus === "failed") {
+      if (!isJoeySender && leynaHit?.scanStatus === "failed") {
         throw new Error(
           `[carte ${t.name} × ${brandName}] Scan Leyna échoué — pas de rédaction cold.`
         );
@@ -1509,26 +1570,39 @@ export function TalentIndivBatchAnalyzeBar({
         talentName: t.name,
         strategyAngle: m.recommendedAngle,
         talentWhyRelevant: talentResearch[0]?.whyRelevant || null,
-        leyna: {
-          scanStatus: leynaHit?.scanStatus || (leynaHit ? "ok" : "empty"),
-          hasExchange: Boolean(leynaHit?.hasExchange),
-          tone: leynaHit?.tone ?? null,
-          hits: (leynaHit?.contacts || []).map((c) => ({
-            email: String(c.email || ""),
-            subject: c.subject ?? null,
-            lastExchangeAt: c.lastExchangeAt ?? null,
-            status: c.status === "sent_no_reply" ? "sent_no_reply" : "exchange",
-            notes: c.notes,
-            alerts: c.alerts,
-            messageCount: c.messageCount,
-            matchedBrand: brandName,
-          })),
-          alerts: leynaHit?.alerts,
-          promptBlockFr: leynaHit?.promptBlockFr,
-          promptBlockEn: leynaHit?.promptBlockEn,
-          fetchedAt: leynaHit?.fetchedAt,
-          bannerLabel: leynaHit?.bannerLabel,
-        },
+        leyna: isJoeySender
+          ? {
+              scanStatus: "empty",
+              hasExchange: false,
+              tone: null,
+              hits: [],
+              alerts: [],
+              promptBlockFr: "",
+              promptBlockEn: "",
+              fetchedAt: JOEY_EMPTY_LEYNA.fetchedAt,
+              bannerLabel: JOEY_EMPTY_LEYNA.bannerLabel,
+            }
+          : {
+              scanStatus: leynaHit?.scanStatus || (leynaHit ? "ok" : "empty"),
+              hasExchange: Boolean(leynaHit?.hasExchange),
+              tone: leynaHit?.tone ?? null,
+              hits: (leynaHit?.contacts || []).map((c) => ({
+                email: String(c.email || ""),
+                subject: c.subject ?? null,
+                lastExchangeAt: c.lastExchangeAt ?? null,
+                status:
+                  c.status === "sent_no_reply" ? "sent_no_reply" : "exchange",
+                notes: c.notes,
+                alerts: c.alerts,
+                messageCount: c.messageCount,
+                matchedBrand: brandName,
+              })),
+              alerts: leynaHit?.alerts,
+              promptBlockFr: leynaHit?.promptBlockFr,
+              promptBlockEn: leynaHit?.promptBlockEn,
+              fetchedAt: leynaHit?.fetchedAt,
+              bannerLabel: leynaHit?.bannerLabel,
+            },
         brandResearchStatus: brandResearch ? "ok" : "empty",
         talentResearchStatus: talentResearch.length > 0 ? "ok" : "empty",
         missionStage: m.stage,
@@ -1542,6 +1616,9 @@ export function TalentIndivBatchAnalyzeBar({
         throw new Error(`[carte ${t.name} × ${brandName}] ${negoMsg}`);
       }
 
+      const portfolioFrom = String(m.portfolioFromEmail || "")
+        .trim()
+        .toLowerCase();
       const res = await fetch("/api/casting/generate-email", {
         method: "POST",
         credentials: "include",
@@ -1555,40 +1632,162 @@ export function TalentIndivBatchAnalyzeBar({
           brandResearch,
           talents: talentsPayload,
           recipientEmails,
-          requireLeynaScan: true,
+          recipientContacts: contacts.map((c) => ({
+            email: c.email,
+            firstname: c.firstname || null,
+            lastname: c.lastname || null,
+            name:
+              `${c.firstname || ""} ${c.lastname || ""}`.trim() || null,
+          })),
+          contactMissionId: m.id,
+          marqueId: m.marqueId || undefined,
+          fromEmail: portfolioFrom.includes("@") ? portfolioFrom : undefined,
+          // Flag SWA off → seuls les ADMIN (adminTest) activent sales-writing-v1.1.2-frozen
+          adminTest: adminTest || undefined,
+          requireLeynaScan: !isJoeySender,
+          skipLeynaScan: isJoeySender || undefined,
           talentResearch,
           draftPrepBrief: prepBrief,
-          leynaExchangeCache: leynaHit || undefined,
+          leynaExchangeCache: isJoeySender
+            ? { ...JOEY_EMPTY_LEYNA }
+            : leynaHit || undefined,
           missionStage: m.stage,
           ...talentProjectPayload(m, brandName),
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
+      const subject = String(data.subject || "").trim();
+      const body = String(data.body || "").trim();
+      const qcReview =
+        data.code === "INDIV_QUALITY_REJECT" ||
+        data.needsManualReview === true;
+      if (!res.ok && !(qcReview && subject && body)) {
         const code = typeof data.code === "string" ? data.code : "";
         const msg =
           typeof data.error === "string" ? data.error : "Rédaction impossible";
         throw new Error(`[carte ${t.name} × ${brandName}] ${code ? `${code}: ` : ""}${msg}`);
       }
-      const subject = String(data.subject || "").trim();
-      const body = String(data.body || "").trim();
       if (!subject || !body) throw new Error("Brouillon vide");
 
+      const prevSnap =
+        m.castingResearchSnapshot &&
+        typeof m.castingResearchSnapshot === "object"
+          ? (m.castingResearchSnapshot as Record<string, unknown>)
+          : {};
       const patch: Record<string, unknown> = {
         stage: "DRAFTED_FOR_VALIDATION",
         status: "EMAIL_DRAFTED",
         draftEmailSubject: subject,
         draftEmailBody: body,
         draftLanguage: genLanguage,
+        castingResearchSnapshot: {
+          ...prevSnap,
+          brandName,
+          brandResearch,
+          talentResearch,
+          promptVersion: data.promptVersion || prevSnap.promptVersion || null,
+          writingProvider:
+            data.writingProvider || prevSnap.writingProvider || null,
+          writingDecision:
+            typeof data.decision === "string"
+              ? data.decision
+              : prevSnap.writingDecision || null,
+          writingAngleUsed:
+            typeof data.angleUsed === "string"
+              ? data.angleUsed
+              : prevSnap.writingAngleUsed || null,
+          commercialOpportunityChosen:
+            typeof data.commercialOpportunityChosen === "string"
+              ? data.commercialOpportunityChosen
+              : prevSnap.commercialOpportunityChosen || null,
+          commercialOpportunityReason:
+            typeof data.commercialOpportunityReason === "string"
+              ? data.commercialOpportunityReason
+              : prevSnap.commercialOpportunityReason || null,
+          commercialOpportunityFacts: Array.isArray(
+            data.commercialOpportunityFacts
+          )
+            ? data.commercialOpportunityFacts
+            : prevSnap.commercialOpportunityFacts || null,
+          writingQc: data.writingQc || prevSnap.writingQc || null,
+          writingMetrics: data.writingMetrics || prevSnap.writingMetrics || null,
+          writingDebug: data.writingDebug || prevSnap.writingDebug || null,
+          recipientDrafts: Array.isArray(data.recipientDrafts)
+            ? data.recipientDrafts
+            : prevSnap.recipientDrafts || null,
+          activeRecipientEmail:
+            typeof data.activeRecipientEmail === "string"
+              ? data.activeRecipientEmail
+              : prevSnap.activeRecipientEmail || null,
+          senderVoice: data.senderVoice || prevSnap.senderVoice || null,
+          fromEmail: data.fromEmail || portfolioFrom || prevSnap.fromEmail || null,
+          ownerFirstname:
+            data.ownerFirstname ||
+            m.portfolioOwnerName ||
+            prevSnap.ownerFirstname ||
+            null,
+          indivPipeline: true,
+          historyTier: data.historyTier || null,
+          commercialHistory:
+            data.commercialHistory ?? prevSnap.commercialHistory ?? null,
+          commercialIntelligence:
+            data.commercialIntelligence ??
+            prevSnap.commercialIntelligence ??
+            null,
+          generatedBodyHash: data.generatedBodyHash || null,
+          needsManualReview: qcReview === true,
+          manualReviewAcknowledged: false,
+          draftFailure: qcReview
+            ? `REVUE QC INDIV — ${Array.isArray(data.issues) ? data.issues.join(", ") : "qualité"}`
+            : null,
+          savedAt: new Date().toISOString(),
+        },
       };
       // Ne pas écraser les contacts carte avec une liste vide.
+      // SWA : miroir recipientDrafts → clientContacts (source de vérité alignée).
       if (contacts.length > 0) {
-        patch.clientContacts = contacts.map((c) => ({
-          firstname: c.firstname || "",
-          lastname: c.lastname || "",
-          email: c.email,
-          role: c.role || "",
-        }));
+        const drafts = Array.isArray(data.recipientDrafts)
+          ? data.recipientDrafts
+          : [];
+        patch.clientContacts = contacts.map((c) => {
+          const em = String(c.email || "").trim().toLowerCase();
+          const rd = drafts.find(
+            (d: Record<string, unknown>) =>
+              String(d.email || "").trim().toLowerCase() === em
+          ) as Record<string, unknown> | undefined;
+          return {
+            firstname: c.firstname || "",
+            lastname: c.lastname || "",
+            email: c.email,
+            role: c.role || "",
+            draftSubject:
+              rd && typeof rd.subject === "string" ? rd.subject : null,
+            draftBodyHtml:
+              rd && typeof rd.bodyHtml === "string" ? rd.bodyHtml : null,
+            draftDecision:
+              rd && typeof rd.decision === "string" ? rd.decision : null,
+            canSendCandidate: Boolean(rd?.canSendCandidate),
+            needsManualReview: Boolean(rd?.needsManualReview),
+          };
+        });
+      }
+      // SWA non prêt → rester TO_DRAFT (pas de faux « Prêt à envoyer »).
+      if (
+        String(data.writingProvider || "") === "sales-writing-agent" ||
+        String(data.promptVersion || "").startsWith("sales-writing-")
+      ) {
+        const anyBlocked = Array.isArray(data.recipientDrafts)
+          ? data.recipientDrafts.some(
+              (d: Record<string, unknown>) =>
+                d.canSendCandidate !== true ||
+                d.decision === "NEEDS_REWRITE" ||
+                d.decision === "BLOCKED" ||
+                d.needsManualReview === true
+            )
+          : true;
+        if (anyBlocked || data.needsManualReview === true) {
+          patch.stage = "TO_DRAFT";
+        }
       }
       await patchMissionDraft(m.id, patch);
     };
@@ -1887,7 +2086,18 @@ export function TalentIndivBatchAnalyzeBar({
       const talentsOk = await runBatchTalentResearch({ quiet: true, scope: pool });
       if (!batchPipelineActiveRef.current || !talentsOk) return;
 
-      setBatchPipeline({ running: true, step: 3, label: "Boîte mail Leyna" });
+      const leynaScope = pool.filter((m) => !missionIsJoeyPortfolio(m));
+      const joeyN = pool.length - leynaScope.length;
+      setBatchPipeline({
+        running: true,
+        step: 3,
+        label:
+          leynaScope.length === 0
+            ? `Joey cold (${joeyN}) — pas de scan Gmail`
+            : joeyN > 0
+              ? `Boîte Leyna (${leynaScope.length}) · Joey cold (${joeyN})`
+              : "Boîte mail Leyna",
+      });
       await runBatchLeynaExchange({ quiet: true, scope: pool });
       if (!batchPipelineActiveRef.current) return;
 

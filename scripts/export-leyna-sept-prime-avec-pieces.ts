@@ -153,7 +153,7 @@ async function main() {
   ws.mergeCells(2, 1, 2, NB_COLS);
   const subCell = ws.getCell(2, 1);
   subCell.value =
-    `Hors collabs sans pièce · ${hosCollabs.length}/${all.length} campagnes · Prime = taux moyen (3% jusqu'à 35k € · 3,5% au-dessus) × Montant · 50% début / 50% fin`;
+    `Hors collabs sans pièce · ${hosCollabs.length}/${all.length} campagnes · Prime = taux moyen (2% jusqu'à 35k € · 2,5% au-dessus) × Montant · 50% début / 50% fin`;
   subCell.font = { name: "Calibri", italic: true, size: 10, color: { argb: C_OLD_ROSE } };
   subCell.alignment = { vertical: "middle", horizontal: "left" };
   ws.getRow(2).height = 18;
@@ -178,8 +178,8 @@ async function main() {
   });
 
   const SEUIL = 35000;
-  const TAUX_BAS = 0.03;
-  const TAUX_HAUT = 0.035;
+  const TAUX_BAS = 0.02;
+  const TAUX_HAUT = 0.025;
   const n = hosCollabs.length;
   const firstDataRow = 4;
   const lastDataRow = firstDataRow + n - 1;
@@ -309,14 +309,14 @@ async function main() {
       kind: "eur" as const,
     },
     {
-      label: "3% du C.A (0 à 35 000 €)",
+      label: "2% du C.A (0 à 35 000 €)",
       formula: `MIN(B${caRow},${SEUIL})*${TAUX_BAS}`,
       result: partBasse,
       fmt: EUR_FMT,
       kind: "eur" as const,
     },
     {
-      label: "3,5% du C.A au-dessus de 35 000 €",
+      label: "2,5% du C.A au-dessus de 35 000 €",
       formula: `MAX(B${caRow}-${SEUIL},0)*${TAUX_HAUT}`,
       result: partHaute,
       fmt: EUR_FMT,

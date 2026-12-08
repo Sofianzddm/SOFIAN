@@ -17,6 +17,10 @@ import {
   IDENTITY_LABEL_BAN_FR,
   scrubIdentityLabels,
 } from "@/lib/identity-label-ban";
+import {
+  GLOWUP_SALES_ANTI_IA_BANS_EN,
+  GLOWUP_SALES_ANTI_IA_BANS_FR,
+} from "@/lib/glowup-sales-copywriting-prompt";
 
 const AI_MODEL = "gpt-4o";
 const MAX_BODY_CHARS = 4500;
@@ -534,17 +538,27 @@ function stripAgencySignature(html: string): string {
     .trim();
 }
 
-/** Retire les invites « va voir son profil » (trop IA). */
+/** Retire les invites « va voir / retrouver son profil » (trop IA — le @ est déjà un lien). */
 function scrubAiProfileInvites(html: string): string {
   return String(html || "")
+    .replace(
+      /(?:<br\s*\/?>|\s)*[^.?<]*\b(?:tu\s+peux\s+)?(?:retrouver|retrouves?|consulter|voir|checker)\s+(?:son|leur|ses|le)\s+profil(?:\s+(?:ici|ci[- ]dessous|en\s+lien|ci[- ]dessus))?[^.?<]*[!.?]?(?:\s*<br\s*\/?>)*/gi,
+      " "
+    )
+    .replace(
+      /(?:<br\s*\/?>|\s)*[^.?<]*\b(?:voici|disponible\s+sur|accessible\s+sur)\s+(?:son|leur|ses|le)\s+profil[^.?<]*[!.?]?(?:\s*<br\s*\/?>)*/gi,
+      " "
+    )
     .replace(
       /(?:<br\s*\/?>|\s)*[^.?<]*\b(?:rends?-toi|rendez[- ]vous|va|allez|n['’]hésite(?:z)?\s+pas\s+à)\s+(?:sur|voir|checker|consulter|jeter\s+un\s+[œoe]il\s+(?:à|sur))\s+(?:son|leur|ses|vos)?\s*(?:profil|instagram|compte)[^.?<]*[!.?]?(?:\s*<br\s*\/?>)*/gi,
       " "
     )
     .replace(
-      /(?:<br\s*\/?>|\s)*[^.?<]*\b(?:check(?:\s+out)?|have\s+a\s+look\s+at|take\s+a\s+look\s+at|go\s+(?:to|check)|visit)\s+(?:his|her|their|the)\s+(?:profile|instagram|page)[^.?<]*[!.?]?(?:\s*<br\s*\/?>)*/gi,
+      /(?:<br\s*\/?>|\s)*[^.?<]*\b(?:you\s+can\s+)?(?:find|check(?:\s+out)?|have\s+a\s+look\s+at|take\s+a\s+look\s+at|go\s+(?:to|check)|visit)\s+(?:his|her|their|the)\s+(?:profile|instagram|page)(?:\s+here)?[^.?<]*[!.?]?(?:\s*<br\s*\/?>)*/gi,
       " "
     )
+    .replace(/\b(?:her|his|their)\s+profile\s+here\b[^.?<]*[!.?]?/gi, "")
+    .replace(/\bson\s+profil\s+ici\b[^.?<]*[!.?]?/gi, "")
     .replace(
       /\bTu as pu regarder (?:son|leur|leurs) profils?\s*\?/gi,
       "Ces créatrices te parleraient ?"
@@ -818,9 +832,12 @@ RÈGLES :
 - Garder les MÊMES créateurs que le mail initial / TALENT PROFILES — n’en invente pas, ni d’autres marques.
 - Chaque affirmation de perf = un chiffre issu de TALENT PROFILES (sinon ne pas inventer).
 - Pour CHAQUE créateur avec Instagram : lien HTML rose souligné gras obligatoire (nom / @handle seulement).
-- INTERDIT ABSOLU — trop IA : jamais « rends-toi sur son profil », « rendez-vous sur son profil »,
+- INTERDIT ABSOLU — trop IA / redondant : le @handle est déjà un hyperlien → JAMAIS d’invite profil.
+  Interdit : « tu peux retrouver son profil », « voici son profil », « rends-toi sur son profil »,
   « va sur son Instagram », « jette un œil à son profil », « n’hésite pas à checker son profil »,
   ni aucune invite à « aller voir le profil ». Le lien IG suffit, sans consigne méta.
+- ${GLOWUP_SALES_ANTI_IA_BANS_FR}
+- ${GLOWUP_SALES_ANTI_IA_BANS_EN}
 - Conserve {{contact.firstname}}. Écrire la marque en clair (« ${brand} »).
 - Vrais paragraphes séparés (<br /><br />). INTERDIT un pavé collé.
 - Ouverture type : « Suite à mon mail sur … » — pas « Je reviens vers toi ».

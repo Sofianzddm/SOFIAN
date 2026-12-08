@@ -4,7 +4,7 @@ import { Pool } from "pg";
 import { withEmailNormalization } from "@/lib/prisma-email-guard";
 
 /** Bump uniquement si le singleton global doit être forcé après un `prisma generate`. */
-const PRISMA_CLIENT_REV = 12;
+const PRISMA_CLIENT_REV = 14;
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
@@ -58,7 +58,10 @@ function missingDelegates(client: PrismaClient): boolean {
     typeof p.dossierProspection === "undefined" ||
     typeof p.cannesCoiffeurPrestation === "undefined" ||
     typeof p.fwCartoFile === "undefined" ||
-    typeof p.dcPolicy === "undefined"
+    typeof p.dcPolicy === "undefined" ||
+    typeof p.bureauInboxNote === "undefined" ||
+    typeof p.bureauVenture === "undefined" ||
+    typeof p.cartoChatBatchJob === "undefined"
   );
 }
 

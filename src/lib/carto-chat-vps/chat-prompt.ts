@@ -307,20 +307,23 @@ Même tableau.
 ## 5. Priorités Glow Up
 Les **5 à 10 personnes** à contacter en priorité — **mélange obligatoire** : au moins 1–2 internes marque/groupe **et** 1–2 agence si les deux circuits existent, avec justification.
 
-## 6. Marques similaires à prospecter (obligatoire)
+## 6. Marques similaires qui font de l’influence (obligatoire)
 
-Liste **exactement 10** marques **du marché {geo}**, **différentes de {marque}**, que Glow Up pourrait prospecter ensuite (casting influence).
+Liste **exactement 10** marques **du marché {geo}**, **différentes de {marque}**, **qui font de l’influence** — critère dur, non négociable.
+
+**« Qui font de l’influence » =** la marque mène déjà (ou a mené récemment) des actions creator marketing visibles {en_geo} : campagnes avec influenceurs / creators, ambassadeurs, UGC rémunéré, seedings produits, partenariats TikTok / Instagram / YouTube.  
+**Interdit :** marques sans activité influence / creator marketing, pure retail offline, B2B sans creators, plateformes d’influence, agences.
 
 Pour chaque marque :
 - **Nom** exact
-- **Pourquoi similaire** (1 phrase : secteur / positionnement / audience / maturité influence)
+- **Pourquoi similaire** (1 phrase : secteur / positionnement / audience **et** preuve concrète qu’elle fait de l’influence)
 - **Site web** si connu (sinon « — »)
 
 **Règles :**
-- Marques / annonceurs uniquement — **pas** d’agences, studios créa, plateformes pure-play (ex. Skeepers) ni pure retail marketplaces hors marque
+- Marques / annonceurs uniquement — **pas** d’agences, studios créa, plateformes pure-play (ex. Skeepers) ni marketplaces hors marque
 - **Pas** de filiales / sous-marques du même groupe déjà couvert dans cette carto
-- Priorise des marques réellement prospectionnables (influence active ou plausible {en_geo})
-- Tableau : **# | Marque | Pourquoi similaire | Site**
+- Si tu hésites sur l’activité influence d’une marque → **ne l’inclus pas**, remplace par une autre qui influence clairement
+- Tableau : **# | Marque | Pourquoi similaire (incl. preuve influence) | Site**
 
 ### CHECKLIST FINALE (avant de conclure)
 
@@ -336,7 +339,7 @@ Coche mentalement — si une case manque, **retourne chercher** :
 - [ ] Équipe agence cartographiée seulement après le mandat
 - [ ] Double passe A+B oubliés (interne d'abord, puis agence)
 - [ ] Audit final d'exhaustivité (section 7) effectué
-- [ ] 10 marques similaires à prospecter listées (section 6)
+- [ ] 10 marques similaires **qui font de l’influence** listées (section 6) — aucune sans activité creator / influence
 
 ### EXIGENCES DE QUALITÉ
 
