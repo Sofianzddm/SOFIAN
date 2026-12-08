@@ -53,6 +53,8 @@ export async function POST(
       .toLowerCase();
     const onlyRecipient =
       recipientEmail.includes("@") ? recipientEmail : null;
+    // Clic explicite « Envoyer » Rédiger (body.humanSendAck) = revue humaine soft.
+    const humanSendAck = body?.humanSendAck === true;
 
     if (force) {
       if (!FORCE_ROLES.includes(role as (typeof FORCE_ROLES)[number])) {
@@ -96,7 +98,10 @@ export async function POST(
         const { resolveIndivAssignedSender } = await import(
           "@/lib/indiv-sales-copy/mission-sender-server"
         );
-        if (isIndivQcBlockingSend(mission.castingResearchSnapshot)) {
+        if (
+          !humanSendAck &&
+          isIndivQcBlockingSend(mission.castingResearchSnapshot)
+        ) {
           return NextResponse.json(
             {
               error:
@@ -112,11 +117,14 @@ export async function POST(
           evaluateSwaMissionSendReadiness,
           resolveSwaRecipientDrafts,
         } = await import("@/lib/sales-writing-agent/recipient-drafts");
-        // SWA : QC technique / NEEDS_REWRITE non contournable par validation CI humaine.
+        // SWA : hard blocks (QC / NEEDS_REWRITE / canSendCandidate) restent ;
+        // soft (revue manuelle / CI) levés si humanSendAck + scope destinataire.
         if (isSalesWritingAgentMission(snap)) {
           const readiness = evaluateSwaMissionSendReadiness({
             snap,
             clientContacts: mission.clientContacts,
+            emails: onlyRecipient ? [onlyRecipient] : undefined,
+            humanSendAck,
           });
           if (!readiness.canShowReadyToSend) {
             return NextResponse.json(
@@ -132,10 +140,11 @@ export async function POST(
           }
         }
         // Rédaction manuelle sans analyse commerciale : ne bloque pas sur les gates CI.
+        // Avec humanSendAck, l’approbation est persistée plus bas avant send-now.
         const hasCommercialIntel =
           snap?.commercialIntelligence &&
           typeof snap.commercialIntelligence === "object";
-        if (hasCommercialIntel) {
+        if (hasCommercialIntel && !humanSendAck) {
           const {
             resolveCommercialSendGatesFromSnapshot,
             assertCanSendCommercial,
@@ -170,10 +179,14 @@ export async function POST(
           ? resolveSwaRecipientDrafts({
               snap,
               clientContacts: mission.clientContacts,
-            }).map((d) => ({
-              subject: d.subject,
-              body: d.bodyHtml,
-            }))
+            })
+              .filter(
+                (d) => !onlyRecipient || d.email === onlyRecipient
+              )
+              .map((d) => ({
+                subject: d.subject,
+                body: d.bodyHtml,
+              }))
           : [
               {
                 subject: String(mission.draftEmailSubject || ""),
@@ -243,7 +256,7 @@ export async function POST(
         targetBrandKey: mission.targetBrandKey,
         targetBrand: mission.targetBrand,
       },
-      { force }
+      { force, humanSendAck }
     );
     if (!preflight.ok) {
       return NextResponse.json(
@@ -296,19 +309,88 @@ export async function POST(
         bodyHtml: draftBody,
       };
     }
+
+    // Persiste l’ack humain pour que send-now (30s) ne rebloque pas sur
+    // needsManualReview / CI canSend — uniquement soft, hard blocks déjà OK.
+    let nextSnap: Record<string, unknown> = {
+      ...prevSnap,
+      pendingSendEmails: Array.from(
+        new Set([...prevPending, ...emailsToQueue])
+      ),
+      pendingSendDrafts: nextDrafts,
+    };
+    if (humanSendAck) {
+      nextSnap = {
+        ...nextSnap,
+        needsManualReview: false,
+        manualReviewAcknowledged: true,
+        manualReviewAcknowledgedAt: new Date().toISOString(),
+        manualReviewAcknowledgedBy: session.user.id,
+        draftFailure: null,
+        commercialSendHold: null,
+      };
+      const prevRecipientDrafts = Array.isArray(prevSnap.recipientDrafts)
+        ? (prevSnap.recipientDrafts as Record<string, unknown>[])
+        : [];
+      if (prevRecipientDrafts.length > 0) {
+        const queued = new Set(emailsToQueue);
+        nextSnap.recipientDrafts = prevRecipientDrafts.map((d) => {
+          const em = String(d?.email || "")
+            .trim()
+            .toLowerCase();
+          if (!queued.has(em)) return d;
+          return { ...d, needsManualReview: false };
+        });
+      }
+      const hasCommercialIntel =
+        prevSnap.commercialIntelligence &&
+        typeof prevSnap.commercialIntelligence === "object";
+      if (hasCommercialIntel) {
+        try {
+          const {
+            resolveCommercialSendGatesFromSnapshot,
+            buildCommercialApprovalRecord,
+            appendCommercialApprovalToSnap,
+            assertCanDraftCommercial,
+          } = await import("@/lib/commercial-intelligence-agent/send-gates");
+          const gatesBefore = resolveCommercialSendGatesFromSnapshot(nextSnap);
+          const draftOk = assertCanDraftCommercial(gatesBefore);
+          if (draftOk.ok) {
+            const ci =
+              nextSnap.commercialIntelligence &&
+              typeof nextSnap.commercialIntelligence === "object"
+                ? (nextSnap.commercialIntelligence as Record<string, unknown>)
+                : {};
+            const ctx = (ci.context || {}) as Record<string, unknown>;
+            const glo = (ci.global || {}) as Record<string, unknown>;
+            const justification = `Envoi Rédiger · ${emailsToQueue.join(", ")}`;
+            const approval = buildCommercialApprovalRecord({
+              userId: session.user.id,
+              userEmail: session.user.email || null,
+              userName: session.user.name || null,
+              justification,
+              decision: String(
+                ctx.decision || glo.decision || gatesBefore.decision || ""
+              ),
+              pressure: String(
+                ctx.commercialPressure || glo.commercialPressure || ""
+              ),
+            });
+            nextSnap = appendCommercialApprovalToSnap(nextSnap, approval);
+          }
+        } catch {
+          /* soft : send-now revalidera si besoin */
+        }
+      }
+    }
+
     const updated = await contactMissionModel.update({
       where: { id },
       data: {
         scheduledSendAt,
         sendError: null,
         forceSend: force,
-        castingResearchSnapshot: {
-          ...prevSnap,
-          pendingSendEmails: Array.from(
-            new Set([...prevPending, ...emailsToQueue])
-          ),
-          pendingSendDrafts: nextDrafts,
-        },
+        castingResearchSnapshot: nextSnap,
       },
     });
 

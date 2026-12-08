@@ -258,6 +258,8 @@ export function resolveCastingMailContentForContact(args: {
   legacyBodyHtml: string;
   targetBrand: string;
   ownerFirstname: string;
+  /** Clic « Envoyer » = revue humaine (saute needsManualReview soft). */
+  humanSendAck?: boolean;
 }): {
   ok: true;
   subject: string;
@@ -305,7 +307,11 @@ export function resolveCastingMailContentForContact(args: {
       clientContacts: args.clientContacts,
     });
     const draft = drafts.find((d) => d.email === email) || null;
-    const check = assertSwaRecipientDraftSendable(draft, email);
+    const draftForCheck =
+      args.humanSendAck === true && draft
+        ? { ...draft, needsManualReview: false }
+        : draft;
+    const check = assertSwaRecipientDraftSendable(draftForCheck, email);
     if (!check.ok) {
       return {
         ok: false,
@@ -435,14 +441,21 @@ export async function preflightCastingSend(
     targetBrandKey?: string | null;
     targetBrand?: string | null;
   },
-  options: { force?: boolean } = {}
+  options: { force?: boolean; humanSendAck?: boolean } = {}
 ): Promise<ScheduleSendPreflight> {
   const snap = mission.castingResearchSnapshot;
   const swaMode = isSalesWritingAgentMission(snap);
+  const contacts = parseCastingContacts(mission.clientContacts);
+  const scopedEmails = contacts
+    .map((c) => String(c.email || "").trim().toLowerCase())
+    .filter((e) => e.includes("@"));
   if (swaMode) {
     const readiness = evaluateSwaMissionSendReadiness({
       snap,
       clientContacts: mission.clientContacts,
+      // Ne juger QUE les contacts de cette file (Clarisse cochée ≠ Louise).
+      emails: scopedEmails.length > 0 ? scopedEmails : undefined,
+      humanSendAck: options.humanSendAck === true,
     });
     if (!readiness.canShowReadyToSend) {
       return {
@@ -452,7 +465,6 @@ export async function preflightCastingSend(
           "Brouillons SWA non envoyables (QC / validation).",
       };
     }
-    const contacts = parseCastingContacts(mission.clientContacts);
     if (contacts.length === 0) {
       return { ok: false, error: "Aucun destinataire email sur la mission." };
     }
@@ -465,6 +477,7 @@ export async function preflightCastingSend(
         legacyBodyHtml: "",
         targetBrand: String(mission.targetBrand || ""),
         ownerFirstname: "Leyna",
+        humanSendAck: options.humanSendAck === true,
       });
       if (!resolved.ok) {
         return { ok: false, error: resolved.error };
@@ -490,7 +503,12 @@ export async function preflightCastingSend(
       ? resolveSwaRecipientDrafts({
           snap,
           clientContacts: mission.clientContacts,
-        }).map((d) => ({ subject: d.subject, body: d.bodyHtml }))
+        })
+          .filter(
+            (d) =>
+              scopedEmails.length === 0 || scopedEmails.includes(d.email)
+          )
+          .map((d) => ({ subject: d.subject, body: d.bodyHtml }))
       : [{ subject, body }];
     let assignedSender = undefined as
       | {
@@ -548,12 +566,12 @@ export async function preflightCastingSend(
         "Envoi bloqué : marque L’Oréal / Nyx — aucun mail casting ne peut partir vers ce groupe.",
     };
   }
-  const contacts = await filterAllowedCastingContacts(
-    parseCastingContacts(mission.clientContacts),
+  const allowedContacts = await filterAllowedCastingContacts(
+    contacts,
     mission.targetBrand,
     guardMarket
   );
-  if (contacts.length === 0) {
+  if (allowedContacts.length === 0) {
     return {
       ok: false,
       error:
@@ -561,7 +579,7 @@ export async function preflightCastingSend(
     };
   }
   const alreadySent = extractAlreadySentEmails(mission.sentMessageIds);
-  const newContacts = contacts.filter(
+  const newContacts = allowedContacts.filter(
     (c) => !alreadySent.has((c.email || "").toLowerCase())
   );
   if (newContacts.length === 0) {
@@ -1122,16 +1140,26 @@ async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutc
       const { resolveIndivAssignedSender } = await import(
         "@/lib/indiv-sales-copy/mission-sender-server"
       );
-      if (isIndivQcBlockingSend(mission.castingResearchSnapshot)) {
+      // File pending = déjà ackée à la planification (clic Envoyer).
+      const pendingQueued = Array.isArray(snap?.pendingSendEmails)
+        ? (snap!.pendingSendEmails as unknown[]).some((e) =>
+            String(e || "").includes("@")
+          )
+        : false;
+      if (
+        !pendingQueued &&
+        isIndivQcBlockingSend(mission.castingResearchSnapshot)
+      ) {
         throw new Error(
           "INDIV_QC_REVIEW_REQUIRED — revue manuelle obligatoire avant envoi."
         );
       }
       // Aligné schedule-send : sans analyse commerciale, pas de gate CI.
+      // Avec pending queue, l’approbation humaine a déjà été persistée.
       const hasCommercialIntel =
         snap?.commercialIntelligence &&
         typeof snap.commercialIntelligence === "object";
-      if (hasCommercialIntel) {
+      if (hasCommercialIntel && !pendingQueued) {
         const {
           resolveCommercialSendGatesFromSnapshot,
           assertCanSendCommercial,
@@ -1208,10 +1236,25 @@ async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutc
     mission.campaignId
   );
 
+  // File pending (envoi séparé) : ne pas faire échouer Clarisse à cause de Louise.
+  const snapForPending =
+    mission.castingResearchSnapshot &&
+    typeof mission.castingResearchSnapshot === "object"
+      ? (mission.castingResearchSnapshot as Record<string, unknown>)
+      : null;
+  const pendingForReadiness = Array.isArray(snapForPending?.pendingSendEmails)
+    ? (snapForPending!.pendingSendEmails as unknown[])
+        .map((e) => String(e || "").trim().toLowerCase())
+        .filter((e) => e.includes("@"))
+    : [];
   if (isSalesWritingAgentMission(mission.castingResearchSnapshot)) {
     const readiness = evaluateSwaMissionSendReadiness({
       snap: mission.castingResearchSnapshot,
       clientContacts: mission.clientContacts,
+      emails:
+        pendingForReadiness.length > 0 ? pendingForReadiness : undefined,
+      // Ack déjà persisté à la planification ; garde-fou soft si flags encore chauds.
+      humanSendAck: pendingForReadiness.length > 0,
     });
     if (!readiness.canShowReadyToSend) {
       throw new Error(

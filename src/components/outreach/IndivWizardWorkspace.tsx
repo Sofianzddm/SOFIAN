@@ -14,6 +14,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Trash2,
   User,
   Database,
 } from "lucide-react";
@@ -118,6 +119,12 @@ export function IndivWizardWorkspace(props: {
   onToggleEdit: () => void;
   onSaveEdit: () => void;
   savingEdit?: boolean;
+  /**
+   * Retire le contact actif : décoche + supprime son brouillon enregistré
+   * (après « Enregistrer pour X », si on ne veut plus).
+   */
+  onRemoveRecipient?: (email: string) => void;
+  removingRecipient?: boolean;
   /** Envoi du mail actif (1 destinataire). */
   onSend?: () => void;
   /** Envoi ciblé d’un destinataire (prioritaire si fourni). */
@@ -692,6 +699,34 @@ export function IndivWizardWorkspace(props: {
                       {activeTab?.name || activeEmail?.split("@")[0] || "ce contact"}
                     </button>
                   ) : null}
+                  {props.onRemoveRecipient && activeEmail ? (
+                    <button
+                      type="button"
+                      disabled={props.removingRecipient}
+                      onClick={() => {
+                        if (!activeEmail) return;
+                        const label =
+                          activeTab?.name ||
+                          activeEmail.split("@")[0] ||
+                          activeEmail;
+                        const ok = window.confirm(
+                          `Retirer ${label} ?\n\nDécoche + supprime son brouillon enregistré. Tu pourras la recocher plus tard.`
+                        );
+                        if (!ok) return;
+                        props.onRemoveRecipient?.(activeEmail);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[12px] font-semibold text-red-700 disabled:opacity-40"
+                      style={{ borderColor: "color-mix(in srgb, #b91c1c 35%, white)" }}
+                      title="Décoche et supprime le brouillon de ce contact"
+                    >
+                      {props.removingRecipient ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-3.5 w-3.5" />
+                      )}
+                      Supprimer
+                    </button>
+                  ) : null}
                 </div>
                 <p
                   className="m-0 text-[15px] font-semibold"
@@ -902,8 +937,8 @@ export function IndivWizardWorkspace(props: {
                     : null;
                   return (
                     <li key={email}>
-                      <label
-                        className="flex cursor-pointer items-start gap-2 rounded-xl border px-2.5 py-2 transition hover:bg-stone-50"
+                      <div
+                        className="flex items-start gap-2 rounded-xl border px-2.5 py-2 transition hover:bg-stone-50"
                         style={{
                           borderColor: checked ? OLD_ROSE : LINE,
                           background: checked
@@ -911,6 +946,7 @@ export function IndivWizardWorkspace(props: {
                             : "white",
                         }}
                       >
+                        <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2">
                         <input
                           type="checkbox"
                           className="mt-1 h-3.5 w-3.5 rounded border-gray-300"
@@ -971,7 +1007,39 @@ export function IndivWizardWorkspace(props: {
                             </span>
                           ) : null}
                         </span>
-                      </label>
+                        </label>
+                        {props.onRemoveRecipient &&
+                        (checked ||
+                          Boolean(
+                            draft?.subject?.trim() && draft?.bodyHtml?.trim()
+                          )) ? (
+                          <button
+                            type="button"
+                            disabled={props.removingRecipient}
+                            onClick={() => {
+                              const label =
+                                r.name || email.split("@")[0] || email;
+                              const ok = window.confirm(
+                                `Retirer ${label} ?\n\nDécoche + supprime son brouillon enregistré.`
+                              );
+                              if (!ok) return;
+                              props.onRemoveRecipient?.(email);
+                            }}
+                            className="mt-0.5 shrink-0 rounded-lg border p-1.5 text-red-700 disabled:opacity-40"
+                            style={{
+                              borderColor:
+                                "color-mix(in srgb, #b91c1c 30%, white)",
+                            }}
+                            title="Supprimer ce contact de la sélection"
+                          >
+                            {props.removingRecipient ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        ) : null}
+                      </div>
                     </li>
                   );
                 })}

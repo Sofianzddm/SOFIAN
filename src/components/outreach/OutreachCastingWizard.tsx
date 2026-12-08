@@ -595,6 +595,7 @@ export default function OutreachCastingWizard({
   const [editSubject, setEditSubject] = useState("");
   const [editBodyHtml, setEditBodyHtml] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
+  const [removingRecipient, setRemovingRecipient] = useState(false);
   const [sentKeys, setSentKeys] = useState<string[]>([]);
   /** Emails déjà planifiés / envoyés par marque (envoi multi-brouillons). */
   const [sentEmailsByBrand, setSentEmailsByBrand] = useState<
@@ -6004,6 +6005,109 @@ export default function OutreachCastingWizard({
               recipientDrafts={
                 recipientDraftsByBrand[current.groupKey] || null
               }
+              removingRecipient={removingRecipient}
+              onRemoveRecipient={(email) => {
+                void (async () => {
+                  if (!current) return;
+                  const key = current.groupKey;
+                  const normalized = String(email || "")
+                    .trim()
+                    .toLowerCase();
+                  if (!normalized.includes("@")) return;
+                  setRemovingRecipient(true);
+                  try {
+                    const prevList =
+                      recipientDraftsByBrand[key] || [];
+                    const list = prevList.filter(
+                      (d) => d.email.toLowerCase() !== normalized
+                    );
+                    setRecipientDraftsByBrand((prev) => ({
+                      ...prev,
+                      [key]: list,
+                    }));
+                    setSelectedEmailsByBrand((prev) => {
+                      const cur = new Set(
+                        (prev[key] || []).map((e) => e.toLowerCase())
+                      );
+                      cur.delete(normalized);
+                      return { ...prev, [key]: Array.from(cur) };
+                    });
+                    const nextActive =
+                      list[0]?.email ||
+                      Array.from(
+                        new Set(
+                          (selectedEmailsByBrand[key] || [])
+                            .map((e) => e.toLowerCase())
+                            .filter((e) => e !== normalized)
+                        )
+                      )[0] ||
+                      "";
+                    setActiveRecipientByBrand((prev) => ({
+                      ...prev,
+                      [key]: nextActive,
+                    }));
+                    setEditingDraftKey(null);
+                    const keep =
+                      list.find(
+                        (d) =>
+                          d.email.toLowerCase() === nextActive.toLowerCase()
+                      ) || list[0];
+                    const subject =
+                      keep?.subject ||
+                      localDrafts[key]?.subject ||
+                      "";
+                    const bodyHtml =
+                      keep?.bodyHtml ||
+                      localDrafts[key]?.bodyHtml ||
+                      "";
+                    if (keep?.subject && keep?.bodyHtml) {
+                      setLocalDrafts((prev) => ({
+                        ...prev,
+                        [key]: {
+                          ...prev[key],
+                          subject: keep.subject,
+                          bodyHtml: keep.bodyHtml,
+                          chatVps: prev[key]?.chatVps || null,
+                        },
+                      }));
+                    } else {
+                      setLocalDrafts((prev) => {
+                        const copy = { ...prev };
+                        const cur = copy[key];
+                        if (cur) {
+                          copy[key] = {
+                            ...cur,
+                            subject: "",
+                            bodyHtml: "",
+                          };
+                        }
+                        return copy;
+                      });
+                    }
+                    await onSaveDraft(current, subject, bodyHtml, {
+                      recipientDrafts: list,
+                      activeRecipientEmail: nextActive || undefined,
+                    });
+                    const label =
+                      prevList.find(
+                        (d) => d.email.toLowerCase() === normalized
+                      )?.name || normalized.split("@")[0];
+                    onFlash?.(
+                      "success",
+                      `${label || normalized} retiré(e) — brouillon supprimé.`
+                    );
+                  } catch (e) {
+                    onFlash?.(
+                      "error",
+                      e instanceof Error
+                        ? e.message
+                        : "Impossible de retirer ce contact."
+                    );
+                  } finally {
+                    setRemovingRecipient(false);
+                  }
+                })();
+              }}
               activeRecipientEmail={
                 activeRecipientByBrand[current.groupKey] || null
               }

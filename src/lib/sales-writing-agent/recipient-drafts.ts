@@ -497,9 +497,24 @@ export type SwaMissionSendReadiness = {
 export function evaluateSwaMissionSendReadiness(args: {
   snap: unknown;
   clientContacts?: unknown;
+  /** Si fourni : ne juger QUE ces emails (ex. Clarisse cochée, pas Louise). */
+  emails?: string[];
+  /**
+   * Clic explicite « Envoyer » depuis Rédiger = revue humaine.
+   * Saute needsManualReview / hold CI soft — pas les hard blocks
+   * (canSendCandidate, NEEDS_REWRITE, QC, BLOCKED).
+   */
+  humanSendAck?: boolean;
 }): SwaMissionSendReadiness {
   const isSwa = isSalesWritingAgentMission(args.snap);
-  const drafts = resolveSwaRecipientDrafts(args);
+  let drafts = resolveSwaRecipientDrafts(args);
+  const emailFilter = (args.emails || [])
+    .map((e) => normalizeRecipientEmail(e))
+    .filter((e) => e.includes("@"));
+  if (emailFilter.length > 0) {
+    const allow = new Set(emailFilter);
+    drafts = drafts.filter((d) => allow.has(d.email));
+  }
   if (!isSwa) {
     return {
       isSwa: false,
@@ -515,36 +530,50 @@ export function evaluateSwaMissionSendReadiness(args: {
       ? (args.snap as Record<string, unknown>)
       : {};
   const blocking: string[] = [];
+  const humanAck = args.humanSendAck === true;
 
   if (drafts.length === 0) {
-    blocking.push("Aucun recipientDraft SWA persisté");
-  }
-
-  for (const d of drafts) {
-    const check = assertSwaRecipientDraftSendable(d, d.email);
-    if (!check.ok) blocking.push(check.error);
-  }
-
-  if (snap.needsManualReview === true && snap.manualReviewAcknowledged !== true) {
-    blocking.push("Revue QC manuelle non acquittée");
-  }
-
-  const hold = snap.commercialSendHold as
-    | { requiresHumanApproval?: boolean; reason?: string }
-    | null
-    | undefined;
-  if (hold?.requiresHumanApproval) {
     blocking.push(
-      hold.reason || "Validation humaine commerciale requise"
+      emailFilter.length > 0
+        ? `Aucun recipientDraft SWA pour ${emailFilter.join(", ")}`
+        : "Aucun recipientDraft SWA persisté"
     );
   }
 
-  const ci = snap.commercialIntelligence as
-    | { canSend?: boolean; sendGates?: { canSend?: boolean } }
-    | null
-    | undefined;
-  if (ci && (ci.sendGates?.canSend === false || ci.canSend === false)) {
-    blocking.push("Gates commerciales CI : canSend=false");
+  for (const d of drafts) {
+    const draftForCheck = humanAck
+      ? { ...d, needsManualReview: false }
+      : d;
+    const check = assertSwaRecipientDraftSendable(draftForCheck, d.email);
+    if (!check.ok) blocking.push(check.error);
+  }
+
+  if (
+    !humanAck &&
+    snap.needsManualReview === true &&
+    snap.manualReviewAcknowledged !== true
+  ) {
+    blocking.push("Revue QC manuelle non acquittée");
+  }
+
+  if (!humanAck) {
+    const hold = snap.commercialSendHold as
+      | { requiresHumanApproval?: boolean; reason?: string }
+      | null
+      | undefined;
+    if (hold?.requiresHumanApproval) {
+      blocking.push(
+        hold.reason || "Validation humaine commerciale requise"
+      );
+    }
+
+    const ci = snap.commercialIntelligence as
+      | { canSend?: boolean; sendGates?: { canSend?: boolean } }
+      | null
+      | undefined;
+    if (ci && (ci.sendGates?.canSend === false || ci.canSend === false)) {
+      blocking.push("Gates commerciales CI : canSend=false");
+    }
   }
 
   return {

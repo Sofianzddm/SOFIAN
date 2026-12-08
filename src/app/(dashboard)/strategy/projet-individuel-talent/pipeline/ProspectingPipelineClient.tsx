@@ -1680,7 +1680,12 @@ export function ProspectingPipelineClient() {
       try {
         const sendRes = await fetch(
           `/api/strategy/contact-missions/${m.id}/schedule-send`,
-          { method: "POST", credentials: "include" }
+          {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ humanSendAck: true }),
+          }
         );
         const sendData = await sendRes.json().catch(() => ({}));
         // Cas "deja contacte recemment" : on propose d'envoyer quand meme.
@@ -1759,6 +1764,7 @@ export function ProspectingPipelineClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           force,
+          humanSendAck: true,
           ...(force && forceReason ? { forceReason } : {}),
         }),
       });
@@ -1890,6 +1896,7 @@ export function ProspectingPipelineClient() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         force: options.force === true,
+        humanSendAck: true,
         ...(options.force && options.forceReason
           ? { forceReason: options.forceReason }
           : {}),
@@ -5252,11 +5259,13 @@ export function ProspectingPipelineClient() {
             ...(meta?.writingDebug !== undefined
               ? { writingDebug: meta.writingDebug }
               : {}),
-            ...(meta?.recipientDrafts
+            ...(meta?.recipientDrafts !== undefined
               ? { recipientDrafts: meta.recipientDrafts }
               : {}),
-            ...(meta?.activeRecipientEmail
-              ? { activeRecipientEmail: meta.activeRecipientEmail }
+            ...(meta?.activeRecipientEmail !== undefined
+              ? {
+                  activeRecipientEmail: meta.activeRecipientEmail || null,
+                }
               : {}),
             needsManualReview: Boolean(meta?.needsManualReview),
             manualReviewAcknowledged: false,
@@ -5266,11 +5275,16 @@ export function ProspectingPipelineClient() {
           };
           const drafts = resolveSwaRecipientDrafts({
             snap: nextSnap,
-            clientContacts: m0?.clientContacts,
+            // Liste explicite (y compris []) : ne pas réinjecter d’anciens
+            // draftBodyHtml encore présents sur clientContacts.
+            clientContacts:
+              meta?.recipientDrafts !== undefined
+                ? undefined
+                : m0?.clientContacts,
           });
           // Toujours miroiter les brouillons par contact (manuel Contabo + SWA).
           const syncedContacts =
-            drafts.length > 0
+            meta?.recipientDrafts !== undefined || drafts.length > 0
               ? syncClientContactsWithSwaDrafts({
                   clientContacts: m0?.clientContacts,
                   drafts,
@@ -5519,11 +5533,12 @@ export function ProspectingPipelineClient() {
               method: "POST",
               credentials: "include",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(
-                recipientEmail.includes("@")
+              body: JSON.stringify({
+                humanSendAck: true,
+                ...(recipientEmail.includes("@")
                   ? { recipientEmail }
-                  : {}
-              ),
+                  : {}),
+              }),
             }
           );
           const data = await res.json().catch(() => ({}));
@@ -5553,6 +5568,7 @@ export function ProspectingPipelineClient() {
                   body: JSON.stringify({
                     force: true,
                     forceReason: reason.trim(),
+                    humanSendAck: true,
                     ...(recipientEmail.includes("@")
                       ? { recipientEmail }
                       : {}),
