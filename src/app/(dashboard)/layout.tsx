@@ -86,6 +86,8 @@ export default function DashboardLayout({
         !p.startsWith("/kit/") &&
         !p.startsWith("/simulateur-emv") &&
         !p.startsWith("/gifts") &&
+        !p.startsWith("/prospection") &&
+        !p.startsWith("/negociations") &&
         !isCollabOk
       ) {
         router.replace("/talents");

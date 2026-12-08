@@ -57,8 +57,11 @@ export async function POST(
       );
     }
 
-    // Le Talent Manager peut uniquement valider, pas refuser
-    if (action === "refuser" && user.role === "TM") {
+    // Le Talent Manager / Assistante TM peuvent uniquement valider, pas refuser
+    if (
+      action === "refuser" &&
+      (user.role === "TM" || user.role === "ASSISTANTE_TM")
+    ) {
       return NextResponse.json(
         { error: "Vous n'avez pas les droits pour refuser" },
         { status: 403 }

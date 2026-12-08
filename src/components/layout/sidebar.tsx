@@ -256,7 +256,7 @@ const menuItems = [
     label: "Négociations",
     href: "/negociations",
     icon: TrendingUp,
-    roles: ["ADMIN", "HEAD_OF", "HEAD_OF_INFLUENCE", "TM"],
+    roles: ["ADMIN", "HEAD_OF", "HEAD_OF_INFLUENCE", "TM", "ASSISTANTE_TM"],
   },
   {
     label: "Simulateur EMV",
@@ -299,7 +299,7 @@ const menuItems = [
     label: "Prospection",
     href: "/prospection",
     icon: Target,
-    roles: ["ADMIN", "HEAD_OF", "HEAD_OF_INFLUENCE", "TM"],
+    roles: ["ADMIN", "HEAD_OF", "HEAD_OF_INFLUENCE", "TM", "ASSISTANTE_TM"],
   },
   {
     label: "Primes",
@@ -569,8 +569,62 @@ export function Sidebar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userRole]);
 
-  // Assistante TM : menu réduit — Talents + Collaborations + Gifts + EMV + RH
+  // Assistante TM : menu réduit — Talents + Collabs + Prospection + Négos + Gifts + EMV + RH
   if (userRole === "ASSISTANTE_TM") {
+    const assistanteLinks: {
+      href: string;
+      label: string;
+      icon: typeof Users;
+      match: (path: string | null) => boolean;
+    }[] = [
+      {
+        href: "/talents",
+        label: "Talents",
+        icon: Users,
+        match: (path) => path === "/talents" || !!path?.startsWith("/talents/"),
+      },
+      {
+        href: "/collaborations",
+        label: "Collaborations",
+        icon: Handshake,
+        match: (path) =>
+          path === "/collaborations" || !!path?.startsWith("/collaborations/"),
+      },
+      {
+        href: "/prospection",
+        label: "Prospection",
+        icon: Target,
+        match: (path) =>
+          path === "/prospection" || !!path?.startsWith("/prospection/"),
+      },
+      {
+        href: "/negociations",
+        label: "Négociations",
+        icon: TrendingUp,
+        match: (path) =>
+          path === "/negociations" || !!path?.startsWith("/negociations/"),
+      },
+      {
+        href: "/gifts",
+        label: "Gifts",
+        icon: Gift,
+        match: (path) => path === "/gifts" || !!path?.startsWith("/gifts/"),
+      },
+      {
+        href: "/simulateur-emv",
+        label: "Simulateur EMV",
+        icon: Gauge,
+        match: (path) =>
+          path === "/simulateur-emv" || !!path?.startsWith("/simulateur-emv/"),
+      },
+      {
+        href: "/rh/espace",
+        label: "RH Glow Up",
+        icon: CalendarDays,
+        match: (path) => path === "/rh/espace" || !!path?.startsWith("/rh/"),
+      },
+    ];
+
     return (
       <aside
         className={`fixed left-0 top-0 h-screen bg-white border-r border-gray-200 transition-all duration-300 z-40 flex flex-col ${
@@ -585,91 +639,32 @@ export function Sidebar({
           )}
         </div>
         <nav className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 space-y-1">
-          <Link
-            href="/talents"
-            className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 group ${
-              pathname === "/talents" || pathname?.startsWith("/talents/")
-                ? "bg-glowup-rose text-white"
-                : "text-gray-600 hover:bg-glowup-lace hover:text-glowup-licorice"
-            }`}
-          >
-            <Users
-              className={`w-5 h-5 flex-shrink-0 ${
-                pathname === "/talents" || pathname?.startsWith("/talents/")
-                  ? "text-white"
-                  : "text-gray-400 group-hover:text-glowup-rose"
-              }`}
-            />
-            {!collapsed && <span className="font-medium text-sm">Talents</span>}
-          </Link>
-          <Link
-            href="/collaborations"
-            className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 group ${
-              pathname === "/collaborations" || pathname?.startsWith("/collaborations/")
-                ? "bg-glowup-rose text-white"
-                : "text-gray-600 hover:bg-glowup-lace hover:text-glowup-licorice"
-            }`}
-          >
-            <Handshake
-              className={`w-5 h-5 flex-shrink-0 ${
-                pathname === "/collaborations" || pathname?.startsWith("/collaborations/")
-                  ? "text-white"
-                  : "text-gray-400 group-hover:text-glowup-rose"
-              }`}
-            />
-            {!collapsed && <span className="font-medium text-sm">Collaborations</span>}
-          </Link>
-          <Link
-            href="/gifts"
-            className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 group ${
-              pathname === "/gifts" || pathname?.startsWith("/gifts/")
-                ? "bg-glowup-rose text-white"
-                : "text-gray-600 hover:bg-glowup-lace hover:text-glowup-licorice"
-            }`}
-          >
-            <Gift
-              className={`w-5 h-5 flex-shrink-0 ${
-                pathname === "/gifts" || pathname?.startsWith("/gifts/")
-                  ? "text-white"
-                  : "text-gray-400 group-hover:text-glowup-rose"
-              }`}
-            />
-            {!collapsed && <span className="font-medium text-sm">Gifts</span>}
-          </Link>
-          <Link
-            href="/simulateur-emv"
-            className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 group ${
-              pathname === "/simulateur-emv" || pathname?.startsWith("/simulateur-emv/")
-                ? "bg-glowup-rose text-white"
-                : "text-gray-600 hover:bg-glowup-lace hover:text-glowup-licorice"
-            }`}
-          >
-            <Gauge
-              className={`w-5 h-5 flex-shrink-0 ${
-                pathname === "/simulateur-emv" || pathname?.startsWith("/simulateur-emv/")
-                  ? "text-white"
-                  : "text-gray-400 group-hover:text-glowup-rose"
-              }`}
-            />
-            {!collapsed && <span className="font-medium text-sm">Simulateur EMV</span>}
-          </Link>
-          <Link
-            href="/rh/espace"
-            className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 group ${
-              pathname === "/rh/espace" || pathname?.startsWith("/rh/")
-                ? "bg-glowup-rose text-white"
-                : "text-gray-600 hover:bg-glowup-lace hover:text-glowup-licorice"
-            }`}
-          >
-            <CalendarDays
-              className={`w-5 h-5 flex-shrink-0 ${
-                pathname === "/rh/espace" || pathname?.startsWith("/rh/")
-                  ? "text-white"
-                  : "text-gray-400 group-hover:text-glowup-rose"
-              }`}
-            />
-            {!collapsed && <span className="font-medium text-sm">RH Glow Up</span>}
-          </Link>
+          {assistanteLinks.map((item) => {
+            const Icon = item.icon;
+            const active = item.match(pathname);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 group ${
+                  active
+                    ? "bg-glowup-rose text-white"
+                    : "text-gray-600 hover:bg-glowup-lace hover:text-glowup-licorice"
+                }`}
+              >
+                <Icon
+                  className={`w-5 h-5 flex-shrink-0 ${
+                    active
+                      ? "text-white"
+                      : "text-gray-400 group-hover:text-glowup-rose"
+                  }`}
+                />
+                {!collapsed && (
+                  <span className="font-medium text-sm">{item.label}</span>
+                )}
+              </Link>
+            );
+          })}
         </nav>
         <div className="flex-shrink-0 relative border-t border-gray-100 pb-12">
           {!collapsed && (

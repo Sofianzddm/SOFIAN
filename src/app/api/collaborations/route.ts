@@ -42,6 +42,9 @@ export async function GET(request: NextRequest) {
     const accountManagerId = searchParams.get("accountManagerId");
     const tmId = searchParams.get("tmId");
     const mineOnly = searchParams.get("mine") === "true";
+    // Assistante TM : ?relais=1 → uniquement talents en relai / portefeuille (comme une TM)
+    const relaisOnly =
+      user.role === "ASSISTANTE_TM" && searchParams.get("relais") === "1";
 
     const where: any = {
       AND: [hideSofianPrivateCollabsWhere({ email: session.user.email })],
@@ -57,11 +60,12 @@ export async function GET(request: NextRequest) {
 
     // Viewer lecture seule (Inès) : collabs publiques seulement
     // Assistante TM : publiques + privées (TM / HoS) — filtre Sofian déjà dans AND
-    if (isTalentCollabViewer && !canViewPrivateTalentCollabs(user.role)) {
+    if (isTalentCollabViewer && !canViewPrivateTalentCollabs(user.role) && !relaisOnly) {
       where.isPrivate = false;
     }
     // Si TM → voir uniquement SES collaborations (via ses talents), tous statuts sauf PERDU
-    else if (user.role === "TM") {
+    // Assistante en mode relais : même périmètre portefeuille.
+    else if (user.role === "TM" || relaisOnly) {
       const mesTalents = await prisma.talent.findMany({
         where: {
           isArchived: false,
@@ -165,7 +169,7 @@ export async function GET(request: NextRequest) {
             manager: { select: { prenom: true, nom: true } },
             delegations: {
               where: { actif: true },
-              select: { actif: true },
+              select: { actif: true, tmRelaiId: true },
             },
           },
         },

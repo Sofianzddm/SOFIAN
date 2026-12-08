@@ -94,7 +94,8 @@ export async function PUT(
 
     const { id } = await params;
     const data = await request.json();
-    const isTM = session.user.role === "TM";
+    const isTM =
+      session.user.role === "TM" || session.user.role === "ASSISTANTE_TM";
 
     // Email du contact client obligatoire
     const emailContact = data.emailContact ? String(data.emailContact).trim() : "";

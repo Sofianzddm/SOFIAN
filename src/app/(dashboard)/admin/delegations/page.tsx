@@ -55,6 +55,7 @@ export default function AdminDelegationsPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [tms, setTms] = useState<UserTM[]>([]);
+  const [relaisCandidates, setRelaisCandidates] = useState<UserTM[]>([]);
   const [talents, setTalents] = useState<TalentLite[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [tmAbsenteId, setTmAbsenteId] = useState<string>("");
@@ -78,7 +79,7 @@ export default function AdminDelegationsPage() {
 
         const [delegRes, usersRes] = await Promise.all([
           fetch("/api/admin/delegations"),
-          fetch("/api/users?role=TM"),
+          fetch("/api/users?role=TM,HEAD_OF_INFLUENCE,ASSISTANTE_TM"),
         ]);
 
         if (!delegRes.ok) {
@@ -89,7 +90,20 @@ export default function AdminDelegationsPage() {
 
         if (usersRes.ok) {
           const users = (await usersRes.json()) as UserTM[];
-          setTms(users.filter((u) => u.role === "TM" || u.role === "HEAD_OF_INFLUENCE"));
+          // TM absentes = portefeuille à déléguer. Relais = TM + Assistante TM.
+          setTms(
+            users.filter(
+              (u) => u.role === "TM" || u.role === "HEAD_OF_INFLUENCE"
+            )
+          );
+          setRelaisCandidates(
+            users.filter(
+              (u) =>
+                u.role === "TM" ||
+                u.role === "HEAD_OF_INFLUENCE" ||
+                u.role === "ASSISTANTE_TM"
+            )
+          );
         }
       } catch (e: any) {
         console.error(e);
@@ -501,11 +515,12 @@ export default function AdminDelegationsPage() {
                     className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#C8F285]"
                   >
                     <option value="">Sélectionner une TM relai</option>
-                    {tms
+                    {relaisCandidates
                       .filter((tm) => tm.id !== tmAbsenteId)
                       .map((tm) => (
                         <option key={tm.id} value={tm.id}>
                           {tm.prenom} {tm.nom}
+                          {tm.role === "ASSISTANTE_TM" ? " (Assistante)" : ""}
                         </option>
                       ))}
                   </select>

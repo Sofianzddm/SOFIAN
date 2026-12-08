@@ -130,7 +130,8 @@ export default function NegociationDetailPage() {
 
   const isAdmin = session?.user?.role === "ADMIN";
   const isHeadOf = session?.user?.role === "HEAD_OF" || session?.user?.role === "HEAD_OF_INFLUENCE" || session?.user?.role === "ADMIN";
-  const isTM = session?.user?.role === "TM";
+  const isTM =
+    session?.user?.role === "TM" || session?.user?.role === "ASSISTANTE_TM";
   const canValidate = isAdmin || isHeadOf || isTM;
   const canEdit = nego?.statut !== "VALIDEE";
   const isOwner = session?.user?.id === nego?.tm.id;

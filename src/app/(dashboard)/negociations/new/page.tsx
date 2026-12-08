@@ -27,7 +27,9 @@ interface Talent {
   id: string;
   prenom: string;
   nom: string;
+  managerId?: string | null;
   tarifs: Record<string, number | null> | null;
+  delegations?: Array<{ actif?: boolean; tmRelaiId?: string | null }>;
 }
 
 interface Livrable {
@@ -64,10 +66,10 @@ export default function NewNegociationPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session } = useSession();
-  const user = session?.user as { role?: string } | undefined;
+  const user = session?.user as { id?: string; role?: string } | undefined;
   const [effectiveRole, setEffectiveRole] = useState<string | null>(null);
   const role = effectiveRole ?? user?.role ?? "";
-  const isTM = role === "TM";
+  const isTM = role === "TM" || role === "ASSISTANTE_TM";
 
   const [loading, setLoading] = useState(false);
   const [talents, setTalents] = useState<Talent[]>([]);
@@ -115,10 +117,6 @@ export default function NewNegociationPage() {
   const totalDemande = livrables.reduce((acc, l) => acc + (parseFloat(l.prixDemande) || 0) * l.quantite, 0);
   const totalSouhaite = livrables.reduce((acc, l) => acc + (parseFloat(l.prixSouhaite) || 0) * l.quantite, 0);
 
-  useEffect(() => {
-    fetchTalents();
-  }, []);
-
   // Rôle effectif (via /api/auth/me) pour gérer l'impersonation admin → TM
   useEffect(() => {
     const fetchMe = async () => {
@@ -135,6 +133,12 @@ export default function NewNegociationPage() {
     fetchMe();
   }, []);
 
+  useEffect(() => {
+    if (!role) return;
+    fetchTalents();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [role, user?.id]);
+
   // TM ne gère que les entrants → forcer INBOUND
   useEffect(() => {
     if (isTM) setFormData((prev) => ({ ...prev, source: "INBOUND" }));
@@ -142,11 +146,22 @@ export default function NewNegociationPage() {
 
   const fetchTalents = async () => {
     const res = await fetch("/api/talents");
-    const data = await res.json();
-    setTalents(data);
+    const data = (await res.json()) as Talent[];
+    // Assistante TM : uniquement son portefeuille (talents en relai / manager).
+    const scoped =
+      role === "ASSISTANTE_TM" && user?.id
+        ? data.filter(
+            (t) =>
+              t.managerId === user.id ||
+              (t.delegations ?? []).some(
+                (d) => d.actif !== false && d.tmRelaiId === user.id
+              )
+          )
+        : data;
+    setTalents(scoped);
     const preselectedId = searchParams.get("talent");
     if (preselectedId) {
-      const talent = data.find((t: Talent) => t.id === preselectedId);
+      const talent = scoped.find((t) => t.id === preselectedId);
       if (talent) setSelectedTalent(talent);
     }
   };

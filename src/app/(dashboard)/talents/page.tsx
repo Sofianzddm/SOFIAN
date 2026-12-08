@@ -403,6 +403,14 @@ export default function TalentsPage() {
     if (role === "TM" || role === "HEAD_OF_INFLUENCE") {
       return `${talents.length} talent(s) sous ma gestion ou en relai`;
     }
+    if (role === "ASSISTANTE_TM" && user?.id) {
+      const enRelai = talents.filter((t) =>
+        t.delegations?.some((d) => d.actif && d.tmRelaiId === user.id)
+      ).length;
+      if (enRelai > 0) {
+        return `${talents.length} talents · ${enRelai} en relai`;
+      }
+    }
     return `${talents.length} talents dans l'agence`;
   };
 
@@ -416,7 +424,14 @@ export default function TalentsPage() {
   };
 
   const getDelegationBadge = (talent: Talent) => {
-    if ((role !== "TM" && role !== "HEAD_OF_INFLUENCE") || !user?.id || !talent.delegations) return null;
+    if (
+      (role !== "TM" &&
+        role !== "HEAD_OF_INFLUENCE" &&
+        role !== "ASSISTANTE_TM") ||
+      !user?.id ||
+      !talent.delegations
+    )
+      return null;
     const activeDelegation = talent.delegations.find(
       (d) => d.actif && d.tmRelaiId === user.id
     );

@@ -29,7 +29,10 @@ export async function POST(
     }
 
     // Le Talent Manager peut uniquement valider, pas refuser
-    if (action === "refuser" && session.user.role === "TM") {
+    if (
+      action === "refuser" &&
+      (session.user.role === "TM" || session.user.role === "ASSISTANTE_TM")
+    ) {
       return NextResponse.json({ message: "Non autorisé" }, { status: 403 });
     }
 

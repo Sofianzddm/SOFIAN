@@ -277,7 +277,8 @@ export async function proxy(request: NextRequest) {
         NextResponse.json({ error: "Non autorise" }, { status: 403 })
       );
     }
-    // Assistante TM : APIs talents/RH + gifts + lecture collabs + écriture stats/uploads
+    // Assistante TM : APIs talents/RH + gifts + lecture collabs + stats/uploads
+    // + prospection / négociations (portefeuille propre + relais)
     if (effectiveRole === "ASSISTANTE_TM") {
       const method = request.method.toUpperCase();
       const isCollabListApi = pathname === "/api/collaborations";
@@ -294,6 +295,8 @@ export async function proxy(request: NextRequest) {
         pathname.startsWith("/api/gifts") ||
         pathname.startsWith("/api/marques") ||
         pathname.startsWith("/api/partners") ||
+        pathname.startsWith("/api/prospection") ||
+        pathname.startsWith("/api/negociations") ||
         (isCollabListApi && method === "GET") ||
         (isCollabDetailApi && method === "GET") ||
         isCollabStatsApi;
@@ -323,7 +326,7 @@ export async function proxy(request: NextRequest) {
   }
 
   // Assistante TM : Talents + Kit Media + Collaborations (liste/fiche) + Gifts + RH + EMV
-  // Collabs : pas de new / edit / facturer / contrat — stats + uploads via API
+  // + Prospection / Négociations (relais TM). Collabs : pas de new / edit / facturer / contrat.
   if (effectiveRole === "ASSISTANTE_TM") {
     const isCollabListPath = pathname === "/collaborations";
     const isCollabDetailPath =
@@ -349,6 +352,10 @@ export async function proxy(request: NextRequest) {
       pathname.startsWith("/api/gifts") ||
       pathname.startsWith("/api/marques") ||
       pathname.startsWith("/api/partners") ||
+      pathname.startsWith("/prospection") ||
+      pathname.startsWith("/api/prospection") ||
+      pathname.startsWith("/negociations") ||
+      pathname.startsWith("/api/negociations") ||
       isCollabListPath ||
       isCollabDetailPath;
     if (!allowed) {

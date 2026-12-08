@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { logDelegationActivite } from "@/lib/delegations";
-import { getTalentIdsAccessibles } from "@/lib/delegations";
+import { getTalentIdsAccessibles, isTmPortfolioRole } from "@/lib/delegations";
 import { findOrCreateMarque, ensureMarqueContact, parseSenderName } from "@/lib/marque-resolver";
 import { assertNomMarqueGateCleared } from "@/lib/nom-campagne-gate";
 
@@ -37,9 +37,9 @@ export async function GET(request: NextRequest) {
     // Construire le where selon le rôle
     const where: any = {};
 
-    // TM : ne voir que les négos dont le talent est accessible
-    // (talents propres + talents délégués actifs), indépendamment du tmId.
-    if (session.user.role === "TM") {
+    // TM / Assistante TM : négos des talents accessibles
+    // (portefeuille propre + relais actifs), indépendamment du tmId.
+    if (isTmPortfolioRole(session.user.role)) {
       const talentIds = await getTalentIdsAccessibles(session.user.id as string);
       // Si aucun talent accessible, on force un IN vide pour ne rien retourner.
       where.talentId = { in: talentIds.length > 0 ? talentIds : ["__none__"] };
@@ -121,7 +121,7 @@ export async function POST(request: NextRequest) {
     }
 
     const data = await request.json();
-    const isTM = session.user.role === "TM";
+    const isTM = isTmPortfolioRole(session.user.role);
 
     if (!data.talentId) {
       return NextResponse.json({ message: "Talent obligatoire" }, { status: 400 });

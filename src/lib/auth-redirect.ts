@@ -53,6 +53,8 @@ export function resolvePostLoginPath(
       safe?.startsWith("/rh") ||
       safe?.startsWith("/kit/") ||
       safe?.startsWith("/simulateur-emv") ||
+      safe?.startsWith("/prospection") ||
+      safe?.startsWith("/negociations") ||
       safe === "/collaborations" ||
       (safe?.startsWith("/collaborations/") &&
         !safe.startsWith("/collaborations/new") &&

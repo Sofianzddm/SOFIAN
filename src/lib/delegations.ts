@@ -172,6 +172,11 @@ export async function syncDelegationsApresChangementManager({
   await alignerOwnershipSurResponsable(talentId);
 }
 
+/** Rôles avec portefeuille talents (propres + relais actifs). */
+export function isTmPortfolioRole(role: string | undefined | null): boolean {
+  return role === "TM" || role === "ASSISTANTE_TM";
+}
+
 export async function getTalentIdsAccessibles(userId: string): Promise<string[]> {
   const talentsPropres = await prisma.talent.findMany({
     where: { managerId: userId, isArchived: false },

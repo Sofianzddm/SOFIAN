@@ -84,6 +84,7 @@ export default function CollaborationsPage() {
   const [filterStatut, setFilterStatut] = useState("");
   const [filterMonth, setFilterMonth] = useState("");
   const [filterTm, setFilterTm] = useState("");
+  const [filterRelais, setFilterRelais] = useState(false);
   const [tms, setTms] = useState<{ id: string; prenom: string; nom: string }[]>([]);
   const [exporting, setExporting] = useState(false);
   const [zippingFactures, setZippingFactures] = useState(false);
@@ -98,16 +99,47 @@ export default function CollaborationsPage() {
   /** Tarif unitaire par collab OK ; commission agence masquée pour viewers. */
   const showBrutColumn = !hideFinancialRecaps || isViewOnly;
   const showCommissionColumn = !hideFinancialRecaps;
+  const canFilterRelais = userRole === "ASSISTANTE_TM";
 
   useEffect(() => {
     fetchUserRole();
   }, []);
 
+  // Assistante TM : si elle a des relais actifs, basculer sur « Mes relais »
+  useEffect(() => {
+    if (userRole !== "ASSISTANTE_TM") return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/talents", { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const talents = (await res.json()) as Array<{
+          delegations?: Array<{ actif?: boolean; tmRelaiId?: string | null }>;
+        }>;
+        const meRes = await fetch("/api/auth/me");
+        if (!meRes.ok || cancelled) return;
+        const me = (await meRes.json()) as { id?: string };
+        if (!me.id) return;
+        const hasRelais = talents.some((t) =>
+          (t.delegations ?? []).some(
+            (d) => d.actif !== false && d.tmRelaiId === me.id
+          )
+        );
+        if (hasRelais && !cancelled) setFilterRelais(true);
+      } catch {
+        /* soft */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userRole]);
+
   useEffect(() => {
     if (!userRole) return;
     fetchCollaborations();
     if (canFilterByUser) fetchTms();
-  }, [userRole, filterTm]);
+  }, [userRole, filterTm, filterRelais]);
 
   // Pré-filtre via l'URL (ex. depuis « Factures talent à valider » du dashboard).
   useEffect(() => {
@@ -145,6 +177,7 @@ export default function CollaborationsPage() {
       setLoading(true);
       const params = new URLSearchParams();
       if (filterTm) params.set("tmId", filterTm);
+      if (canFilterRelais && filterRelais) params.set("relais", "1");
       const query = params.toString() ? `?${params.toString()}` : "";
       const res = await fetch(`/api/collaborations${query}`, { cache: "no-store" });
       setCollaborations(await res.json());
@@ -445,6 +478,19 @@ export default function CollaborationsPage() {
               </option>
             ))}
           </select>
+          {canFilterRelais && (
+            <button
+              type="button"
+              onClick={() => setFilterRelais((v) => !v)}
+              className={`px-3 py-2 rounded-lg border text-sm font-medium transition-colors ${
+                filterRelais
+                  ? "border-[#C08B8B] bg-[#F5EBE0] text-[#C08B8B]"
+                  : "border-gray-200 bg-white text-gray-600 hover:bg-gray-50"
+              }`}
+            >
+              Mes relais
+            </button>
+          )}
           {canFilterByUser && (
             <select
               value={filterTm}
