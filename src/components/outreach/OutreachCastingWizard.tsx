@@ -5900,7 +5900,7 @@ export default function OutreachCastingWizard({
                           });
                           onFlash?.(
                             "success",
-                            `Envoi planifié → ${emailNorm}`
+                            `Envoi dans 30 s → ${emailNorm} (tu peux annuler pendant le compte à rebours)`
                           );
                         } catch (e) {
                           onFlash?.(
@@ -5960,7 +5960,7 @@ export default function OutreachCastingWizard({
                           });
                           onFlash?.(
                             "success",
-                            `Envoi planifié → ${email}`
+                            `Envoi dans 30 s → ${email} (tu peux annuler pendant le compte à rebours)`
                           );
                         } catch (e) {
                           onFlash?.(
@@ -6996,12 +6996,89 @@ export default function OutreachCastingWizard({
                             disabled={sendingKey === current.groupKey}
                             onClick={() => {
                               void (async () => {
+                                if (!current || !currentDraft) return;
+                                const selected = (
+                                  selectedEmailsByBrand[current.groupKey] ??
+                                  (isIndivMode
+                                    ? []
+                                    : current.targets
+                                        .map((t) =>
+                                          String(t.email || "")
+                                            .trim()
+                                            .toLowerCase()
+                                        )
+                                        .filter((e) => e.includes("@")))
+                                ).map((e) => e.toLowerCase());
+                                if (isIndivMode && selected.length === 0) {
+                                  onFlash?.(
+                                    "error",
+                                    "Coche au moins un contact avant d’envoyer."
+                                  );
+                                  return;
+                                }
+                                const multi =
+                                  recipientDraftsByBrand[current.groupKey] ||
+                                  [];
+                                const toSend =
+                                  isIndivMode
+                                    ? multi
+                                        .filter(
+                                          (d) =>
+                                            selected.includes(
+                                              d.email.toLowerCase()
+                                            ) &&
+                                            d.subject?.trim() &&
+                                            d.bodyHtml?.trim()
+                                        )
+                                        .map((d) => ({
+                                          email: d.email.toLowerCase(),
+                                          subject: d.subject,
+                                          bodyHtml: d.bodyHtml,
+                                        }))
+                                    : [];
+                                const queue =
+                                  toSend.length > 0
+                                    ? toSend
+                                    : selected.length === 1 &&
+                                        currentDraft.subject?.trim() &&
+                                        currentDraft.bodyHtml?.trim()
+                                      ? [
+                                          {
+                                            email: selected[0],
+                                            subject: currentDraft.subject,
+                                            bodyHtml: currentDraft.bodyHtml,
+                                          },
+                                        ]
+                                      : !isIndivMode
+                                        ? [
+                                            {
+                                              email: "",
+                                              subject: currentDraft.subject,
+                                              bodyHtml: currentDraft.bodyHtml,
+                                            },
+                                          ]
+                                        : [];
+                                if (queue.length === 0) {
+                                  onFlash?.(
+                                    "error",
+                                    "Aucun brouillon pour les contacts cochés."
+                                  );
+                                  return;
+                                }
                                 setSendingKey(current.groupKey);
                                 try {
-                                  await onSendBrand(
-                                    current.groupKey,
-                                    currentDraft
-                                  );
+                                  for (const item of queue) {
+                                    await onSendBrand(
+                                      current.groupKey,
+                                      {
+                                        subject: item.subject,
+                                        bodyHtml: item.bodyHtml,
+                                      },
+                                      item.email.includes("@")
+                                        ? { recipientEmail: item.email }
+                                        : undefined
+                                    );
+                                  }
                                   setSentKeys((prev) =>
                                     prev.includes(current.groupKey)
                                       ? prev
@@ -7622,9 +7699,76 @@ export default function OutreachCastingWizard({
                                 if (!d.subject?.trim() || !d.bodyHtml?.trim())
                                   return;
                                 void (async () => {
+                                  const selected = (
+                                    selectedEmailsByBrand[b.groupKey] ??
+                                    (isIndivMode
+                                      ? []
+                                      : b.targets
+                                          .map((t) =>
+                                            String(t.email || "")
+                                              .trim()
+                                              .toLowerCase()
+                                          )
+                                          .filter((e) => e.includes("@")))
+                                  ).map((e) => e.toLowerCase());
+                                  if (isIndivMode && selected.length === 0) {
+                                    onFlash?.(
+                                      "error",
+                                      "Coche au moins un contact avant d’envoyer."
+                                    );
+                                    return;
+                                  }
+                                  const multi =
+                                    recipientDraftsByBrand[b.groupKey] || [];
+                                  let queue = multi
+                                    .filter(
+                                      (x) =>
+                                        selected.includes(
+                                          x.email.toLowerCase()
+                                        ) &&
+                                        x.subject?.trim() &&
+                                        x.bodyHtml?.trim()
+                                    )
+                                    .map((x) => ({
+                                      email: x.email.toLowerCase(),
+                                      subject: x.subject,
+                                      bodyHtml: x.bodyHtml,
+                                    }));
+                                  if (
+                                    queue.length === 0 &&
+                                    selected.length === 1
+                                  ) {
+                                    queue = [
+                                      {
+                                        email: selected[0],
+                                        subject: d.subject,
+                                        bodyHtml: d.bodyHtml,
+                                      },
+                                    ];
+                                  }
+                                  if (isIndivMode && queue.length === 0) {
+                                    onFlash?.(
+                                      "error",
+                                      "Aucun brouillon pour les contacts cochés."
+                                    );
+                                    return;
+                                  }
                                   setSendingKey(b.groupKey);
                                   try {
-                                    await onSendBrand(b.groupKey, d);
+                                    if (queue.length > 0) {
+                                      for (const item of queue) {
+                                        await onSendBrand(
+                                          b.groupKey,
+                                          {
+                                            subject: item.subject,
+                                            bodyHtml: item.bodyHtml,
+                                          },
+                                          { recipientEmail: item.email }
+                                        );
+                                      }
+                                    } else {
+                                      await onSendBrand(b.groupKey, d);
+                                    }
                                     setSentKeys((prev) =>
                                       prev.includes(b.groupKey)
                                         ? prev
@@ -7632,7 +7776,13 @@ export default function OutreachCastingWizard({
                                     );
                                     onFlash?.(
                                       "success",
-                                      `Envoi programmé · ${b.company}`
+                                      isIndivMode
+                                        ? `Envoi dans 30 s · ${queue.length} contact${
+                                            queue.length > 1 ? "s" : ""
+                                          } coché${
+                                            queue.length > 1 ? "s" : ""
+                                          }`
+                                        : `Envoi programmé · ${b.company}`
                                     );
                                   } catch (e) {
                                     onFlash?.(
@@ -8264,12 +8414,79 @@ export default function OutreachCastingWizard({
                       const draft = currentDraft;
                       if (!brand || !draft) return;
                       void (async () => {
+                        const selected = (
+                          selectedEmailsByBrand[brand.groupKey] ??
+                          (isIndivMode
+                            ? []
+                            : brand.targets
+                                .map((t) =>
+                                  String(t.email || "")
+                                    .trim()
+                                    .toLowerCase()
+                                )
+                                .filter((e) => e.includes("@")))
+                        ).map((e) => e.toLowerCase());
+                        if (isIndivMode && selected.length === 0) {
+                          onFlash?.(
+                            "error",
+                            "Coche au moins un contact avant d’envoyer."
+                          );
+                          return;
+                        }
+                        const multi =
+                          recipientDraftsByBrand[brand.groupKey] || [];
+                        let queue = multi
+                          .filter(
+                            (d) =>
+                              selected.includes(d.email.toLowerCase()) &&
+                              d.subject?.trim() &&
+                              d.bodyHtml?.trim()
+                          )
+                          .map((d) => ({
+                            email: d.email.toLowerCase(),
+                            subject: d.subject,
+                            bodyHtml: d.bodyHtml,
+                          }));
+                        if (
+                          queue.length === 0 &&
+                          selected.length === 1 &&
+                          draft.subject?.trim() &&
+                          draft.bodyHtml?.trim()
+                        ) {
+                          queue = [
+                            {
+                              email: selected[0],
+                              subject: draft.subject,
+                              bodyHtml: draft.bodyHtml,
+                            },
+                          ];
+                        }
+                        if (isIndivMode && queue.length === 0) {
+                          onFlash?.(
+                            "error",
+                            "Aucun brouillon pour les contacts cochés."
+                          );
+                          return;
+                        }
                         setSendingKey(brand.groupKey);
                         try {
-                          await onSendBrand(brand.groupKey, {
-                            subject: draft.subject,
-                            bodyHtml: draft.bodyHtml,
-                          });
+                          if (queue.length > 0) {
+                            for (const item of queue) {
+                              await onSendBrand(
+                                brand.groupKey,
+                                {
+                                  subject: item.subject,
+                                  bodyHtml: item.bodyHtml,
+                                },
+                                { recipientEmail: item.email }
+                              );
+                            }
+                          } else {
+                            await onSendBrand(brand.groupKey, {
+                              subject: draft.subject,
+                              bodyHtml: draft.bodyHtml,
+                            });
+                          }
                           setSentKeys((prev) =>
                             prev.includes(brand.groupKey)
                               ? prev
@@ -8277,7 +8494,11 @@ export default function OutreachCastingWizard({
                           );
                           onFlash?.(
                             "success",
-                            `Envoi programmé · ${brand.company}`
+                            isIndivMode
+                              ? `Envoi dans 30 s · ${queue.length} contact${
+                                  queue.length > 1 ? "s" : ""
+                                } coché${queue.length > 1 ? "s" : ""}`
+                              : `Envoi programmé · ${brand.company}`
                           );
                         } catch (e) {
                           onFlash?.(

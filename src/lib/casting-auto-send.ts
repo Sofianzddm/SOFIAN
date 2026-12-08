@@ -1316,13 +1316,17 @@ async function executeCastingSendAfterClaim(missionId: string): Promise<SendOutc
     typeof mission.castingResearchSnapshot === "object"
       ? (mission.castingResearchSnapshot as Record<string, unknown>)
       : null;
+  // Si pendingSendEmails est présent (même []), on n’envoie QUE cette file —
+  // jamais le reste des clientContacts (ex. Louise décochée).
+  const hasPendingQueue =
+    snapPending != null &&
+    Object.prototype.hasOwnProperty.call(snapPending, "pendingSendEmails");
   const pendingSendEmails = Array.isArray(snapPending?.pendingSendEmails)
     ? (snapPending!.pendingSendEmails as unknown[])
         .map((e) => String(e || "").trim().toLowerCase())
         .filter((e) => e.includes("@"))
     : [];
-  const pendingSet =
-    pendingSendEmails.length > 0 ? new Set(pendingSendEmails) : null;
+  const pendingSet = hasPendingQueue ? new Set(pendingSendEmails) : null;
 
   const allContacts = await filterAllowedCastingContacts(
     parseCastingContacts(mission.clientContacts).filter((c) =>

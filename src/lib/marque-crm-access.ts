@@ -4,6 +4,8 @@
  * - Nav / écriture courante : ADMIN, HEAD_OF, HEAD_OF_SALES
  *   (+ STRATEGY_PLANNER et CM en lecture seule : clients / mails, hors Achats-AO).
  * - Couche « complète » (Achats-AO, fichiers AO, sync) : ADMIN + HEAD_OF_SALES (Leyna).
+ * - CASTING_MANAGER : pas le CRM complet, mais peut ajouter / éditer des
+ *   contacts (marque ou agence) — pipeline Indiv, Contact direct, enrichissement.
  * - Business Developer : pas le CRM complet — uniquement les marques
  *   explicitement assignées (`Marque.assignedToId`).
  *   Exception portefeuille : ajout / édition / suppression de contacts,
@@ -103,8 +105,8 @@ export function isMarqueCrmReadOnly(role: string | undefined | null): boolean {
 }
 
 /**
- * Contacts client sur une fiche : CRM write, ou BD sur marque assignée
- * (portefeuille) — ajout / édition / suppression.
+ * Contacts client sur une fiche : CRM write, CASTING_MANAGER (pipeline Indiv /
+ * Contact direct / enrichissement), ou BD sur marque assignée (portefeuille).
  * Le BD reste en lecture seule ailleurs sur la fiche.
  */
 export function canWriteMarqueContacts(opts: {
@@ -113,6 +115,9 @@ export function canWriteMarqueContacts(opts: {
   assignedToId: string | null | undefined;
 }): boolean {
   if (canWriteMarqueCrm(opts.role)) return true;
+  // Même périmètre que opt-out diffusion / file enrichissement : le CM ajoute
+  // des contacts marque ou agence depuis Rédiger / Contact direct.
+  if (opts.role === "CASTING_MANAGER") return true;
   if (!isBusinessDeveloper(opts.role) || !opts.userId) return false;
   return Boolean(opts.assignedToId && opts.assignedToId === opts.userId);
 }

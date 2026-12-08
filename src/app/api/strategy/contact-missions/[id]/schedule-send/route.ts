@@ -252,10 +252,9 @@ export async function POST(
       );
     }
 
-    // Si la mission est deja envoyee (cas reenvoi pour nouveaux contacts),
-    // on ne redescend pas le stage en TO_SEND : on garde la carte dans
-    // "Envoye" et on programme juste l'envoi additionnel.
-    const wasAlreadySent = Boolean(mission.sentAt);
+    // Ne PAS basculer en TO_SEND : le CASTING_MANAGER ne voit que
+    // TO_DRAFT / DRAFTED — un stage TO_SEND faisait disparaître la carte
+    // pendant le timer 30s. On pose scheduledSendAt ; send-now → SENT.
     const scheduledSendAt = new Date(Date.now() + CASTING_SEND_DELAY_MS);
     const prevSnap =
       mission.castingResearchSnapshot &&
@@ -275,33 +274,41 @@ export async function POST(
         : {};
     const draftSubject = String(mission.draftEmailSubject || "").trim();
     const draftBody = String(mission.draftEmailBody || "").trim();
+    // Toujours figer la file : send-now n’envoie QUE pendingSendEmails
+    // (jamais tous les clientContacts si Louise est décochée).
+    const emailsToQueue = scopedContacts
+      .map((c: { email?: string }) =>
+        String(c?.email || "")
+          .trim()
+          .toLowerCase()
+      )
+      .filter((e: string) => e.includes("@"));
+    if (emailsToQueue.length === 0) {
+      return NextResponse.json(
+        { error: "Aucun contact à planifier." },
+        { status: 400 }
+      );
+    }
+    const nextDrafts: Record<string, unknown> = { ...prevDrafts };
+    for (const e of emailsToQueue) {
+      nextDrafts[e] = {
+        subject: draftSubject,
+        bodyHtml: draftBody,
+      };
+    }
     const updated = await contactMissionModel.update({
       where: { id },
       data: {
-        ...(wasAlreadySent
-          ? {}
-          : { stage: "TO_SEND" as const, status: "APPROVED_BY_SALES" as const }),
         scheduledSendAt,
         sendError: null,
         forceSend: force,
-        ...(onlyRecipient
-          ? {
-              castingResearchSnapshot: {
-                ...prevSnap,
-                // File d’attente : plusieurs clients = mails distincts, sans écraser.
-                pendingSendEmails: Array.from(
-                  new Set([...prevPending, onlyRecipient])
-                ),
-                pendingSendDrafts: {
-                  ...prevDrafts,
-                  [onlyRecipient]: {
-                    subject: draftSubject,
-                    bodyHtml: draftBody,
-                  },
-                },
-              },
-            }
-          : {}),
+        castingResearchSnapshot: {
+          ...prevSnap,
+          pendingSendEmails: Array.from(
+            new Set([...prevPending, ...emailsToQueue])
+          ),
+          pendingSendDrafts: nextDrafts,
+        },
       },
     });
 

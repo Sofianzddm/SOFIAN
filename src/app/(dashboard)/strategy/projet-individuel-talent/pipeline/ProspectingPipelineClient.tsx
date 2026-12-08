@@ -544,7 +544,11 @@ const STAGE_LABEL: Record<Stage, string> = {
 };
 
 function allowedColumns(role: Role | null): Stage[] {
-  if (role === "CASTING_MANAGER") return ["TO_DRAFT", "DRAFTED_FOR_VALIDATION"];
+  // TO_SEND optionnel : file « planification » si une ancienne mission y reste ;
+  // le schedule-send garde désormais DRAFTED + scheduledSendAt (timer 30s).
+  if (role === "CASTING_MANAGER") {
+    return ["TO_DRAFT", "DRAFTED_FOR_VALIDATION", "TO_SEND"];
+  }
   if ((role === "HEAD_OF_SALES" || role === "BUSINESS_DEVELOPER")) return ["DRAFTED_FOR_VALIDATION", "TO_SEND"];
   if (role === "STRATEGY_PLANNER") {
     return [
@@ -1041,6 +1045,7 @@ export function ProspectingPipelineClient() {
 
   useEffect(() => {
     for (const planned of scheduledSends) {
+      // send-now traite toute la file pending de la mission → lock par mission.
       if (sendingMissionIdsRef.current.has(planned.missionId)) continue;
       if (planned.scheduledAt > nowTick) continue;
       sendingMissionIdsRef.current.add(planned.missionId);
@@ -1061,22 +1066,42 @@ export function ProspectingPipelineClient() {
                   .startsWith("joey@")
                   ? "Joey"
                   : "Leyna";
+              const who = planned.recipientLabel || planned.recipientEmail || "";
               setSuccess(
-                `Mail envoyé depuis ${box} (${succ} destinataire${succ > 1 ? "s" : ""}).`
+                who
+                  ? `Mail envoyé depuis ${box} → ${who}.`
+                  : `Mail envoyé depuis ${box} (${succ} destinataire${
+                      succ > 1 ? "s" : ""
+                    }).`
               );
             } else if (succ > 0) {
               setSuccess(`Envoi partiel : ${succ} ok, ${fail} échec(s).`);
+              if (Array.isArray(data.errors) && data.errors.length > 0) {
+                setError(data.errors.join(" | "));
+              }
             } else {
-              setError(data.errors?.join(" | ") || "Aucun mail envoyé.");
+              setError(
+                (Array.isArray(data.errors) && data.errors.join(" | ")) ||
+                  "Aucun mail envoyé — réessaie Envoyer."
+              );
             }
-          } else if (res.status !== 409) {
-            setError(data.error || "Envoi automatique impossible.");
+          } else {
+            // Avant : 409 avalé → timer disparu, mail jamais parti, aucun message.
+            setError(
+              typeof data.error === "string"
+                ? data.error
+                : res.status === 409
+                  ? "Envoi annulé ou déjà traité — réessaie Envoyer."
+                  : "Envoi automatique impossible."
+            );
           }
         } catch (e) {
           setError(e instanceof Error ? e.message : "Erreur réseau pendant l'envoi auto.");
         } finally {
           sendingMissionIdsRef.current.delete(planned.missionId);
-          setScheduledSends((prev) => prev.filter((s) => s.missionId !== planned.missionId));
+          setScheduledSends((prev) =>
+            prev.filter((s) => s.missionId !== planned.missionId)
+          );
           await loadMissions().catch(() => {});
         }
       })();
@@ -5359,6 +5384,12 @@ export function ProspectingPipelineClient() {
           const recipientEmail = String(opts?.recipientEmail || "")
             .trim()
             .toLowerCase();
+          // Indiv : un destinataire explicite obligatoire (cases cochées uniquement).
+          if (!recipientEmail.includes("@")) {
+            throw new Error(
+              "Choisis un contact coché avant d’envoyer — pas d’envoi à toute la fiche."
+            );
+          }
           const attached = Array.isArray(m.clientContacts) ? m.clientContacts : [];
           // Envoi séparé : n’attache / n’envoie que le contact ciblé.
           if (recipientEmail.includes("@")) {
