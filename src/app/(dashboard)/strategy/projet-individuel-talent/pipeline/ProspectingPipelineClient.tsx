@@ -1252,14 +1252,80 @@ export function ProspectingPipelineClient() {
     const talent =
       String(m.creatorName || m.talentName || "").trim() || "TALENT";
     const brand = brandDisplayName(m) || "MARQUE";
+    // Contacts fiche marque CRM (prioritaires) — fallback contacts mission.
+    let crmContacts: Array<{
+      firstname?: string;
+      lastname?: string;
+      email?: string;
+      role?: string;
+      language?: string;
+      market?: string;
+      principal?: boolean;
+    }> = [];
+    try {
+      const includeBe = missionTalentIsBelgian(m) ? "&includeBenelux=1" : "";
+      const cres = await fetch(
+        `/api/marques/contacts?brand=${encodeURIComponent(brand)}${includeBe}`,
+        { credentials: "include" }
+      );
+      const cdata = await cres.json().catch(() => ({}));
+      if (cres.ok && Array.isArray(cdata.contacts)) {
+        const wantBe = missionTalentIsBelgian(m);
+        crmContacts = cdata.contacts
+          .map((c: Record<string, unknown>) => {
+            const marketRaw = String(c.market || "").toUpperCase();
+            const market =
+              marketRaw === "BENELUX" || marketRaw === "BOTH"
+                ? marketRaw
+                : "FR";
+            return {
+              firstname: String(c.firstname || "").trim(),
+              lastname: String(c.lastname || "").trim(),
+              email: String(c.email || "").trim(),
+              role: String(c.role || "").trim(),
+              language: String(c.language || "").trim().toLowerCase(),
+              market,
+              principal: Boolean(c.principal),
+            };
+          })
+          .filter((c: { email: string; market: string }) => {
+            if (!c.email.includes("@")) return false;
+            if (wantBe) {
+              return c.market === "BENELUX" || c.market === "BOTH";
+            }
+            return c.market === "FR" || c.market === "BOTH";
+          });
+      }
+    } catch {
+      /* non-bloquant */
+    }
+    if (crmContacts.length === 0) {
+      const local = Array.isArray(m.clientContacts) ? m.clientContacts : [];
+      crmContacts = local
+        .map((c) => ({
+          firstname: String(c.firstname || "").trim(),
+          lastname: String(c.lastname || "").trim(),
+          email: String(c.email || "").trim(),
+          role: String(c.role || "").trim(),
+          language: String(c.language || "").trim().toLowerCase(),
+          market: String(c.market || "").trim().toUpperCase() || undefined,
+        }))
+        .filter((c) => c.email.includes("@"));
+    }
     const prompt = buildIndivIntelPrompt({
       talentName: talent,
       brandName: brand,
+      contacts: crmContacts,
     });
     try {
       await navigator.clipboard.writeText(prompt);
       setCopiedPromptMissionId(m.id);
-      setSuccess(`Prompt copié — ${talent} × ${brand}`);
+      const n = crmContacts.length;
+      setSuccess(
+        n > 0
+          ? `Prompt copié — ${talent} × ${brand} (${n} contact${n > 1 ? "s" : ""} fiche)`
+          : `Prompt copié — ${talent} × ${brand} (aucun contact fiche)`
+      );
       window.setTimeout(() => {
         setCopiedPromptMissionId((prev) => (prev === m.id ? null : prev));
       }, 2000);
@@ -2036,8 +2102,74 @@ export function ProspectingPipelineClient() {
     }
   }
 
+  /** Charge les contacts fiche marque CRM (FR / BE selon talent). */
+  async function fetchFicheContactsForMission(m: Mission): Promise<
+    Array<{
+      firstname: string;
+      lastname: string;
+      email: string;
+      role?: string;
+      language?: "fr" | "en";
+    }>
+  > {
+    const brand = brandDisplayName(m) || m.targetBrand || "";
+    if (brand.trim().length < 2) return [];
+    try {
+      const includeBe = missionTalentIsBelgian(m) ? "&includeBenelux=1" : "";
+      const cres = await fetch(
+        `/api/marques/contacts?brand=${encodeURIComponent(brand)}${includeBe}`,
+        { credentials: "include" }
+      );
+      const cdata = await cres.json().catch(() => ({}));
+      if (!cres.ok || !Array.isArray(cdata.contacts)) return [];
+      const wantBe = missionTalentIsBelgian(m);
+      return cdata.contacts
+        .map((c: Record<string, unknown>) => {
+          const marketRaw = String(c.market || "").toUpperCase();
+          const market =
+            marketRaw === "BENELUX" || marketRaw === "BOTH"
+              ? marketRaw
+              : "FR";
+          return {
+            firstname: String(c.firstname || "").trim(),
+            lastname: String(c.lastname || "").trim(),
+            email: String(c.email || "").trim(),
+            role: String(c.role || "").trim(),
+            language: (String(c.language || "").toLowerCase() === "en"
+              ? "en"
+              : "fr") as "fr" | "en",
+            market,
+          };
+        })
+        .filter(
+          (c: { email: string; market: string }) =>
+            c.email.includes("@") &&
+            (wantBe
+              ? c.market === "BENELUX" || c.market === "BOTH"
+              : c.market === "FR" || c.market === "BOTH")
+        )
+        .map(
+          ({
+            firstname,
+            lastname,
+            email,
+            role,
+            language,
+          }: {
+            firstname: string;
+            lastname: string;
+            email: string;
+            role: string;
+            language: "fr" | "en";
+          }) => ({ firstname, lastname, email, role, language })
+        );
+    } catch {
+      return [];
+    }
+  }
+
   /** Ouvre le wizard INDIV (Sales Writing Agent figé) pour 1+ missions d’un même talent. */
-  function openIndivCastingWizard(scope: Mission[]) {
+  async function openIndivCastingWizard(scope: Mission[]) {
     const preferredId =
       selectedTalentId !== ALL_TALENTS
         ? String(selectedTalentId || "").trim()
@@ -2079,29 +2211,89 @@ export function ProspectingPipelineClient() {
       forTalent[0]?.talentName ||
       forTalent[0]?.creatorName ||
       "Talent";
+    setUpdatingId(forTalent[0]?.id || null);
     setSuccess(
       `Wizard Sales Writing · ${talentName} · ${forTalent.length} marque${
         forTalent.length > 1 ? "s" : ""
-      } · sales-writing-v1.1.2-frozen`
+      } · chargement contacts fiche…`
     );
+
+    // Précharge les contacts CRM quand la mission n’en a pas encore.
+    const ficheByMissionId = new Map<
+      string,
+      Array<{
+        firstname: string;
+        lastname: string;
+        email: string;
+        role?: string;
+        language?: "fr" | "en";
+      }>
+    >();
+    await Promise.all(
+      forTalent.map(async (m) => {
+        const local = Array.isArray(m.clientContacts) ? m.clientContacts : [];
+        const hasEmail = local.some((c) =>
+          String(c?.email || "").includes("@")
+        );
+        if (hasEmail) return;
+        const fiche = await fetchFicheContactsForMission(m);
+        if (fiche.length > 0) ficheByMissionId.set(m.id, fiche);
+      })
+    );
+
     setCastingWizardTalentId(topTalentId);
     setCastingWizardTalentName(talentName);
     setCastingWizardBrands(
       forTalent.map((m) => {
         const brand = (m.marqueNom || m.targetBrand || "").trim();
-        const contacts = Array.isArray(m.clientContacts)
-          ? m.clientContacts
-          : [];
+        const local = Array.isArray(m.clientContacts) ? m.clientContacts : [];
+        const localWithEmail = local.filter((c) =>
+          String(c?.email || "").includes("@")
+        );
+        const fiche = ficheByMissionId.get(m.id) || [];
+        const contacts =
+          localWithEmail.length > 0
+            ? localWithEmail
+            : fiche.map((c) => ({
+                firstname: c.firstname,
+                lastname: c.lastname,
+                email: c.email,
+                role: c.role || "",
+                language: c.language,
+              }));
         const emails = contacts
           .map((c) => String(c?.email || "").trim())
           .filter((e) => e.includes("@"));
         const snap = m.castingResearchSnapshot;
+        const snapPayload = snap
+          ? {
+              commercialIntelligence: snap.commercialIntelligence || null,
+              leynaExchange: snap.leynaExchange || null,
+              savedAt: snap.savedAt,
+              promptVersion: snap.promptVersion,
+              writingProvider: snap.writingProvider,
+              writingDecision: snap.writingDecision,
+              writingAngleUsed: snap.writingAngleUsed,
+              commercialOpportunityChosen: snap.commercialOpportunityChosen,
+              commercialOpportunityReason: snap.commercialOpportunityReason,
+              commercialOpportunityFacts: snap.commercialOpportunityFacts,
+              writingQc: snap.writingQc,
+              writingMetrics: snap.writingMetrics,
+              writingDebug: snap.writingDebug,
+              needsManualReview: snap.needsManualReview,
+              recipientDrafts: snap.recipientDrafts,
+              activeRecipientEmail: snap.activeRecipientEmail,
+            }
+          : null;
         const targets =
           contacts.length > 0
             ? contacts
                 .map((c, index) => {
                   const email = String(c?.email || "").trim();
                   if (!email.includes("@")) return null;
+                  const langRaw = String(
+                    (c as { language?: string }).language || ""
+                  ).toLowerCase();
                   return {
                     id: `${m.id}-${index}`,
                     contactMissionId: m.id,
@@ -2110,36 +2302,15 @@ export function ProspectingPipelineClient() {
                     lastname: String(c?.lastname || "").trim(),
                     email,
                     language:
-                      m.clientLanguage === "EN" || m.draftLanguage === "en"
+                      langRaw === "en" ||
+                      m.clientLanguage === "EN" ||
+                      m.draftLanguage === "en"
                         ? "en"
                         : "fr",
                     draftSubject: m.draftEmailSubject || null,
                     draftBodyHtml: m.draftEmailBody || null,
                     fromEmail: missionFromEmail(m),
-                    castingResearchSnapshot: snap
-                      ? {
-                          commercialIntelligence:
-                            snap.commercialIntelligence || null,
-                          leynaExchange: snap.leynaExchange || null,
-                          savedAt: snap.savedAt,
-                          promptVersion: snap.promptVersion,
-                          writingProvider: snap.writingProvider,
-                          writingDecision: snap.writingDecision,
-                          writingAngleUsed: snap.writingAngleUsed,
-                          commercialOpportunityChosen:
-                            snap.commercialOpportunityChosen,
-                          commercialOpportunityReason:
-                            snap.commercialOpportunityReason,
-                          commercialOpportunityFacts:
-                            snap.commercialOpportunityFacts,
-                          writingQc: snap.writingQc,
-                          writingMetrics: snap.writingMetrics,
-                          writingDebug: snap.writingDebug,
-                          needsManualReview: snap.needsManualReview,
-                          recipientDrafts: snap.recipientDrafts,
-                          activeRecipientEmail: snap.activeRecipientEmail,
-                        }
-                      : null,
+                    castingResearchSnapshot: snapPayload,
                   };
                 })
                 .filter(Boolean)
@@ -2158,30 +2329,7 @@ export function ProspectingPipelineClient() {
                   draftSubject: m.draftEmailSubject || null,
                   draftBodyHtml: m.draftEmailBody || null,
                   fromEmail: missionFromEmail(m),
-                  castingResearchSnapshot: snap
-                    ? {
-                        commercialIntelligence:
-                          snap.commercialIntelligence || null,
-                        leynaExchange: snap.leynaExchange || null,
-                        savedAt: snap.savedAt,
-                        promptVersion: snap.promptVersion,
-                        writingProvider: snap.writingProvider,
-                        writingDecision: snap.writingDecision,
-                        writingAngleUsed: snap.writingAngleUsed,
-                        commercialOpportunityChosen:
-                          snap.commercialOpportunityChosen,
-                        commercialOpportunityReason:
-                          snap.commercialOpportunityReason,
-                        commercialOpportunityFacts:
-                          snap.commercialOpportunityFacts,
-                        writingQc: snap.writingQc,
-                        writingMetrics: snap.writingMetrics,
-                        writingDebug: snap.writingDebug,
-                        needsManualReview: snap.needsManualReview,
-                        recipientDrafts: snap.recipientDrafts,
-                        activeRecipientEmail: snap.activeRecipientEmail,
-                      }
-                    : null,
+                  castingResearchSnapshot: snapPayload,
                 },
               ];
         return {
@@ -2201,6 +2349,20 @@ export function ProspectingPipelineClient() {
       })
     );
     setCastingWizardOpen(true);
+    setUpdatingId(null);
+    const loaded = [...ficheByMissionId.values()].reduce(
+      (n, arr) => n + arr.length,
+      0
+    );
+    setSuccess(
+      loaded > 0
+        ? `Wizard · ${talentName} · ${forTalent.length} marque${
+            forTalent.length > 1 ? "s" : ""
+          } · ${loaded} contact${loaded > 1 ? "s" : ""} fiche chargés`
+        : `Wizard · ${talentName} · ${forTalent.length} marque${
+            forTalent.length > 1 ? "s" : ""
+          }`
+    );
   }
 
   async function openComposer(m: Mission) {
@@ -2747,7 +2909,7 @@ export function ProspectingPipelineClient() {
               }
             }}
             onOpenCastingWizard={(scope) => {
-              openIndivCastingWizard(scope as Mission[]);
+              void openIndivCastingWizard(scope as Mission[]);
             }}
           />
         )}
@@ -3884,32 +4046,6 @@ export function ProspectingPipelineClient() {
                       </p>
                     );
                   })()}
-                  {m.castingResearchSnapshot?.commercialIntelligence ? (
-                    <button
-                      type="button"
-                      onClick={() => setIntelMissionId(m.id)}
-                      className="mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold"
-                      style={{
-                        backgroundColor: OLD_LACE,
-                        color: LICORICE,
-                        border: `1px solid ${OLD_ROSE}`,
-                      }}
-                      title="Ouvrir le rapport Commercial Intelligence (sans relancer l’analyse)"
-                    >
-                      <ScanSearch className="h-3 w-3 opacity-80" />
-                      Commercial Intelligence
-                      {(() => {
-                        const snap = m.castingResearchSnapshot
-                          .commercialIntelligence as {
-                          context?: { decision?: string };
-                        };
-                        const d = snap?.context?.decision;
-                        return d ? (
-                          <span className="opacity-70">· {d}</span>
-                        ) : null;
-                      })()}
-                    </button>
-                  ) : null}
                   {(() => {
                     const fail = m.castingResearchSnapshot?.draftFailure;
                     const reason = String(fail?.reason || "").trim();
@@ -4162,7 +4298,7 @@ export function ProspectingPipelineClient() {
                       <button
                         type="button"
                         disabled={updatingId === m.id}
-                        onClick={() => openIndivCastingWizard([m])}
+                        onClick={() => void openIndivCastingWizard([m])}
                         className="rounded px-2 py-1 text-xs"
                         style={
                           isCastingManager
@@ -4179,7 +4315,7 @@ export function ProspectingPipelineClient() {
                         <button
                           type="button"
                           disabled={updatingId === m.id}
-                          onClick={() => openIndivCastingWizard([m])}
+                          onClick={() => void openIndivCastingWizard([m])}
                           className="rounded px-2 py-1 text-xs"
                           style={
                             isCastingManager
@@ -4214,7 +4350,7 @@ export function ProspectingPipelineClient() {
                               stage === "TO_DRAFT" ||
                               stage === "DRAFTED_FOR_VALIDATION"
                             ) {
-                              openIndivCastingWizard([m]);
+                              void openIndivCastingWizard([m]);
                               return;
                             }
                             void openComposer(m);

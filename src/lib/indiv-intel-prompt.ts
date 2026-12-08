@@ -43,7 +43,9 @@ Distingue les faits confirmés, les hypothèses et tes recommandations.
 
 ## 3. GESTION DES DESTINATAIRES
 
-Identifie le ou les interlocuteurs les plus pertinents et détermine librement la meilleure approche commerciale.
+{{CONTACTS_CRM}}
+
+Pars des contacts CRM ci-dessus comme base de travail. Identifie le ou les interlocuteurs les plus pertinents parmi cette liste (et, si nécessaire, parmi les décideurs confirmés dans Gmail) et détermine librement la meilleure approche commerciale.
 
 Si plusieurs interlocuteurs sont identifiés, analyse individuellement leur rôle, leur périmètre, leurs responsabilités et leurs précédents échanges avec Glow Up Agency.
 
@@ -296,13 +298,77 @@ L'analyse commerciale doit rester en dehors du mail destiné au client.
 
 **Ne procède à aucun envoi.**`;
 
+export type IndivIntelPromptContact = {
+  firstname?: string | null;
+  lastname?: string | null;
+  email?: string | null;
+  role?: string | null;
+  language?: string | null;
+  market?: string | null;
+  principal?: boolean | null;
+};
+
+function formatCrmContactsBlock(
+  contacts: IndivIntelPromptContact[] | null | undefined
+): string {
+  const rows = (contacts || [])
+    .map((c) => {
+      const email = String(c.email || "")
+        .trim()
+        .toLowerCase();
+      if (!email.includes("@")) return null;
+      const name = [c.firstname, c.lastname]
+        .map((x) => String(x || "").trim())
+        .filter(Boolean)
+        .join(" ");
+      const role = String(c.role || "").trim();
+      const language = String(c.language || "")
+        .trim()
+        .toLowerCase();
+      const market = String(c.market || "")
+        .trim()
+        .toUpperCase();
+      const flags = [
+        c.principal ? "principal" : "",
+        language === "en" || language === "fr" ? `langue ${language}` : "",
+        market === "FR" || market === "BENELUX" || market === "BOTH"
+          ? `marché ${market}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return `- ${name || email.split("@")[0]} <${email}>${
+        role ? ` — ${role}` : ""
+      }${flags ? ` (${flags})` : ""}`;
+    })
+    .filter((line): line is string => Boolean(line));
+
+  if (rows.length === 0) {
+    return `### CONTACTS FICHE MARQUE (CRM)
+
+Aucun contact email n'est renseigné sur la fiche marque pour l'instant.
+Identifie les interlocuteurs via Gmail / sources accessibles, sans inventer d'adresses.`;
+  }
+
+  return `### CONTACTS FICHE MARQUE (CRM) — source prioritaire
+
+Ces contacts viennent de la fiche CRM Glow Up de la marque. Ce sont les destinataires candidats à considérer en premier :
+
+${rows.join("\n")}
+
+N'invente aucune adresse absente de cette liste. Tu peux écarter un contact CRM s'il n'est pas pertinent commercialement, mais justifie-le.`;
+}
+
 export function buildIndivIntelPrompt(args: {
   talentName: string;
   brandName: string;
+  /** Contacts CRM de la fiche marque — injectés dans §3 Destinataires. */
+  contacts?: IndivIntelPromptContact[] | null;
 }): string {
   const talent = String(args.talentName || "").trim() || "TALENT";
   const brand = String(args.brandName || "").trim() || "MARQUE";
   return INDIV_INTEL_PROMPT_TEMPLATE
     .replaceAll("{{TALENT}}", talent)
-    .replaceAll("{{MARQUE}}", brand);
+    .replaceAll("{{MARQUE}}", brand)
+    .replaceAll("{{CONTACTS_CRM}}", formatCrmContactsBlock(args.contacts));
 }

@@ -231,14 +231,21 @@ export function IndivWizardWorkspace(props: {
             background: hasSendableDraft ? TEA_GREEN : CREAM,
             color: LICORICE,
           }}
+          title={
+            allRecipients.length === 0
+              ? "Aucun contact fiche — panneau Clients à droite"
+              : "Coche les clients dans le panneau de droite"
+          }
         >
           {hasSendableDraft
             ? activeEmail
               ? "Prêt à envoyer (ce contact)"
               : "Prêt à envoyer"
-            : selectedRecipients.length
-              ? "Sélectionne un contact & rédige"
-              : "Choisis les clients"}
+            : allRecipients.length === 0
+              ? "Aucun contact fiche"
+              : selectedRecipients.length
+                ? "Sélectionne un contact & rédige"
+                : "Coche les clients →"}
         </span>
       </div>
 
@@ -265,8 +272,8 @@ export function IndivWizardWorkspace(props: {
         </div>
       ) : null}
 
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
-        <SoftCard className="p-4">
+      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <SoftCard className="order-2 p-4 lg:order-1">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h3
               className="m-0 text-[15px] font-semibold"
@@ -304,7 +311,9 @@ export function IndivWizardWorkspace(props: {
             </div>
           ) : (
             <p className="mb-3 text-[13px] opacity-60">
-              Coche au moins un client à droite pour rédiger son mail.
+              {allRecipients.length === 0
+                ? "Aucun contact à cocher pour l’instant — vérifie la fiche marque."
+                : "Coche au moins un client (panneau Clients) pour rédiger son mail."}
             </p>
           )}
 
@@ -455,7 +464,10 @@ export function IndivWizardWorkspace(props: {
           )}
         </SoftCard>
 
-        <div className="space-y-3 lg:sticky lg:top-0 lg:self-start">
+        <div
+          id="indiv-clients-panel"
+          className="order-1 space-y-3 lg:sticky lg:top-0 lg:order-2 lg:self-start"
+        >
           <SoftCard className="p-3">
             <p
               className="m-0 text-[11px] font-semibold uppercase tracking-wide"
@@ -464,13 +476,13 @@ export function IndivWizardWorkspace(props: {
               Clients
             </p>
             <p className="mb-2 mt-1 text-[11px] opacity-60">
-              Coche les contacts · un mail distinct par personne · envoi séparé
-              depuis {sender}.
+              Coche les contacts de la fiche · un mail distinct par personne ·
+              envoi séparé depuis {sender}.
             </p>
             {allRecipients.length === 0 ? (
               <p className="m-0 text-[12px] opacity-55">
-                Aucun contact email sur cette carte. Ajoute-en depuis le
-                pipeline.
+                Aucun contact email sur la fiche marque. Ajoute-les sur la fiche
+                CRM, puis rouvre Rédiger.
               </p>
             ) : (
               <ul className="m-0 list-none space-y-1.5 p-0">
