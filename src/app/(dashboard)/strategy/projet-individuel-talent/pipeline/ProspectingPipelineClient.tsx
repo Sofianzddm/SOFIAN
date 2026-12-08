@@ -1265,7 +1265,9 @@ export function ProspectingPipelineClient() {
     try {
       const includeBe = missionTalentIsBelgian(m) ? "&includeBenelux=1" : "";
       const cres = await fetch(
-        `/api/marques/contacts?brand=${encodeURIComponent(brand)}${includeBe}`,
+        `/api/marques/contacts?brand=${encodeURIComponent(
+          brand
+        )}${includeBe}&includeExcluded=1`,
         { credentials: "include" }
       );
       const cdata = await cres.json().catch(() => ({}));
@@ -2116,8 +2118,12 @@ export function ProspectingPipelineClient() {
     if (brand.trim().length < 2) return [];
     try {
       const includeBe = missionTalentIsBelgian(m) ? "&includeBenelux=1" : "";
+      // includeExcluded=1 : Rédiger montre toute la fiche (hors opt-out),
+      // pas seulement les contacts « actifs outreach ».
       const cres = await fetch(
-        `/api/marques/contacts?brand=${encodeURIComponent(brand)}${includeBe}`,
+        `/api/marques/contacts?brand=${encodeURIComponent(
+          brand
+        )}${includeBe}&includeExcluded=1`,
         { credentials: "include" }
       );
       const cdata = await cres.json().catch(() => ({}));
@@ -2403,7 +2409,9 @@ export function ProspectingPipelineClient() {
           const brand = brandDisplayName(m) || m.targetBrand || "";
           const includeBe = missionTalentIsBelgian(m) ? "&includeBenelux=1" : "";
           const cres = await fetch(
-            `/api/marques/contacts?brand=${encodeURIComponent(brand)}${includeBe}`,
+            `/api/marques/contacts?brand=${encodeURIComponent(
+              brand
+            )}${includeBe}&includeExcluded=1`,
             { credentials: "include" }
           );
           const cdata = await cres.json().catch(() => ({}));
@@ -5289,19 +5297,56 @@ export function ProspectingPipelineClient() {
               );
             }
           } else {
+            // Fallback : attache les contacts cochés / cibles du wizard si la
+            // mission n’a pas encore de clientContacts (cas Rédiger fiche CRM).
+            const wizardTargets =
+              castingWizardBrands.find((b) => b.groupKey === groupKey)
+                ?.targets || [];
+            const fromWizard = wizardTargets
+              .map((t) => ({
+                firstname: String(t.firstname || "").trim() ||
+                  String(t.email || "").split("@")[0] ||
+                  "",
+                lastname: String(t.lastname || "").trim(),
+                email: String(t.email || "").trim().toLowerCase(),
+                role: "",
+              }))
+              .filter((c) => c.email.includes("@") && c.firstname);
             const hasValidContact = attached.some(
               (c) =>
                 String(c?.firstname || "").trim() &&
                 String(c?.email || "").includes("@")
             );
-            if (!hasValidContact) {
+            if (!hasValidContact && fromWizard.length === 0) {
               throw new Error(
-                "Ajoute au moins un contact client (prénom + email) sur la carte avant d’envoyer — sinon le mail ne part pas."
+                "Coche au moins un contact (prénom + email) avant d’envoyer."
               );
             }
             const subject = (draft.subject || "").trim();
             const bodyHtml = (draft.bodyHtml || "").trim();
-            if (
+            if (!hasValidContact && fromWizard.length > 0) {
+              const patchRes = await fetch("/api/strategy/contact-missions", {
+                method: "PATCH",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  missionId: groupKey,
+                  clientContacts: fromWizard,
+                  stage: "DRAFTED_FOR_VALIDATION",
+                  status: "EMAIL_DRAFTED",
+                  draftEmailSubject: subject,
+                  draftEmailBody: bodyHtml,
+                }),
+              });
+              const patchData = await patchRes.json().catch(() => ({}));
+              if (!patchRes.ok) {
+                throw new Error(
+                  typeof patchData.error === "string"
+                    ? patchData.error
+                    : "Impossible d’attacher les contacts."
+                );
+              }
+            } else if (
               subject !== (m.draftEmailSubject || "").trim() ||
               bodyHtml !== (m.draftEmailBody || "").trim()
             ) {

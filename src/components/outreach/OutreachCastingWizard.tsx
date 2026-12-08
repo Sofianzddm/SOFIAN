@@ -7419,28 +7419,12 @@ export default function OutreachCastingWizard({
                     : fitRunning
                       ? `Fit · ${fitCurrent || "…"}`
                       : currentDraft
-                        ? currentCommercialIntel?.canDraft === false ||
-                          ["BLOCK", "MANUAL_REVIEW"].includes(
-                            String(
-                              currentCommercialIntel?.context?.decision ||
-                                currentCommercialIntel?.global?.decision ||
-                                ""
-                            ).toUpperCase()
+                        ? current.targets.some((t) =>
+                            String(t.email || "").includes("@")
                           )
-                          ? String(
-                              currentCommercialIntel?.context?.decision ||
-                                currentCommercialIntel?.global?.decision ||
-                                ""
-                            ).toUpperCase() === "MANUAL_REVIEW" ||
-                            currentCommercialIntel?.canDraft !== false
-                            ? "Revue commerciale requise"
-                            : "Bloqué — envoi impossible"
-                          : current.targets.some((t) =>
-                                String(t.email || "").includes("@")
-                              )
-                            ? "Brouillon prêt — contrôle puis envoi"
-                            : "Brouillon généré — destinataire manquant"
-                        : "Commercial Intelligence → Rédaction"}
+                          ? "Brouillon prêt — envoi au contact actif"
+                          : "Brouillon prêt — coche un contact à droite"
+                        : "Rédige ou génère un mail, puis envoie"}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -7454,13 +7438,6 @@ export default function OutreachCastingWizard({
                     disabled={
                       Boolean(writingOneKey) ||
                       serverDraftRunning ||
-                      currentCommercialIntel?.canDraft === false ||
-                      (String(
-                        currentCommercialIntel?.context?.decision ||
-                          currentCommercialIntel?.global?.decision ||
-                          ""
-                      ).toUpperCase() === "BLOCK" &&
-                        currentCommercialIntel?.canDraft !== true) ||
                       (Boolean(lockedTalentId) &&
                         !fitByBrand[current.groupKey]?.[lockedTalentId || ""] &&
                         !readyKeys.includes(current.groupKey))
@@ -7489,15 +7466,6 @@ export default function OutreachCastingWizard({
                       Boolean(writingOneKey) ||
                       sendingKey === current.groupKey ||
                       editingDraftKey === current.groupKey ||
-                      currentCommercialIntel?.canDraft === false ||
-                      currentCommercialIntel?.canSend === false ||
-                      ["BLOCK", "MANUAL_REVIEW"].includes(
-                        String(
-                          currentCommercialIntel?.context?.decision ||
-                            currentCommercialIntel?.global?.decision ||
-                            ""
-                        ).toUpperCase()
-                      ) ||
                       !current.targets.some((t) =>
                         String(t.email || "").includes("@")
                       )
@@ -7506,12 +7474,55 @@ export default function OutreachCastingWizard({
                       const brand = current;
                       const draft = currentDraft;
                       if (!brand || !draft) return;
+                      const selected =
+                        selectedEmailsByBrand[brand.groupKey] ||
+                        brand.targets
+                          .map((t) => String(t.email || "").trim().toLowerCase())
+                          .filter((e) => e.includes("@"));
+                      const active = String(
+                        activeRecipientByBrand[brand.groupKey] ||
+                          selected[0] ||
+                          brand.targets.find((t) =>
+                            String(t.email || "").includes("@")
+                          )?.email ||
+                          ""
+                      )
+                        .trim()
+                        .toLowerCase();
+                      if (!active.includes("@")) {
+                        onFlash?.(
+                          "error",
+                          "Coche un contact client avant d’envoyer."
+                        );
+                        return;
+                      }
+                      // Priorité : brouillon du contact actif (mail distinct).
+                      const multi =
+                        recipientDraftsByBrand[brand.groupKey] || [];
+                      const hit = multi.find(
+                        (d) => d.email.toLowerCase() === active
+                      );
+                      const sendDraft = hit
+                        ? { subject: hit.subject, bodyHtml: hit.bodyHtml }
+                        : {
+                            subject: draft.subject,
+                            bodyHtml: draft.bodyHtml,
+                          };
+                      if (
+                        !sendDraft.subject?.trim() ||
+                        !sendDraft.bodyHtml?.trim()
+                      ) {
+                        onFlash?.(
+                          "error",
+                          "Brouillon manquant pour ce contact."
+                        );
+                        return;
+                      }
                       void (async () => {
                         setSendingKey(brand.groupKey);
                         try {
-                          await onSendBrand(brand.groupKey, {
-                            subject: draft.subject,
-                            bodyHtml: draft.bodyHtml,
+                          await onSendBrand(brand.groupKey, sendDraft, {
+                            recipientEmail: active,
                           });
                           setSentKeys((prev) =>
                             prev.includes(brand.groupKey)
@@ -7520,7 +7531,7 @@ export default function OutreachCastingWizard({
                           );
                           onFlash?.(
                             "success",
-                            `Envoi programmé · ${brand.company}`
+                            `Envoi programmé → ${active}`
                           );
                         } catch (e) {
                           onFlash?.(
@@ -7536,7 +7547,7 @@ export default function OutreachCastingWizard({
                     }}
                     className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-white disabled:opacity-40"
                     style={{ background: OLD_ROSE }}
-                    title="Envoi uniquement si destinataire + pas de blocage / revue obligatoire"
+                    title="Envoie le mail du contact actif depuis Joey / Leyna"
                   >
                     {sendingKey === current.groupKey ? (
                       <>
