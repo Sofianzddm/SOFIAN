@@ -1141,15 +1141,8 @@ async function processOneMissionItem(itemId: string): Promise<{
     /* soft */
   }
 
-  // Brouillon prêt mais ≤ 1 contact emailable CRM → file Enrichissement auto
-  const { MIN_EMAILABLE_CONTACTS_TO_RESOLVE, autoMarkAwaitingContactsIfEmpty } =
-    await import("@/lib/resolve-awaiting-enrichissement");
-  if (contacts.length < MIN_EMAILABLE_CONTACTS_TO_RESOLVE) {
-    await autoMarkAwaitingContactsIfEmpty({
-      missionId: mission.id,
-      knownEmpty: contacts.length === 0,
-    }).catch(() => false);
-  }
+  // Pas d’auto-file Enrichissement ici : uniquement via clic explicite
+  // « Enrichissement » dans le pipeline / wizard Rédiger.
 
   return { ok: true, brandName };
 }

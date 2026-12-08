@@ -202,8 +202,12 @@ export function IndivWizardWorkspace(props: {
   }, [props.brandName, props.pitchName]);
 
   async function runCrmSearch(overrideQuery?: string) {
-    const brand = (overrideQuery ?? crmQuery || props.brandName || props.pitchName || "")
-      .trim();
+    const brand = (
+      (overrideQuery ?? crmQuery) ||
+      props.brandName ||
+      props.pitchName ||
+      ""
+    ).trim();
     setCrmOpen(true);
     setCrmSearching(true);
     setCrmSearched(false);
@@ -729,10 +733,19 @@ export function IndivWizardWorkspace(props: {
                 <button
                   type="button"
                   disabled={props.enrichissementBusy}
-                  onClick={() => void props.onRequestEnrichissement?.()}
+                  onClick={() => {
+                    const brand =
+                      (props.brandName || props.pitchName || "").trim() ||
+                      "cette marque";
+                    const ok = window.confirm(
+                      `Envoyer ${brand} en enrichissement CRM ?\n\nLa carte sortira d’« À rédiger » jusqu’à « Contacts prêts ».`
+                    );
+                    if (!ok) return;
+                    void props.onRequestEnrichissement?.();
+                  }}
                   className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold disabled:opacity-40"
                   style={{ borderColor: OLD_ROSE, color: OLD_ROSE }}
-                  title="Si aucun contact CRM pertinent — file enrichissement, rédiger après"
+                  title="Clic explicite uniquement — pas d’auto-file"
                 >
                   {props.enrichissementBusy ? (
                     <Loader2 className="h-3 w-3 animate-spin" />
@@ -945,12 +958,9 @@ export function IndivWizardWorkspace(props: {
                           ) : (
                             <button
                               type="button"
-                              disabled={props.enrichissementBusy}
                               onClick={() => {
-                                if (props.onRequestEnrichissement) {
-                                  void props.onRequestEnrichissement();
-                                  return;
-                                }
+                                // Pas d’auto-file : ouvre la saisie manuelle.
+                                // Enrichissement = uniquement le bouton dédié + confirm.
                                 setAddOpen(true);
                                 setAddDraft({
                                   firstname: h.firstname,
@@ -959,13 +969,11 @@ export function IndivWizardWorkspace(props: {
                                   role: h.role || "",
                                 });
                               }}
-                              className="shrink-0 rounded-md border px-2 py-1 text-[10px] font-semibold disabled:opacity-40"
+                              className="shrink-0 rounded-md border px-2 py-1 text-[10px] font-semibold"
                               style={{ borderColor: OLD_ROSE, color: OLD_ROSE }}
-                              title="Pas d’email en fiche — enrichir ou saisir manuellement"
+                              title="Sans email — saisis-le, ou utilise le bouton Enrichissement"
                             >
-                              {props.onRequestEnrichissement
-                                ? "Enrichir"
-                                : "Compléter"}
+                              Compléter
                             </button>
                           )}
                         </li>
