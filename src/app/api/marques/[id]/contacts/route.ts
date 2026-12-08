@@ -53,6 +53,12 @@ export async function POST(
       poste?: string;
       linkedinUrl?: string;
       language?: string;
+      /** Marché d’affichage / priorite (FR | BENELUX). */
+      market?: string;
+      /** Comme /enrichissement : client direct vs agence. */
+      kind?: "client" | "agency";
+      agencyPartnerId?: string | null;
+      agencyName?: string | null;
     };
 
     const prenom = (body.prenom || "").trim();
@@ -61,15 +67,83 @@ export async function POST(
     if (!prenom && !nom) {
       return NextResponse.json({ error: "Nom ou prénom requis." }, { status: 400 });
     }
-    if (body.language !== "fr" && body.language !== "en") {
+    const language: "fr" | "en" =
+      body.language === "en" ? "en" : body.language === "fr" ? "fr" : "fr";
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return NextResponse.json({ error: "Email invalide." }, { status: 400 });
+    }
+
+    const marketTag =
+      String(body.market || "").toUpperCase() === "BENELUX" ? "BENELUX" : "FR";
+    const kind = body.kind === "agency" ? "agency" : "client";
+    const agencyPartnerId = String(body.agencyPartnerId || "").trim() || null;
+    const agencyName = String(body.agencyName || "").trim() || null;
+    if (kind === "agency" && !agencyPartnerId && !agencyName) {
       return NextResponse.json(
-        { error: "Langue du contact requise (français ou anglais)." },
+        { error: "Choisis ou crée une agence (nom requis)." },
         { status: 400 }
       );
     }
-    const language: "fr" | "en" = body.language;
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return NextResponse.json({ error: "Email invalide." }, { status: 400 });
+
+    // Contact client Benelux → vraie fiche BE (pas un MarqueContact tagué).
+    // Agence : toujours MarqueContact + routage Partner (comme /enrichissement).
+    if (marketTag === "BENELUX" && kind === "client") {
+      if (!email) {
+        return NextResponse.json(
+          { error: "Email requis pour un contact Benelux." },
+          { status: 400 }
+        );
+      }
+      const { ensureBeneluxContactForMarque } = await import(
+        "@/lib/marque-resolver"
+      );
+      const be = await ensureBeneluxContactForMarque({
+        marqueId: id,
+        email,
+        prenom: prenom || nom || email.split("@")[0] || "Contact",
+        nom: nom || prenom || null,
+        poste: (body.poste || "").trim() || null,
+        language,
+        source: "INDIV_DIRECT",
+        createdById: session.user.id,
+      });
+      if (!be.created) {
+        return NextResponse.json(
+          {
+            error: "Un contact avec cet email existe déjà sur la fiche Benelux.",
+            contact: { id: be.contactId },
+            market: "BENELUX",
+            companyId: be.companyId,
+          },
+          { status: 409 }
+        );
+      }
+      let awaitingResolved = null;
+      const { resolveAwaitingEnrichissementForMarque } = await import(
+        "@/lib/resolve-awaiting-enrichissement"
+      );
+      awaitingResolved = await resolveAwaitingEnrichissementForMarque({
+        marqueId: id,
+        actorId: session.user.id,
+      });
+      return NextResponse.json(
+        {
+          contact: { id: be.contactId },
+          market: "BENELUX",
+          companyId: be.companyId,
+          agencySync: null,
+          agencyRoute: null,
+          awaitingResolved:
+            awaitingResolved && awaitingResolved.resolvedCount > 0
+              ? {
+                  resolvedCount: awaitingResolved.resolvedCount,
+                  sourceLabel: awaitingResolved.sourceLabel,
+                  message: `${awaitingResolved.resolvedCount} demande(s) débloquée(s) — ${awaitingResolved.sourceLabel}.`,
+                }
+              : null,
+        },
+        { status: 201 }
+      );
     }
 
     if (email) {
@@ -78,8 +152,43 @@ export async function POST(
         select: { id: true },
       });
       if (dup) {
+        // Déjà en CRM : si l’utilisateur bascule vers agence, on route quand même
+        // (sinon 409 + succès UI = zéro Partner / AgencyContact).
+        let agencyRoute = null;
+        if (kind === "agency") {
+          try {
+            const { routeMarqueContactToAgencyProspecting } = await import(
+              "@/lib/agency-partner"
+            );
+            await prisma.marqueContact.update({
+              where: { id: dup.id },
+              data: {
+                perimetre: `Agence ${agencyName || ""}`.trim(),
+                priorite: `P2 · ${marketTag}`,
+                localisation:
+                  marketTag === "BENELUX" ? "Benelux" : "France",
+              },
+            });
+            agencyRoute = await routeMarqueContactToAgencyProspecting({
+              marqueId: id,
+              marqueContactId: dup.id,
+              userId: session.user.id,
+              partnerId: agencyPartnerId,
+              partnerName: agencyName,
+              forceClient: false,
+            });
+          } catch (e) {
+            console.warn("[contacts POST] route agence (409):", e);
+          }
+        }
         return NextResponse.json(
-          { error: "Un contact avec cet email existe déjà sur cette marque." },
+          {
+            error: "Un contact avec cet email existe déjà sur cette marque.",
+            contact: { id: dup.id },
+            market: marketTag,
+            agencyRoute,
+            alreadyExists: true,
+          },
           { status: 409 }
         );
       }
@@ -95,6 +204,14 @@ export async function POST(
         poste: (body.poste || "").trim() || null,
         linkedinUrl: (body.linkedinUrl || "").trim() || null,
         language,
+        priorite: `P2 · ${marketTag}`,
+        localisation:
+          marketTag === "BENELUX" ? "Benelux" : "France",
+        perimetre:
+          kind === "agency"
+            ? `Agence ${agencyName || ""}`.trim()
+            : "Marque",
+        source: "INDIV_DIRECT",
       },
     });
 
@@ -122,10 +239,56 @@ export async function POST(
       }
     }
 
+    let agencyRoute = null;
+    if (kind === "agency") {
+      try {
+        const { routeMarqueContactToAgencyProspecting } = await import(
+          "@/lib/agency-partner"
+        );
+        agencyRoute = await routeMarqueContactToAgencyProspecting({
+          marqueId: id,
+          marqueContactId: contact.id,
+          userId: session.user.id,
+          partnerId: agencyPartnerId,
+          partnerName: agencyName,
+          forceClient: false,
+        });
+      } catch (e) {
+        console.error("[contacts POST] route agence:", e);
+        return NextResponse.json(
+          {
+            error:
+              e instanceof Error
+                ? e.message
+                : "Contact créé, mais routage agence impossible.",
+            contact,
+            market: marketTag,
+            agencyRouteFailed: true,
+          },
+          { status: 502 }
+        );
+      }
+      if (!agencyRoute?.routed) {
+        return NextResponse.json(
+          {
+            error:
+              "Contact créé sur la marque, mais l’agence n’a pas pu être liée. Vérifie le nom / la sélection.",
+            contact,
+            market: marketTag,
+            agencyRoute,
+            agencyRouteFailed: true,
+          },
+          { status: 502 }
+        );
+      }
+    }
+
     return NextResponse.json(
       {
         contact,
+        market: marketTag === "BENELUX" ? "BENELUX" : "FR",
         agencySync,
+        agencyRoute,
         awaitingResolved:
           awaitingResolved && awaitingResolved.resolvedCount > 0
             ? {

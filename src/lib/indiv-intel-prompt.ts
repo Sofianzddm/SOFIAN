@@ -33,7 +33,9 @@ Identifie librement les éléments qui pourraient constituer les arguments comme
 
 ## 2. INTELLIGENCE COMMERCIALE
 
-Analyse en profondeur nos précédents échanges commerciaux concernant cette marque, ses agences et ses intermédiaires dans la boîte Gmail de Leyna, sur les douze derniers mois.
+{{GMAIL_BOX_RULE}}
+
+Analyse en profondeur nos précédents échanges commerciaux concernant cette marque, ses agences et ses intermédiaires dans **la boîte Gmail de Leyna**, sur les douze derniers mois.
 
 Consulte également les échanges plus anciens lorsqu'ils présentent un intérêt commercial déterminant.
 
@@ -58,16 +60,89 @@ Distingue les faits confirmés, les hypothèses et tes recommandations.
 
 {{CONTACTS_CRM}}
 
-Pars des contacts CRM ci-dessus comme base de travail. Identifie le ou les interlocuteurs les plus pertinents parmi cette liste (et, si nécessaire, parmi les décideurs confirmés dans Gmail) et détermine librement la meilleure approche commerciale.
+Pars des contacts CRM ci-dessus comme **point de départ**, pas comme liste fermée. La fiche peut être **incomplète** : ta mission est aussi de détecter les contacts manquants (même profondeur que carto-pipeline2).
 
-**Si tu conclus que ces clients sont les bonnes personnes à contacter, tu dois rédiger leurs mails dans B dans cette même réponse.** Les nommer / les classer « priorité haute » / « refs à contacter » sans coller le texte des mails = réponse incomplète.
+**Qui gère l’influence / casting ? — PROFONDEUR CARTO-PIPELINE2 (obligatoire)**
+
+Objectif (Head of Research Influence) : identifier les personnes qui **reçoivent les propositions de talents et participent réellement aux castings** — même si l’intitulé ne contient pas « influence ».
+**Ne considère JAMAIS la recherche terminée** parce que le CRM a déjà 5–10 noms, ni parce que tu as trouvé une agence.
+
+### Sources à croiser (dans cet ordre logique)
+1. **CRM fiche** — indice uniquement.
+2. **Gmail Leyna** — passations, signatures, validations, redirections.
+3. **LinkedIn + recherche web** — même discipline que carto-pipeline2 (ci-dessous).
+
+### RÈGLE ABSOLUE — 3 CIRCUITS
+Documente les 3 circuits **dans cet ordre** :
+1) **INTERNE marque** (salariés actuels / récents : marketing, brand, influence, com, digital, activation…)
+2) **MAISON MÈRE / GROUPE** si pertinent (Head of Brand, marketing division, hub EMEA…)
+3) **AGENCE mandatée** — **seulement après** identification du mandat influence **actuel** (pas collab ponctuelle / RP pure / event one-shot).
+
+Interdit : te concentrer sur l’agence et « oublier » l’interne ; livrer surtout de l’agence alors qu’un Brand / Influence Manager marque existe.
+
+### Mandat avant carto agence
+Avant toute équipe agence, tranche : agence du mandat actuel (ou non confirmé) + preuve + date + statut (fort / ponctuel / ancien / non trouvé).
+Puis seulement : AM / PM influence / casting qui gèrent **ce** compte marque.
+
+### Recherche LinkedIn & oubliés (copie carto — à exécuter vraiment)
+Effectue des recherches indépendantes (FR + EN, variantes du nom de marque) :
+- People / « works at » / employés de **{{MARQUE}}**
+- \`site:linkedin.com/in/ "{{MARQUE}}" marketing|brand|influence|influencer|communication|PR|activation|product|project|digital\`
+- \`site:linkedin.com/posts/ "{{MARQUE}}" marketing|recrutement|hiring\`
+- Page entreprise LinkedIn → employés / posts ; personnes taguées ; remerciements campagne ; offres d’emploi (même ouvertes)
+- Anciens salariés récents qui citent la marque (pour remonter l’équipe)
+
+**Recherche inversée** pour chaque contact clé : collègues, N+1, commentaires, recrutements, mentions campagne, prédécesseur du poste.
+**Passe « peu visibles »** : chefs de projet / produit, Brand Activation / Engagement, coordinateurs, assistants, alternants, Social / Content / Community, managers régionaux.
+**Ne limite pas aux titres « Influence »** : un Brand Activation Manager ou chef de projet peut être plus proche du casting qu’un Head of Influence.
+**Double passe A+B** : passe découverte, puis passe oubliés en repartant de zéro avec d’autres termes — compare les listes ; tout nouveau profil pertinent s’intègre.
+**Campagnes 12–24 mois** : pour chaque campagne significative, qui est cité côté annonceur vs agence ? qui organise / négocie / valide ?
+
+### Vérification individuelle (chaque candidat sérieux)
+1. Prénom / nom exacts  
+2. LinkedIn \`linkedin.com/in/…\` **réel** (slug = la personne ; sinon « LinkedIn non vérifié » — jamais l’URL d’un autre)  
+3. Employeur + poste **actuels**  
+4. Preuves de lien à la marque  
+5. Casting / activation / validation seulement ?  
+6. Confirmé vs déduction  
+
+N’invente jamais de personne, poste, email ou URL LinkedIn.
+
+### Contacts manquants vs CRM (critique)
+Après la carto, compare explicitement :
+- **Déjà sur la fiche CRM** (retenu / écarté + pourquoi)
+- **Trouvé hors CRM** (LinkedIn / web / Gmail) → **à ajouter** : nom, poste, LinkedIn, preuve, circuit (interne/groupe/agence)
+- Email : utilise **uniquement** une adresse CRM, Gmail confirmée, ou source publique fiable — **jamais inventée**. Si P1/P2 sans email → note « email manquant — à enrichir » **sans** coller un faux mail.
+
+### Classement P1–P4 (carto) → mails
+- **P1 Casting direct** → mail obligatoire si email vérifié  
+- **P2 Opérationnel influence** → mail si pertinent + email vérifié  
+- **P3 Validation** (Head of Brand / Brand Marketing…) → mail si fenêtre claire + email vérifié  
+- **P4 Secondaire** → écarter sauf absence totale d’autre option  
+
+Si plusieurs P1/P2 avec email → **tous retenus + un mail chacun** (timings OK).
+Un Head of Brand / Influence trouvé **tard** doit **remonter** dans les priorités.
+
+### Checklist avant de conclure (si une case manque → retourne chercher)
+- [ ] Passe employés LinkedIn / web de la marque  
+- [ ] Recherches \`site:linkedin.com\` marketing/brand/influence/com/activation…  
+- [ ] Au moins 1 contact marketing/brand/influence **interne** OU justification d’échec  
+- [ ] Recherche inversée sur chaque contact clé  
+- [ ] Passe collaborateurs peu visibles  
+- [ ] Maison mère / groupe vérifiée si applicable  
+- [ ] Mandat agence tranché ; équipe agence seulement après  
+- [ ] Double passe A+B oubliés (interne d’abord)  
+- [ ] Comparaison CRM vs découvertes (manquants listés)  
+- [ ] Emails des retenus vérifiés (pas inventés)  
+
+**Si tu conclus que ces clients sont les bonnes personnes à contacter, tu dois rédiger leurs mails dans B dans cette même réponse.** Les nommer / « refs à contacter » sans coller les mails = incomplet.
 
 Si plusieurs interlocuteurs sont identifiés, analyse individuellement leur rôle, leur périmètre, leurs responsabilités et leurs précédents échanges avec Glow Up Agency.
 
-Sélectionne les personnes présentant un véritable intérêt commercial pour cette proposition — puis **rédige un mail complet pour chacune**.
+Sélectionne d’abord les **P1/P2**, puis toute autre personne utile — et **rédige un mail complet pour chacune** (email vérifié uniquement).
 
-**Double approche marque + agence (règle Glow Up) :**
-lorsqu’un intermédiaire (agence / bump / casting) et des interlocuteurs chez l’annonceur sont tous deux pertinents, retiens-les ensemble. L’existence d’une bonne relation avec une agence n’exclut pas la prospection directe marque. Distingue une exclusivité commerciale avérée d’un simple intermédiaire.
+**Double approche marque + agence (carto + Glow Up) :**
+interne d’abord ; agence seulement avec mandat actuel documenté. Relation agence ≠ exclusivité marque. Distingue exclusivité commerciale avérée vs intermédiaire / collab ponctuelle.
 
 L’absence de réponse à d’anciennes prospections n’est pas, à elle seule, un motif d’exclusion — surtout si le talent ou l’angle commercial est nouveau, ou si la dernière sollicitation date de plusieurs mois.
 
@@ -107,7 +182,7 @@ Ne contourne jamais une restriction de prospection en changeant d'interlocuteur.
 
 Adapte librement ton approche à chaque situation :
 
-**Relation existante et échanges réguliers :** capitalise naturellement sur la relation, les précédents échanges et les opportunités identifiées — en respectant strictement la règle d’attribution {{SENDER_NAME}} / Leyna ci-dessus.
+**Relation existante et échanges réguliers :** capitalise naturellement sur la relation, les précédents échanges et les opportunités identifiées — en respectant strictement la règle d’attribution historique ({{SENDER_NAME}}) ci-dessus.
 
 **Échanges anciens :** reprends contact chaleureusement lorsque la présentation du talent constitue une véritable raison de revenir vers le destinataire.
 
@@ -292,8 +367,10 @@ Avant de terminer, vérifie que **tous** les mails de B sont déjà écrits (pas
 
 Demande-toi :
 
-- Ai-je retenu tous les interlocuteurs pertinents (marque et agence) sans exclure à tort la voie directe ?
-- Ai-je collé un mail complet pour chacun (pas seulement Louenn / le prioritaire) ?
+- Ai-je poussé aussi loin que carto (LinkedIn People, oubliés, double passe, 3 circuits, mandat) — pas seulement le CRM ?
+- Ai-je listé les contacts manquants hors fiche ?
+- Ai-je retenu tous les P1/P2 pertinents (marque et agence) sans exclure à tort la voie directe ?
+- Ai-je collé un mail complet pour chaque retenu à email vérifié (pas seulement le prioritaire) ?
 - Ai-je compris notre véritable relation avec chaque destinataire ?
 - Ai-je choisi les arguments les plus convaincants pour chaque client ?
 - Chaque mail donne-t-il réellement envie de découvrir notre talent et de travailler avec lui ?
@@ -324,7 +401,9 @@ INTERDIT de s’arrêter après le premier mail ou de promettre « je préparera
 
 Après les mails, présente succinctement :
 
-- Approche (marque + agence si pertinent) et ordre d’envoi.
+- **Qui gère l’influence / casting** (P1–P4 + preuves CRM / Gmail / LinkedIn \`/in/\` / recherche ; 3 circuits ; mandat).
+- **Contacts manquants hors CRM** (à enrichir : nom, poste, LinkedIn, email manquant ou trouvé).
+- Approche (marque + agence) et ordre d’envoi.
 - Destinataires retenus vs écartés (sans confondre « pas de réponse » et « à ne pas solliciter »).
 - Sources Gmail clés + restrictions (Swing Master, etc.).
 - Conditions avant envoi réel.
@@ -342,6 +421,21 @@ export type IndivIntelPromptContact = {
   market?: string | null;
   principal?: boolean | null;
 };
+
+function looksLikeInfluenceRole(role: string): boolean {
+  const r = role.toLowerCase();
+  if (!r) return false;
+  if (
+    /\b(presse|pr\b|media relations|relations presse|journaliste|acquisition|drive[- ]?to[- ]?store|juridique|legal|rh\b|recrut)\b/i.test(
+      r
+    )
+  ) {
+    return false;
+  }
+  return /\b(influence|influencer|créateur|createur|creator|partenariat|partnership|casting|talent|brand studio|collab|kol|ugc|ambassad)\b/i.test(
+    r
+  );
+}
 
 function formatCrmContactsBlock(
   contacts: IndivIntelPromptContact[] | null | undefined
@@ -363,7 +457,9 @@ function formatCrmContactsBlock(
       const market = String(c.market || "")
         .trim()
         .toUpperCase();
+      const influenceHint = looksLikeInfluenceRole(role);
       const flags = [
+        influenceHint ? "PRIORITÉ INFLUENCE" : "",
         c.principal ? "principal" : "",
         language === "en" || language === "fr" ? `langue ${language}` : "",
         market === "FR" || market === "BENELUX" || market === "BOTH"
@@ -382,17 +478,27 @@ function formatCrmContactsBlock(
     return `### CONTACTS FICHE MARQUE (CRM)
 
 Aucun contact email n'est renseigné sur la fiche marque pour l'instant.
-Identifie les interlocuteurs via Gmail / sources accessibles, sans inventer d'adresses.`;
+Identifie les interlocuteurs via Gmail / sources accessibles, sans inventer d'adresses.
+Cherche en priorité qui gère l’influence / les partenariats créateurs.`;
   }
+
+  const influenceCount = (contacts || []).filter((c) =>
+    looksLikeInfluenceRole(String(c.role || ""))
+  ).length;
 
   return `### CONTACTS FICHE MARQUE (CRM) — source prioritaire
 
 Ces contacts viennent de la fiche CRM Glow Up de la marque. Ce sont les destinataires candidats à considérer en premier :
+${
+  influenceCount > 0
+    ? `\n${influenceCount} contact(s) marqué(s) PRIORITÉ INFLUENCE d’après le poste CRM — à traiter en premier (sauf invalidation Gmail claire).`
+    : `\nAucun poste CRM clairement « influence » : déduis le bon référent via Gmail / signatures / passations, sans inventer.`
+}
 
 ${rows.join("\n")}
 
 N'invente aucune adresse absente de cette liste. Tu peux écarter un contact CRM s'il n'est pas pertinent commercialement, mais justifie-le.
-Si tu les retiens (ce sont les bonnes refs à contacter) → **un mail complet par contact retenu dans B**, immédiatement — pas « je préparerais ».`;
+**Mission (profondeur carto-pipeline2) :** ne te limite pas à cette liste — chasse les oubliés (LinkedIn People, double passe, 3 circuits, mandat avant agence), compare CRM vs découvertes, retiens les P1/P2 à email vérifié, et **écris un mail complet pour chacun dans B**.`;
 }
 
 export function buildIndivIntelPrompt(args: {
@@ -420,17 +526,25 @@ export function buildIndivIntelPrompt(args: {
     : String(args.senderName || "").trim() || "Leyna";
   const senderIntro = isJoey
     ? `Tu es Joey, business developer chez Glow Up Agency, une agence de Talent Management.
-Tu rédiges et signes les mails en tant que Joey.`
+Ce talent / cette mission est sur le **portefeuille Joey** : tu rédiges et signes les mails **en tant que Joey** (pas Leyna).`
     : `Tu es Leyna, excellente commerciale chez Glow Up Agency, une agence de Talent Management.
 Tu rédiges et signes les mails en tant que Leyna.`;
+  const gmailBoxRule = isJoey
+    ? `**Boîte analysée (non négociable) :** uniquement la **Gmail de Leyna** — même si l’expéditeur des mails finaux est Joey.
+L’historique commercial Glow Up × marque vit dans la boîte Leyna. Joey n’a pas sa propre boîte à auditer ici.
+Dans l’analyse (§2 / A) : tu peux citer librement les faits Gmail Leyna.
+Dans les **mails signés Joey** : applique strictement la règle d’attribution JOEY ci-dessus (jamais « nos échanges » si c’était Leyna).`
+    : `**Boîte analysée (non négociable) :** la **Gmail de Leyna** — c’est la boîte d’expédition et d’historique pour cette mission.
+Dans les mails signés Leyna : « suite à nos échanges » uniquement si c’est vrai pour Leyna × CE destinataire.`;
   const senderHistoryRule = isJoey
-    ? `## RÈGLE D’ATTRIBUTION HISTORIQUE (JOEY)
+    ? `## RÈGLE D’ATTRIBUTION HISTORIQUE (JOEY — client portefeuille Joey)
 
-Seule la boîte Gmail de Leyna est analysée / notée. Joey n’a pas lui-même ces échanges.
+Seule la boîte Gmail de **Leyna** est analysée. Joey n’a pas lui-même ces échanges.
 
-- INTERDIT : « suite à nos échanges », « comme on en avait parlé », « je reviens vers toi suite à notre conversation », ou toute formulation qui laisse croire que Joey a déjà échangé avec le destinataire.
-- OBLIGATOIRE si tu t’appuies sur un historique Gmail : attribuer clairement à Leyna — ex. « suite à vos échanges avec ma collègue Leyna », « comme vous en aviez parlé avec Leyna ».
-- Si aucun historique pertinent : premier contact Joey cold, sans faux ancrage relationnel.`
+- INTERDIT dans le corps du mail Joey : « suite à nos échanges », « comme on en avait parlé », « je reviens vers toi suite à notre conversation », ou toute formulation qui laisse croire que **Joey** a déjà échangé avec le destinataire.
+- OBLIGATOIRE si tu t’appuies sur un historique Gmail : attribuer clairement à **Leyna** — ex. « suite à vos échanges avec ma collègue Leyna », « comme vous en aviez parlé avec Leyna ».
+- Signature / ton : Joey (business developer), pas Leyna.
+- Si aucun historique pertinent avec ce destinataire : premier contact Joey cold, sans faux ancrage relationnel.`
     : `## RÈGLE D’ATTRIBUTION HISTORIQUE (LEYNA)
 
 Tu peux t’appuyer sur tes propres échanges Gmail lorsqu’ils concernent CE destinataire (« suite à nos échanges » uniquement si c’est vrai pour Leyna × ce contact).
@@ -442,5 +556,6 @@ N’attribue jamais à toi-même les échanges d’un autre commercial.`;
     .replaceAll("{{CONTACTS_CRM}}", formatCrmContactsBlock(args.contacts))
     .replaceAll("{{SENDER_INTRO}}", senderIntro)
     .replaceAll("{{SENDER_HISTORY_RULE}}", senderHistoryRule)
+    .replaceAll("{{GMAIL_BOX_RULE}}", gmailBoxRule)
     .replaceAll("{{SENDER_NAME}}", senderName);
 }

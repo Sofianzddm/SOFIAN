@@ -1095,7 +1095,13 @@ export function ProspectingPipelineClient() {
       draftEmailBody?: string;
       draftLanguage?: "fr" | "en";
       clientLanguage?: "FR" | "EN" | "";
-      clientContacts?: Array<{ firstname?: string; lastname?: string; email?: string; role?: string }>;
+      clientContacts?: Array<{
+        firstname?: string;
+        lastname?: string;
+        email?: string;
+        role?: string;
+        market?: "FR" | "BENELUX";
+      }>;
       draftContext?: string | null;
       castingResearchSnapshot?: Record<string, unknown> | null;
       acknowledgeCommercialSend?: boolean;
@@ -5647,8 +5653,56 @@ export function ProspectingPipelineClient() {
           const firstname = contact.firstname.trim();
           const lastname = contact.lastname.trim();
           const role = (contact.role || "").trim();
+          const market: "FR" | "BENELUX" =
+            contact.market === "BENELUX" ? "BENELUX" : "FR";
+          const kind = contact.kind === "agency" ? "agency" : "client";
+          const partnerId = contact.partnerId || null;
+          const partnerName = (contact.partnerName || "").trim() || null;
           if (!firstname || !email.includes("@")) {
             throw new Error("Prénom et email valides requis.");
+          }
+          if (kind === "agency" && !partnerId && !partnerName) {
+            throw new Error("Choisis ou crée une agence.");
+          }
+          const marqueId = String(m.marqueId || "").trim();
+          if (!marqueId) {
+            throw new Error(
+              "Cette mission n’a pas de fiche CRM liée — rattache la marque avant d’ajouter un contact."
+            );
+          }
+          const crmRes = await fetch(`/api/marques/${marqueId}/contacts`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              prenom: firstname,
+              nom: lastname || firstname,
+              email,
+              poste: role || undefined,
+              language: "fr",
+              market,
+              kind,
+              agencyPartnerId: partnerId,
+              agencyName: partnerName,
+            }),
+          });
+          const crmData = await crmRes.json().catch(() => ({}));
+          if (!crmRes.ok && crmRes.status !== 409) {
+            throw new Error(
+              typeof crmData.error === "string"
+                ? crmData.error
+                : "Impossible d’ajouter le contact sur la fiche CRM."
+            );
+          }
+          if (
+            kind === "agency" &&
+            crmRes.status === 409 &&
+            crmData.agencyRoute &&
+            crmData.agencyRoute.routed !== true
+          ) {
+            throw new Error(
+              "Contact déjà en CRM, mais l’agence n’a pas pu être liée. Vérifie le nom."
+            );
           }
           const currentContacts = Array.isArray(m.clientContacts)
             ? m.clientContacts
@@ -5660,6 +5714,7 @@ export function ProspectingPipelineClient() {
               lastname?: string;
               email?: string;
               role?: string;
+              market?: "FR" | "BENELUX";
             }
           >();
           for (const c of currentContacts) {
@@ -5668,7 +5723,6 @@ export function ProspectingPipelineClient() {
               .toLowerCase();
             if (e.includes("@")) byEmail.set(e, c);
           }
-          // Garde aussi les contacts déjà affichés dans le wizard (fiche CRM).
           const wizardBrand = castingWizardBrands.find(
             (b) => b.groupKey === groupKey
           );
@@ -5682,6 +5736,10 @@ export function ProspectingPipelineClient() {
               lastname: t.lastname,
               email: e,
               role: "",
+              market:
+                t.market === "BENELUX" || t.market === "BOTH"
+                  ? "BENELUX"
+                  : "FR",
             });
           }
           byEmail.set(email, {
@@ -5689,6 +5747,7 @@ export function ProspectingPipelineClient() {
             lastname,
             email,
             ...(role ? { role } : {}),
+            market,
           });
           const nextContacts = Array.from(byEmail.values());
           await patchMission(groupKey, { clientContacts: nextContacts });
@@ -5710,6 +5769,13 @@ export function ProspectingPipelineClient() {
                       email,
                     ])
                   ),
+                  targets: b.targets.map((t) =>
+                    String(t.email || "")
+                      .trim()
+                      .toLowerCase() === email
+                      ? { ...t, market, firstname, lastname }
+                      : t
+                  ),
                 };
               }
               const fromEmail =
@@ -5726,6 +5792,7 @@ export function ProspectingPipelineClient() {
                 lastname,
                 email,
                 language: "fr" as const,
+                market,
                 draftSubject: null,
                 draftBodyHtml: null,
                 fromEmail,
@@ -5735,7 +5802,9 @@ export function ProspectingPipelineClient() {
                 ...b,
                 emails: Array.from(
                   new Set([
-                    ...(b.emails || []).map((e) => e.toLowerCase()).filter(Boolean),
+                    ...(b.emails || [])
+                      .map((e) => e.toLowerCase())
+                      .filter(Boolean),
                     email,
                   ])
                 ),

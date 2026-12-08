@@ -18,6 +18,7 @@ import {
   Database,
 } from "lucide-react";
 import RichEmailEditor from "@/components/email/RichEmailEditor";
+import { agencyNameFromEmailDomain } from "@/lib/agency-domains";
 
 export type IndivCrmHit = {
   firstname: string;
@@ -160,6 +161,10 @@ export function IndivWizardWorkspace(props: {
     lastname: string;
     email: string;
     role?: string;
+    market?: "FR" | "BENELUX";
+    kind?: "client" | "agency";
+    partnerId?: string | null;
+    partnerName?: string | null;
   }) => Promise<void> | void;
   /** Envoie la marque en file enrichissement CRM — rédiger après. */
   onRequestEnrichissement?: () => Promise<void> | void;
@@ -194,12 +199,54 @@ export function IndivWizardWorkspace(props: {
     lastname: "",
     email: "",
     role: "",
+    market: "FR" as "FR" | "BENELUX",
+    kind: "client" as "client" | "agency",
+    partnerId: null as string | null,
+    partnerName: "",
   });
+  const [agencyOptions, setAgencyOptions] = useState<
+    Array<{ id: string; name: string }>
+  >([]);
 
   useEffect(() => {
     const next = (props.brandName || props.pitchName || "").trim();
     if (next) setCrmQuery(next);
   }, [props.brandName, props.pitchName]);
+
+  useEffect(() => {
+    if (props.includeBeneluxCrm) {
+      setAddDraft((d) =>
+        d.market === "FR" && !d.firstname && !d.email
+          ? { ...d, market: "BENELUX" }
+          : d
+      );
+    }
+  }, [props.includeBeneluxCrm]);
+
+  useEffect(() => {
+    if (!addOpen) return;
+    let cancelled = false;
+    fetch("/api/partners/options", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : { partners: [] }))
+      .then((d) => {
+        if (cancelled) return;
+        const list = Array.isArray(d.partners) ? d.partners : [];
+        setAgencyOptions(
+          list
+            .map((p: { id?: string; name?: string }) => ({
+              id: String(p.id || ""),
+              name: String(p.name || "").trim(),
+            }))
+            .filter((p: { id: string; name: string }) => p.id && p.name)
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setAgencyOptions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [addOpen]);
 
   async function runCrmSearch(overrideQuery?: string) {
     const brand = (
@@ -288,12 +335,36 @@ export function IndivWizardWorkspace(props: {
     });
   }, [crmHits, crmFilter]);
 
-  async function addContact(contact: IndivCrmHit) {
+  async function addContact(
+    contact: IndivCrmHit & {
+      kind?: "client" | "agency";
+      partnerId?: string | null;
+      partnerName?: string | null;
+    }
+  ) {
     if (!props.onAddContact) return;
     const email = contact.email.trim().toLowerCase();
     const firstname =
       contact.firstname.trim() || email.split("@")[0] || "Contact";
     if (!email.includes("@")) return;
+    // Comme /enrichissement : domaine connu (@monks.com…) → côté agence.
+    const domainAgency = agencyNameFromEmailDomain(email);
+    const kind =
+      contact.kind === "agency" || domainAgency ? "agency" : "client";
+    const partnerName =
+      String(contact.partnerName || "").trim() || domainAgency || "";
+    const partnerId =
+      contact.partnerId ||
+      agencyOptions.find(
+        (o) => o.name.toLowerCase() === partnerName.toLowerCase()
+      )?.id ||
+      null;
+    if (kind === "agency" && !partnerId && !partnerName) {
+      window.alert(
+        "Choisis une agence existante ou saisis un nom pour en créer une."
+      );
+      return;
+    }
     setAddBusy(true);
     try {
       await props.onAddContact({
@@ -301,15 +372,34 @@ export function IndivWizardWorkspace(props: {
         lastname: contact.lastname.trim(),
         email,
         ...(contact.role?.trim() ? { role: contact.role.trim() } : {}),
+        market:
+          contact.market === "BENELUX" || contact.market === "BOTH"
+            ? "BENELUX"
+            : "FR",
+        kind,
+        partnerId,
+        partnerName: partnerName || null,
       });
       setCrmHits((prev) =>
         prev.filter((h) => h.email.toLowerCase() !== email)
       );
-      setAddDraft({ firstname: "", lastname: "", email: "", role: "" });
+      setAddDraft({
+        firstname: "",
+        lastname: "",
+        email: "",
+        role: "",
+        market: props.includeBeneluxCrm ? "BENELUX" : "FR",
+        kind: "client",
+        partnerId: null,
+        partnerName: "",
+      });
       setAddOpen(false);
       // Ne pas toggle : le parent / appendContact coche déjà le nouvel email.
-      // Un toggle ici le décocherait immédiatement.
       props.onActiveRecipientChange?.(email);
+    } catch (e) {
+      window.alert(
+        e instanceof Error ? e.message : "Ajout du contact impossible."
+      );
     } finally {
       setAddBusy(false);
     }
@@ -985,12 +1075,18 @@ export function IndivWizardWorkspace(props: {
                                 // Pas d’auto-file : ouvre la saisie manuelle.
                                 // Enrichissement = uniquement le bouton dédié + confirm.
                                 setAddOpen(true);
-                                setAddDraft({
+                                setAddDraft((d) => ({
+                                  ...d,
                                   firstname: h.firstname,
                                   lastname: h.lastname,
                                   email: "",
                                   role: h.role || "",
-                                });
+                                  market:
+                                    h.market === "BENELUX" ||
+                                    h.market === "BOTH"
+                                      ? "BENELUX"
+                                      : "FR",
+                                }));
                               }}
                               className="shrink-0 rounded-md border px-2 py-1 text-[10px] font-semibold"
                               style={{ borderColor: OLD_ROSE, color: OLD_ROSE }}
@@ -1013,8 +1109,68 @@ export function IndivWizardWorkspace(props: {
                 style={{ borderColor: LINE }}
               >
                 <p className="m-0 text-[10px] font-semibold uppercase tracking-wide opacity-60">
-                  Contact direct
+                  Contact direct → fiche CRM
                 </p>
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      ["client", "Marque"],
+                      ["agency", "Agence"],
+                    ] as const
+                  ).map(([k, label]) => {
+                    const on = addDraft.kind === k;
+                    return (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() =>
+                          setAddDraft((d) => ({
+                            ...d,
+                            kind: k,
+                            ...(k === "client"
+                              ? { partnerId: null, partnerName: "" }
+                              : {}),
+                          }))
+                        }
+                        className="rounded-md px-2 py-1 text-[10px] font-semibold"
+                        style={{
+                          background: on ? LICORICE : "white",
+                          color: on ? "#fff" : LICORICE,
+                          border: `1px solid ${on ? LICORICE : LINE}`,
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                  {(
+                    [
+                      ["FR", "🇫🇷 FR"],
+                      ["BENELUX", "🇧🇪 BE"],
+                    ] as const
+                  ).map(([m, label]) => {
+                    const on = addDraft.market === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() =>
+                          setAddDraft((d) => ({ ...d, market: m }))
+                        }
+                        className="rounded-md px-2 py-1 text-[10px] font-semibold"
+                        style={{
+                          background: on
+                            ? "color-mix(in srgb, #C08B8B 22%, white)"
+                            : "white",
+                          color: LICORICE,
+                          border: `1px solid ${on ? OLD_ROSE : LINE}`,
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
                 <input
                   type="text"
                   value={addDraft.firstname}
@@ -1038,9 +1194,28 @@ export function IndivWizardWorkspace(props: {
                 <input
                   type="email"
                   value={addDraft.email}
-                  onChange={(e) =>
-                    setAddDraft((d) => ({ ...d, email: e.target.value }))
-                  }
+                  onChange={(e) => {
+                    const nextEmail = e.target.value;
+                    const suggested = agencyNameFromEmailDomain(nextEmail);
+                    setAddDraft((d) => {
+                      if (!suggested) {
+                        return { ...d, email: nextEmail };
+                      }
+                      const hit = agencyOptions.find(
+                        (o) =>
+                          o.name.toLowerCase() === suggested.toLowerCase()
+                      );
+                      return {
+                        ...d,
+                        email: nextEmail,
+                        kind: "agency",
+                        partnerName: d.partnerName.trim()
+                          ? d.partnerName
+                          : suggested,
+                        partnerId: d.partnerId || hit?.id || null,
+                      };
+                    });
+                  }}
                   placeholder="Email*"
                   className="w-full rounded-lg border px-2 py-1.5 text-[12px]"
                   style={{ borderColor: LINE, color: LICORICE }}
@@ -1055,13 +1230,52 @@ export function IndivWizardWorkspace(props: {
                   className="w-full rounded-lg border px-2 py-1.5 text-[12px]"
                   style={{ borderColor: LINE, color: LICORICE }}
                 />
+                {addDraft.kind === "agency" ? (
+                  <div className="space-y-1">
+                    <input
+                      list="indiv-agency-options"
+                      type="text"
+                      value={addDraft.partnerName}
+                      onChange={(e) => {
+                        const name = e.target.value;
+                        const hit = agencyOptions.find(
+                          (o) =>
+                            o.name.toLowerCase() === name.trim().toLowerCase()
+                        );
+                        setAddDraft((d) => ({
+                          ...d,
+                          partnerName: name,
+                          partnerId: hit?.id || null,
+                        }));
+                      }}
+                      placeholder="Agence* — choisir ou créer"
+                      className="w-full rounded-lg border px-2 py-1.5 text-[12px]"
+                      style={{ borderColor: LINE, color: LICORICE }}
+                    />
+                    <datalist id="indiv-agency-options">
+                      {agencyOptions.map((o) => (
+                        <option key={o.id} value={o.name} />
+                      ))}
+                    </datalist>
+                    <p className="m-0 text-[10px] opacity-55">
+                      {addDraft.partnerId
+                        ? "Agence existante — liée à la fiche + contact agence."
+                        : addDraft.partnerName.trim()
+                          ? `Nouvelle agence « ${addDraft.partnerName.trim()} » à la création.`
+                          : "Comme /enrichissement : liste ou nouveau nom."}
+                    </p>
+                  </div>
+                ) : null}
                 <button
                   type="button"
                   disabled={
                     addBusy ||
                     !props.onAddContact ||
                     !addDraft.firstname.trim() ||
-                    !addDraft.email.includes("@")
+                    !addDraft.email.includes("@") ||
+                    (addDraft.kind === "agency" &&
+                      !addDraft.partnerId &&
+                      !addDraft.partnerName.trim())
                   }
                   onClick={() => void addContact(addDraft)}
                   className="inline-flex w-full items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white disabled:opacity-40"
@@ -1072,7 +1286,8 @@ export function IndivWizardWorkspace(props: {
                   ) : (
                     <Plus className="h-3 w-3" />
                   )}
-                  Enregistrer le contact
+                  Enregistrer sur la fiche{" "}
+                  {addDraft.kind === "agency" ? "agence" : "marque"}
                 </button>
               </div>
             ) : null}

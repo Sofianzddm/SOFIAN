@@ -258,6 +258,10 @@ type Props = {
       lastname: string;
       email: string;
       role?: string;
+      market?: "FR" | "BENELUX";
+      kind?: "client" | "agency";
+      partnerId?: string | null;
+      partnerName?: string | null;
     }
   ) => Promise<void>;
   /** File enrichissement CRM depuis Rédiger (ferme le wizard côté parent). */
@@ -1441,6 +1445,7 @@ export default function OutreachCastingWizard({
         lastname: string;
         email: string;
         role?: string;
+        market?: "FR" | "BENELUX";
       }
     ) => {
       const email = contact.email.trim().toLowerCase();
@@ -1458,6 +1463,7 @@ export default function OutreachCastingWizard({
         lastname: contact.lastname,
         email,
         language: "fr",
+        market: contact.market === "BENELUX" ? "BENELUX" : "FR",
         draftSubject: null,
         draftBodyHtml: null,
         fromEmail,
@@ -6389,17 +6395,37 @@ export default function OutreachCastingWizard({
                 onAddContact
                   ? async (contact) => {
                       if (!current) return;
-                      await onAddContact(current.groupKey, contact);
-                      appendContactToBrand(current.groupKey, contact);
-                      const label = `${contact.firstname}${
-                        contact.lastname ? ` ${contact.lastname}` : ""
-                      }`.trim();
-                      onFlash?.(
-                        "success",
-                        contact.role
-                          ? `Contact ajouté · ${label} (${contact.role})`
-                          : `Contact ajouté · ${label}`
-                      );
+                      try {
+                        await onAddContact(current.groupKey, contact);
+                        appendContactToBrand(current.groupKey, contact);
+                        const label = `${contact.firstname}${
+                          contact.lastname ? ` ${contact.lastname}` : ""
+                        }`.trim();
+                        const flag =
+                          contact.market === "BENELUX" ? "🇧🇪" : "🇫🇷";
+                        const kindBit =
+                          contact.kind === "agency"
+                            ? ` · agence${
+                                contact.partnerName
+                                  ? ` ${contact.partnerName}`
+                                  : ""
+                              }`
+                            : " · marque";
+                        onFlash?.(
+                          "success",
+                          `Contact CRM ${flag}${kindBit} · ${label}${
+                            contact.role ? ` (${contact.role})` : ""
+                          }`
+                        );
+                      } catch (e) {
+                        onFlash?.(
+                          "error",
+                          e instanceof Error
+                            ? e.message
+                            : "Ajout du contact impossible."
+                        );
+                        throw e;
+                      }
                     }
                   : undefined
               }

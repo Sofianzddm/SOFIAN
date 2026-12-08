@@ -489,10 +489,111 @@ export type PipelineClientContact = {
   lastname?: string;
   email?: string;
   role?: string;
+  /** FR (fiche marque) | BENELUX (fiche entreprise BE liée). */
+  market?: "FR" | "BENELUX";
 };
 
 /**
- * Copie les contacts saisis dans le pipeline vers la fiche marque (table marque_contacts).
+ * Garantit une entreprise Benelux liée à la marque FR, puis un contact BE
+ * (dédup par email). Utilisé par Contact direct + sync pipeline.
+ */
+export async function ensureBeneluxContactForMarque(
+  input: {
+    marqueId: string;
+    email: string;
+    prenom: string;
+    nom?: string | null;
+    poste?: string | null;
+    language?: "fr" | "en";
+    priorite?: string | null;
+    localisation?: string | null;
+    perimetre?: string | null;
+    source?: string | null;
+    createdById?: string | null;
+  },
+  client: TxClient = prisma
+): Promise<{ companyId: string; contactId: string; created: boolean }> {
+  const email = normalizeEmail(input.email);
+  const prenom = (input.prenom || "").trim() || email.split("@")[0] || "Contact";
+  const nom = (input.nom || "").trim() || null;
+
+  const marque = await client.marque.findUnique({
+    where: { id: input.marqueId },
+    select: { id: true, nom: true, secteur: true, siteWeb: true, ville: true },
+  });
+  if (!marque) {
+    throw new Error("Marque introuvable pour contact Benelux.");
+  }
+
+  const { generateUniqueBeneluxSlug, slugifyBenelux } = await import(
+    "@/lib/benelux-company"
+  );
+
+  let company =
+    (await client.beneluxCompany.findFirst({
+      where: { linkedMarqueId: marque.id },
+      select: { id: true, nom: true },
+    })) ||
+    (await client.beneluxCompany.findFirst({
+      where: { nom: { equals: marque.nom, mode: "insensitive" } },
+      select: { id: true, nom: true },
+    }));
+
+  if (!company) {
+    const slug = await generateUniqueBeneluxSlug(slugifyBenelux(marque.nom));
+    company = await client.beneluxCompany.create({
+      data: {
+        nom: marque.nom,
+        slug,
+        secteur: marque.secteur,
+        siteWeb: marque.siteWeb,
+        ville: marque.ville,
+        linkedMarqueId: marque.id,
+        ...(input.createdById ? { createdById: input.createdById } : {}),
+      },
+      select: { id: true, nom: true },
+    });
+  } else {
+    await client.beneluxCompany.update({
+      where: { id: company.id },
+      data: { linkedMarqueId: marque.id },
+    });
+  }
+
+  const existing = await client.beneluxContact.findFirst({
+    where: {
+      companyId: company.id,
+      email: { equals: email, mode: "insensitive" },
+    },
+    select: { id: true },
+  });
+  if (existing) {
+    return { companyId: company.id, contactId: existing.id, created: false };
+  }
+
+  const created = await client.beneluxContact.create({
+    data: {
+      companyId: company.id,
+      prenom,
+      nom,
+      email,
+      poste: (input.poste || "").trim() || null,
+      language: input.language === "en" ? "en" : "fr",
+      source: input.source || "INDIV_DIRECT",
+      priorite: input.priorite || "P2 · BENELUX",
+      localisation: input.localisation || "Benelux",
+      perimetre: input.perimetre || "Marque",
+      ...(input.createdById ? { createdById: input.createdById } : {}),
+    },
+    select: { id: true },
+  });
+
+  return { companyId: company.id, contactId: created.id, created: true };
+}
+
+/**
+ * Copie les contacts saisis dans le pipeline vers la fiche CRM
+ * (marque FR ou entreprise Benelux selon `market`).
  */
 export async function syncPipelineContactsToMarque(
   marqueId: string,
@@ -515,13 +616,28 @@ export async function syncPipelineContactsToMarque(
     const firstname = String(c.firstname || "").trim();
     if (!firstname || !email) continue;
     const lastname = String(c.lastname || "").trim();
+    const market = c.market === "BENELUX" ? "BENELUX" : "FR";
     if (
       isForbiddenCastingRecipient(
         { email, firstname, lastname },
         blocklist,
-        { brand }
+        { brand, market }
       )
     ) {
+      continue;
+    }
+    if (market === "BENELUX") {
+      // Ne pas créer un jumeau FR (sinon le CRM affiche BOTH).
+      await ensureBeneluxContactForMarque(
+        {
+          marqueId,
+          email,
+          prenom: firstname,
+          nom: lastname || firstname,
+          poste: String(c.role || "").trim() || null,
+        },
+        client
+      );
       continue;
     }
     await ensureMarqueContact(
