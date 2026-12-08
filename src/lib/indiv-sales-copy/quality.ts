@@ -141,12 +141,26 @@ export function assessIndivSalesEmailQuality(
     }
   }
 
-  if (
-    !input.hasDirectRecipientExchange &&
-    /\b(suite à (notre|nos) (échange|échanges)|on avait (échangé|parlé)|comme on en avait parl|je reviens vers (toi|vous) suite)\b/i.test(
+  const claimsOwnExchange =
+    /\b(suite à (notre|nos) (échange|échanges)|on avait (échangé|parlé)|comme on en avait parl|je reviens vers (toi|vous) suite|following up on our (exchange|conversation|chat)|as we (discussed|talked))\b/i.test(
       plain
-    )
-  ) {
+    );
+  const attributesToLeynaColleague =
+    /\b(ma collègue\s+Leyna|mes échanges avec\s+Leyna|vos échanges avec\s+(ma collègue\s+)?Leyna|comme vous en aviez parl[ée] avec\s+Leyna|my colleague\s+Leyna|your (exchange|exchanges|conversation) with (my colleague\s+)?Leyna)\b/i.test(
+      plain
+    );
+  const senderIsJoey = /^joey$/i.test(
+    String(input.senderFirstName || "").trim()
+  );
+
+  // Joey : la boîte analysée est Leyna — interdiction de s’approprier l’historique.
+  if (senderIsJoey && claimsOwnExchange && !attributesToLeynaColleague) {
+    issues.push({
+      code: "JOEY_CLAIMS_LEYNA_HISTORY",
+      message:
+        "Joey ne doit pas écrire « suite à nos échanges » : l’historique Gmail est celui de Leyna. Formuler « suite à vos échanges avec ma collègue Leyna ».",
+    });
+  } else if (!input.hasDirectRecipientExchange && claimsOwnExchange) {
     issues.push({
       code: "FALSE_PERSONAL_HISTORY",
       message:

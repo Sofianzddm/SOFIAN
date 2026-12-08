@@ -836,7 +836,7 @@ export function ProspectingPipelineClient() {
     }
   }
 
-  async function queueForEnrichissement(missionId: string) {
+  async function queueForEnrichissement(missionId: string): Promise<boolean> {
     setUpdatingId(missionId);
     setError(null);
     setSuccess(null);
@@ -866,11 +866,13 @@ export function ProspectingPipelineClient() {
       setActiveStageTab("AWAITING_ENRICH");
       setSuccess(
         data.message ||
-          "Marque basculée dans « Enrichissement » — complète les contacts CRM."
+          "Marque basculée dans « Enrichissement » — complète les contacts CRM. Rédige seulement après."
       );
       void loadReadyToSend();
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur réseau.");
+      return false;
     } finally {
       setUpdatingId(null);
     }
@@ -1318,6 +1320,8 @@ export function ProspectingPipelineClient() {
       talentName: talent,
       brandName: brand,
       contacts: crmContacts,
+      fromEmail: missionFromEmail(m),
+      senderName: missionOwnerName(m),
     });
     try {
       await navigator.clipboard.writeText(prompt);
@@ -5452,6 +5456,125 @@ export function ProspectingPipelineClient() {
           setActiveStageTab("DRAFTED_FOR_VALIDATION");
           setReadySubTab("cards");
           setBatchFocus(null);
+        }}
+        onAddContact={async (groupKey, contact) => {
+          const m = missions.find((x) => x.id === groupKey);
+          if (!m) throw new Error("Mission introuvable.");
+          const email = contact.email.trim().toLowerCase();
+          const firstname = contact.firstname.trim();
+          const lastname = contact.lastname.trim();
+          const role = (contact.role || "").trim();
+          if (!firstname || !email.includes("@")) {
+            throw new Error("Prénom et email valides requis.");
+          }
+          const currentContacts = Array.isArray(m.clientContacts)
+            ? m.clientContacts
+            : [];
+          const byEmail = new Map<
+            string,
+            {
+              firstname?: string;
+              lastname?: string;
+              email?: string;
+              role?: string;
+            }
+          >();
+          for (const c of currentContacts) {
+            const e = String(c?.email || "")
+              .trim()
+              .toLowerCase();
+            if (e.includes("@")) byEmail.set(e, c);
+          }
+          // Garde aussi les contacts déjà affichés dans le wizard (fiche CRM).
+          const wizardBrand = castingWizardBrands.find(
+            (b) => b.groupKey === groupKey
+          );
+          for (const t of wizardBrand?.targets || []) {
+            const e = String(t.email || "")
+              .trim()
+              .toLowerCase();
+            if (!e.includes("@") || byEmail.has(e)) continue;
+            byEmail.set(e, {
+              firstname: t.firstname,
+              lastname: t.lastname,
+              email: e,
+              role: "",
+            });
+          }
+          byEmail.set(email, {
+            firstname,
+            lastname,
+            email,
+            ...(role ? { role } : {}),
+          });
+          const nextContacts = Array.from(byEmail.values());
+          await patchMission(groupKey, { clientContacts: nextContacts });
+          setCastingWizardBrands((prev) =>
+            prev.map((b) => {
+              if (b.groupKey !== groupKey) return b;
+              const exists = b.targets.some(
+                (t) =>
+                  String(t.email || "")
+                    .trim()
+                    .toLowerCase() === email
+              );
+              if (exists) {
+                return {
+                  ...b,
+                  emails: Array.from(
+                    new Set([
+                      ...(b.emails || []).map((e) => e.toLowerCase()),
+                      email,
+                    ])
+                  ),
+                };
+              }
+              const fromEmail =
+                b.targets.find((t) => t.fromEmail)?.fromEmail ||
+                missionFromEmail(m);
+              const snap =
+                b.targets.find((t) => t.castingResearchSnapshot)
+                  ?.castingResearchSnapshot || null;
+              const nextTarget = {
+                id: `${groupKey}-${email}`,
+                contactMissionId: groupKey,
+                marqueId: m.marqueId || null,
+                firstname,
+                lastname,
+                email,
+                language: "fr" as const,
+                draftSubject: null,
+                draftBodyHtml: null,
+                fromEmail,
+                castingResearchSnapshot: snap,
+              };
+              return {
+                ...b,
+                emails: Array.from(
+                  new Set([
+                    ...(b.emails || []).map((e) => e.toLowerCase()).filter(Boolean),
+                    email,
+                  ])
+                ),
+                targets: [
+                  ...b.targets.filter((t) =>
+                    String(t.email || "").includes("@")
+                  ),
+                  nextTarget,
+                ],
+              };
+            })
+          );
+        }}
+        onRequestEnrichissement={async (groupKey) => {
+          const ok = await queueForEnrichissement(groupKey);
+          if (!ok) {
+            throw new Error("Impossible de basculer en enrichissement.");
+          }
+          setCastingWizardOpen(false);
+          setCastingWizardBrands([]);
+          setCastingWizardTalentId(null);
+          setCastingWizardTalentName("");
         }}
       />
 

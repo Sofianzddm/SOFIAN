@@ -258,6 +258,8 @@ type Props = {
       role?: string;
     }
   ) => Promise<void>;
+  /** File enrichissement CRM depuis Rédiger (ferme le wizard côté parent). */
+  onRequestEnrichissement?: (groupKey: string) => Promise<void>;
   /**
    * Mode pipeline indiv : 1 talent verrouillé × N marques.
    * Utilise les caches indiv + sélection auto de ce talent.
@@ -418,6 +420,7 @@ export default function OutreachCastingWizard({
   onSendBrand,
   onDraftsWritten,
   onAddContact,
+  onRequestEnrichissement,
   lockedTalentId = null,
   mode,
   campaignId = null,
@@ -558,6 +561,11 @@ export default function OutreachCastingWizard({
   const [crmHits, setCrmHits] = useState<WizardCrmHit[]>([]);
   const [crmSearching, setCrmSearching] = useState(false);
   const [crmSearched, setCrmSearched] = useState(false);
+  const [enrichBusy, setEnrichBusy] = useState(false);
+  /** Contacts ajoutés dans le wizard avant que le parent renvoie `brands`. */
+  const [extraTargetsByBrand, setExtraTargetsByBrand] = useState<
+    Record<string, OutreachCastingTargetRef[]>
+  >({});
   const appliedFitBrandsRef = useRef<Set<string>>(new Set());
   const appliedBrandResearchRef = useRef<Set<string>>(new Set());
   /** Rédaction d’une seule marque (sans bloquer le batch casting). */
@@ -752,8 +760,49 @@ export default function OutreachCastingWizard({
    * outreach-draft le remplit s’il manque (même logique que Pipeline indiv).
    */
   const brandsWithCache = useMemo(
-    () => brands.filter((b) => pitchNamesForBrand(b).length > 0),
-    [brands]
+    () =>
+      brands
+        .filter((b) => pitchNamesForBrand(b).length > 0)
+        .map((b) => {
+          const extras = extraTargetsByBrand[b.groupKey] || [];
+          if (!extras.length) return b;
+          const existing = new Set(
+            b.targets
+              .map((t) =>
+                String(t.email || "")
+                  .trim()
+                  .toLowerCase()
+              )
+              .filter((e) => e.includes("@"))
+          );
+          const toAdd = extras.filter((t) => {
+            const e = String(t.email || "")
+              .trim()
+              .toLowerCase();
+            return e.includes("@") && !existing.has(e);
+          });
+          if (!toAdd.length) return b;
+          return {
+            ...b,
+            emails: Array.from(
+              new Set([
+                ...(b.emails || []).map((e) => e.toLowerCase()).filter(Boolean),
+                ...toAdd.map((t) =>
+                  String(t.email || "")
+                    .trim()
+                    .toLowerCase()
+                ),
+              ])
+            ),
+            targets: [
+              ...b.targets.filter((t) =>
+                String(t.email || "").includes("@")
+              ),
+              ...toAdd,
+            ],
+          };
+        }),
+    [brands, extraTargetsByBrand]
   );
 
   /** Mail réellement prêt (sujet + corps) — pas un placeholder Contabo. */
@@ -837,6 +886,8 @@ export default function OutreachCastingWizard({
     setWritingOneKey(null);
     setSendingKey(null);
     setSentKeys([]);
+    setExtraTargetsByBrand({});
+    setEnrichBusy(false);
     setFitJobId(null);
     setAutoWriteQueueLen(0);
     setAutoWriteCurrent("");
@@ -1292,7 +1343,9 @@ export default function OutreachCastingWizard({
           ? "&includeBenelux=1"
           : "";
       const res = await fetch(
-        `/api/marques/contacts?brand=${encodeURIComponent(brand)}${includeBe}`,
+        `/api/marques/contacts?brand=${encodeURIComponent(
+          brand
+        )}${includeBe}&includeExcluded=1`,
         { credentials: "include" }
       );
       const data = await res.json().catch(() => ({}));
@@ -1349,6 +1402,63 @@ export default function OutreachCastingWizard({
     }
   }, [current, market, mode, onFlash, readBothMarkets]);
 
+  const appendContactToBrand = useCallback(
+    (
+      groupKey: string,
+      contact: {
+        firstname: string;
+        lastname: string;
+        email: string;
+        role?: string;
+      }
+    ) => {
+      const email = contact.email.trim().toLowerCase();
+      const brand = brands.find((b) => b.groupKey === groupKey);
+      const fromEmail =
+        brand?.targets.find((t) => t.fromEmail)?.fromEmail || null;
+      const snap =
+        brand?.targets.find((t) => t.castingResearchSnapshot)
+          ?.castingResearchSnapshot || null;
+      const nextTarget: OutreachCastingTargetRef = {
+        id: `${groupKey}-${email}`,
+        contactMissionId: groupKey,
+        marqueId: brand?.targets.find((t) => t.marqueId)?.marqueId || null,
+        firstname: contact.firstname,
+        lastname: contact.lastname,
+        email,
+        language: "fr",
+        draftSubject: null,
+        draftBodyHtml: null,
+        fromEmail,
+        castingResearchSnapshot: snap,
+      };
+      setExtraTargetsByBrand((prev) => {
+        const cur = prev[groupKey] || [];
+        if (
+          cur.some(
+            (t) =>
+              String(t.email || "")
+                .trim()
+                .toLowerCase() === email
+          )
+        ) {
+          return prev;
+        }
+        return { ...prev, [groupKey]: [...cur, nextTarget] };
+      });
+      setSelectedEmailsByBrand((prev) => {
+        const cur = prev[groupKey] || [];
+        if (cur.map((e) => e.toLowerCase()).includes(email)) return prev;
+        return { ...prev, [groupKey]: [...cur, email] };
+      });
+      setActiveRecipientByBrand((prev) => ({
+        ...prev,
+        [groupKey]: email,
+      }));
+    },
+    [brands]
+  );
+
   const saveWizardContact = useCallback(async () => {
     if (!current || !onAddContact) return;
     const firstname = contactDraft.firstname.trim();
@@ -1362,6 +1472,12 @@ export default function OutreachCastingWizard({
     setContactSaving(true);
     try {
       await onAddContact(current.groupKey, {
+        firstname,
+        lastname,
+        email,
+        ...(role ? { role } : {}),
+      });
+      appendContactToBrand(current.groupKey, {
         firstname,
         lastname,
         email,
@@ -1385,7 +1501,22 @@ export default function OutreachCastingWizard({
     } finally {
       setContactSaving(false);
     }
-  }, [contactDraft, current, onAddContact, onFlash]);
+  }, [appendContactToBrand, contactDraft, current, onAddContact, onFlash]);
+
+  const requestEnrichissementFromWizard = useCallback(async () => {
+    if (!current || !onRequestEnrichissement) return;
+    setEnrichBusy(true);
+    try {
+      await onRequestEnrichissement(current.groupKey);
+    } catch (e) {
+      onFlash?.(
+        "error",
+        e instanceof Error ? e.message : "Enrichissement impossible."
+      );
+    } finally {
+      setEnrichBusy(false);
+    }
+  }, [current, onFlash, onRequestEnrichissement]);
 
   const currentPitch = useMemo(() => {
     if (!current) return "";
@@ -6147,6 +6278,33 @@ export default function OutreachCastingWizard({
                 }
                 onFlash?.("success", "Exemple Writing Library enregistré.");
               }}
+              onAddContact={
+                onAddContact
+                  ? async (contact) => {
+                      if (!current) return;
+                      await onAddContact(current.groupKey, contact);
+                      appendContactToBrand(current.groupKey, contact);
+                      const label = `${contact.firstname}${
+                        contact.lastname ? ` ${contact.lastname}` : ""
+                      }`.trim();
+                      onFlash?.(
+                        "success",
+                        contact.role
+                          ? `Contact ajouté · ${label} (${contact.role})`
+                          : `Contact ajouté · ${label}`
+                      );
+                    }
+                  : undefined
+              }
+              onRequestEnrichissement={
+                onRequestEnrichissement
+                  ? () => requestEnrichissementFromWizard()
+                  : undefined
+              }
+              enrichissementBusy={enrichBusy}
+              includeBeneluxCrm={
+                readBothMarkets || market === "BENELUX" || isProjectMode
+              }
             />
           ) : current &&
             (phase === "casting" ||

@@ -77,6 +77,7 @@ RELATION RULES (per recipient — no global contradiction):
 - cold / Joey → mandatory self + Glow Up intro.
 - Absence of talent×brand history ≠ absence of commercial history with THIS recipient.
 - Never attribute another person's familiarity, tutoiement, or exchanges to this recipient.
+- Joey only: Gmail history is Leyna's mailbox. NEVER write "following up on our exchange". If needed: "following up on your exchanges with my colleague Leyna".
 
 HARD RULES:
 - Prefer valuable commercial openings internally; NEVER write paid/fee/budget/pricing in the email.
@@ -121,6 +122,7 @@ RÈGLES DE RELATION (par destinataire — aucune contradiction globale) :
 - cold / Joey → présentation obligatoire de soi + Glow Up.
 - Une absence d’historique talent × marque ≠ absence d’historique commercial avec CE destinataire.
 - N’attribue jamais la familiarité, le tutoiement ou les échanges d’une autre personne à ce destinataire.
+- Joey uniquement : seule la boîte Leyna est analysée. INTERDIT « suite à nos échanges ». Si besoin : « suite à vos échanges avec ma collègue Leyna ».
 
 STYLE :
 - Français naturel et professionnel, chaleur de l’expéditeur.

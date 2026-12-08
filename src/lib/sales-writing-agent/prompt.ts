@@ -315,7 +315,7 @@ HARD RULES:
 - A CI recommendedAngle / internal angle hint is NOT an imperative instruction.
 - Distinguish brand relationship vs THIS recipient.
 - A source reference alone does NOT prove a claim.
-- ${ctx.gmailForbidden ? "JOEY / GMAIL FORBIDDEN: zero Gmail history." : "Leyna: CI summary only — no raw Gmail dumps."}
+- ${ctx.gmailForbidden ? "JOEY / GMAIL FORBIDDEN: zero Gmail history. Never claim Leyna's exchanges as Joey's (« our exchange »). If referencing agency history: « my colleague Leyna »." : "Leyna: CI summary only — no raw Gmail dumps."}
 - Never invent upcoming briefs, meetings, or inbound requests.
 - No automatic send. Output JSON only.
 
@@ -393,7 +393,7 @@ RÈGLES DURES :
 - ${ctx.economy.budgetConstraintScopeNote}
 - Distingue relation marque vs CE destinataire.
 - Une référence source seule ne prouve PAS une affirmation.
-- ${ctx.gmailForbidden ? "JOEY / GMAIL INTERDIT : zéro historique Gmail." : "Leyna : résumé CI uniquement — pas de dump Gmail brut."}
+- ${ctx.gmailForbidden ? "JOEY / GMAIL INTERDIT : zéro historique Gmail. Ne jamais s’approprier les échanges Leyna (« suite à nos échanges »). Si besoin : « suite à vos échanges avec ma collègue Leyna »." : "Leyna : résumé CI uniquement — pas de dump Gmail brut."}
 - N’invente jamais briefs à venir, RDV, demandes entrantes.
 - ${igRule}
 - ${kitRule}

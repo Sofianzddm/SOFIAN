@@ -7,8 +7,24 @@
  */
 
 import { useMemo, useState } from "react";
-import { Check, Loader2, Mail, Pencil, User } from "lucide-react";
+import {
+  Check,
+  Loader2,
+  Mail,
+  Pencil,
+  Plus,
+  Search,
+  User,
+  Database,
+} from "lucide-react";
 import RichEmailEditor from "@/components/email/RichEmailEditor";
+
+export type IndivCrmHit = {
+  firstname: string;
+  lastname: string;
+  email: string;
+  role?: string;
+};
 
 const LICORICE = "#1A1110";
 const OLD_ROSE = "#C08B8B";
@@ -116,8 +132,111 @@ export function IndivWizardWorkspace(props: {
   onActiveRecipientChange?: (email: string) => void;
   onRegenerateRecipient?: (email: string) => void;
   regeneratingRecipientEmail?: string | null;
+  /** Ajoute un contact (CRM hit ou saisie manuelle) sur la marque courante. */
+  onAddContact?: (contact: {
+    firstname: string;
+    lastname: string;
+    email: string;
+    role?: string;
+  }) => Promise<void> | void;
+  /** Envoie la marque en file enrichissement CRM — rédiger après. */
+  onRequestEnrichissement?: () => Promise<void> | void;
+  enrichissementBusy?: boolean;
+  /** Recherche CRM fiche marque (par défaut : fetch /api/marques/contacts). */
+  onSearchCrm?: () => Promise<IndivCrmHit[]>;
+  includeBeneluxCrm?: boolean;
 }) {
   const [previewOpen, setPreviewOpen] = useState(true);
+  const [crmOpen, setCrmOpen] = useState(false);
+  const [crmSearching, setCrmSearching] = useState(false);
+  const [crmHits, setCrmHits] = useState<IndivCrmHit[]>([]);
+  const [crmSearched, setCrmSearched] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addBusy, setAddBusy] = useState(false);
+  const [addDraft, setAddDraft] = useState({
+    firstname: "",
+    lastname: "",
+    email: "",
+    role: "",
+  });
+
+  async function runCrmSearch() {
+    setCrmOpen(true);
+    setCrmSearching(true);
+    setCrmSearched(false);
+    try {
+      let hits: IndivCrmHit[] = [];
+      if (props.onSearchCrm) {
+        hits = await props.onSearchCrm();
+      } else {
+        const brand = (props.brandName || props.pitchName || "").trim();
+        if (brand.length < 2) {
+          hits = [];
+        } else {
+          const be = props.includeBeneluxCrm ? "&includeBenelux=1" : "";
+          const res = await fetch(
+            `/api/marques/contacts?brand=${encodeURIComponent(
+              brand
+            )}${be}&includeExcluded=1`,
+            { credentials: "include" }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(
+              typeof data.error === "string"
+                ? data.error
+                : "Recherche CRM impossible."
+            );
+          }
+          hits = (Array.isArray(data.contacts) ? data.contacts : [])
+            .map((c: Record<string, unknown>) => ({
+              firstname: String(c.firstname || "").trim(),
+              lastname: String(c.lastname || "").trim(),
+              email: String(c.email || "").trim(),
+              role: String(c.role || "").trim(),
+            }))
+            .filter((c: IndivCrmHit) => c.email.includes("@"));
+        }
+      }
+      const already = new Set(
+        (props.recipients || []).map((r) => r.email.toLowerCase())
+      );
+      setCrmHits(hits.filter((h) => !already.has(h.email.toLowerCase())));
+      setCrmSearched(true);
+    } catch {
+      setCrmHits([]);
+      setCrmSearched(true);
+    } finally {
+      setCrmSearching(false);
+    }
+  }
+
+  async function addContact(contact: IndivCrmHit) {
+    if (!props.onAddContact) return;
+    const email = contact.email.trim().toLowerCase();
+    const firstname =
+      contact.firstname.trim() || email.split("@")[0] || "Contact";
+    if (!email.includes("@")) return;
+    setAddBusy(true);
+    try {
+      await props.onAddContact({
+        firstname,
+        lastname: contact.lastname.trim(),
+        email,
+        ...(contact.role?.trim() ? { role: contact.role.trim() } : {}),
+      });
+      setCrmHits((prev) =>
+        prev.filter((h) => h.email.toLowerCase() !== email)
+      );
+      setAddDraft({ firstname: "", lastname: "", email: "", role: "" });
+      setAddOpen(false);
+      // Ne pas toggle : le parent / appendContact coche déjà le nouvel email.
+      // Un toggle ici le décocherait immédiatement.
+      props.onActiveRecipientChange?.(email);
+    } finally {
+      setAddBusy(false);
+    }
+  }
 
   const allRecipients = useMemo(
     () =>
@@ -476,14 +595,64 @@ export function IndivWizardWorkspace(props: {
               Clients
             </p>
             <p className="mb-2 mt-1 text-[11px] opacity-60">
-              Coche les contacts de la fiche · un mail distinct par personne ·
-              envoi séparé depuis {sender}.
+              Coche les contacts · un mail distinct par personne · envoi séparé
+              depuis {sender}.
             </p>
+
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={crmSearching}
+                onClick={() => void runCrmSearch()}
+                className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold disabled:opacity-40"
+                style={{ borderColor: LINE, color: LICORICE }}
+              >
+                {crmSearching ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Search className="h-3 w-3" />
+                )}
+                Chercher CRM
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddOpen((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold"
+                style={{ borderColor: LINE, color: LICORICE }}
+              >
+                <Plus className="h-3 w-3" />
+                Ajouter un contact
+              </button>
+              {props.onRequestEnrichissement ? (
+                <button
+                  type="button"
+                  disabled={props.enrichissementBusy}
+                  onClick={() => void props.onRequestEnrichissement?.()}
+                  className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold disabled:opacity-40"
+                  style={{ borderColor: OLD_ROSE, color: OLD_ROSE }}
+                  title="Si aucun contact CRM pertinent — file enrichissement, rédiger après"
+                >
+                  {props.enrichissementBusy ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Database className="h-3 w-3" />
+                  )}
+                  Enrichissement
+                </button>
+              ) : null}
+            </div>
+
             {allRecipients.length === 0 ? (
-              <p className="m-0 text-[12px] opacity-55">
-                Aucun contact email sur la fiche marque. Ajoute-les sur la fiche
-                CRM, puis rouvre Rédiger.
-              </p>
+              <div
+                className="mb-2 rounded-xl border px-2.5 py-2 text-[12px]"
+                style={{ borderColor: LINE, background: CREAM, color: LICORICE }}
+              >
+                <p className="m-0 font-semibold">Aucun contact fiche</p>
+                <p className="m-0 mt-1 opacity-70">
+                  Cherche dans le CRM, ajoute un contact direct, ou envoie en
+                  enrichissement (rédiger seulement après).
+                </p>
+              </div>
             ) : (
               <ul className="m-0 list-none space-y-1.5 p-0">
                 {allRecipients.map((r) => {
@@ -535,6 +704,127 @@ export function IndivWizardWorkspace(props: {
                 })}
               </ul>
             )}
+
+            {crmOpen ? (
+              <div className="mt-2 space-y-1.5">
+                <p className="m-0 text-[10px] font-semibold uppercase tracking-wide opacity-60">
+                  Résultats CRM
+                </p>
+                {crmSearching ? (
+                  <p className="m-0 text-[11px] opacity-55">Recherche…</p>
+                ) : crmSearched && crmHits.length === 0 ? (
+                  <p className="m-0 text-[11px] opacity-55">
+                    Aucun contact CRM disponible à ajouter
+                    {props.onRequestEnrichissement
+                      ? " — passe par Enrichissement."
+                      : "."}
+                  </p>
+                ) : (
+                  <ul className="m-0 max-h-40 list-none space-y-1 overflow-y-auto p-0">
+                    {crmHits.map((h) => (
+                      <li
+                        key={h.email}
+                        className="flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5"
+                        style={{ borderColor: LINE }}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span
+                            className="block truncate text-[11px] font-semibold"
+                            style={{ color: LICORICE }}
+                          >
+                            {[h.firstname, h.lastname].filter(Boolean).join(" ") ||
+                              h.email}
+                          </span>
+                          <span className="block truncate text-[10px] opacity-55">
+                            {h.email}
+                            {h.role ? ` · ${h.role}` : ""}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          disabled={addBusy || !props.onAddContact}
+                          onClick={() => void addContact(h)}
+                          className="shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-40"
+                          style={{ background: OLD_ROSE }}
+                        >
+                          + Ajouter
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+
+            {addOpen ? (
+              <div
+                className="mt-2 space-y-1.5 rounded-xl border p-2"
+                style={{ borderColor: LINE }}
+              >
+                <p className="m-0 text-[10px] font-semibold uppercase tracking-wide opacity-60">
+                  Contact direct
+                </p>
+                <input
+                  type="text"
+                  value={addDraft.firstname}
+                  onChange={(e) =>
+                    setAddDraft((d) => ({ ...d, firstname: e.target.value }))
+                  }
+                  placeholder="Prénom*"
+                  className="w-full rounded-lg border px-2 py-1.5 text-[12px]"
+                  style={{ borderColor: LINE, color: LICORICE }}
+                />
+                <input
+                  type="text"
+                  value={addDraft.lastname}
+                  onChange={(e) =>
+                    setAddDraft((d) => ({ ...d, lastname: e.target.value }))
+                  }
+                  placeholder="Nom"
+                  className="w-full rounded-lg border px-2 py-1.5 text-[12px]"
+                  style={{ borderColor: LINE, color: LICORICE }}
+                />
+                <input
+                  type="email"
+                  value={addDraft.email}
+                  onChange={(e) =>
+                    setAddDraft((d) => ({ ...d, email: e.target.value }))
+                  }
+                  placeholder="Email*"
+                  className="w-full rounded-lg border px-2 py-1.5 text-[12px]"
+                  style={{ borderColor: LINE, color: LICORICE }}
+                />
+                <input
+                  type="text"
+                  value={addDraft.role}
+                  onChange={(e) =>
+                    setAddDraft((d) => ({ ...d, role: e.target.value }))
+                  }
+                  placeholder="Poste"
+                  className="w-full rounded-lg border px-2 py-1.5 text-[12px]"
+                  style={{ borderColor: LINE, color: LICORICE }}
+                />
+                <button
+                  type="button"
+                  disabled={
+                    addBusy ||
+                    !props.onAddContact ||
+                    !addDraft.firstname.trim() ||
+                    !addDraft.email.includes("@")
+                  }
+                  onClick={() => void addContact(addDraft)}
+                  className="inline-flex w-full items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-white disabled:opacity-40"
+                  style={{ background: LICORICE }}
+                >
+                  {addBusy ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Plus className="h-3 w-3" />
+                  )}
+                  Enregistrer le contact
+                </button>
+              </div>
+            ) : null}
           </SoftCard>
 
           <SoftCard className="p-3">

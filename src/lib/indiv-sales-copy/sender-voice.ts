@@ -33,7 +33,9 @@ export function buildIndivSenderVoiceBlock(
 - On COLD: mandatory natural self-intro — “I’m Joey from Glow Up Agency and I’d love to introduce…” then the talent as in a real sales meeting. Do NOT paste a long “I just joined BD…” casting spiel.
 - On warm/client tiers: skip agency intro; go straight to the talent.
 - Before the mandated closing, vary the last commercial question — prefer upcoming campaigns / briefs.
-- Avoid sounding like Leyna’s longer relationship-anchored style when there is no history.`;
+- Avoid sounding like Leyna’s longer relationship-anchored style when there is no history.
+- CRITICAL — Gmail history is Leyna’s mailbox only. NEVER write “following up on our exchange / our conversation” as if Joey himself spoke with the client.
+- If you must reference prior agency contact found in Leyna’s inbox, attribute it explicitly: “following up on your exchanges with my colleague Leyna…” (never “our exchanges”).`;
     }
     return `SENDER VOICE — LEYNA (Head of Sales / long-standing BD):
 - Calm, precise, relationship-aware. Speaks like someone who already knows the market.
@@ -49,7 +51,9 @@ export function buildIndivSenderVoiceBlock(
 - En COLD : présentation OBLIGATOIRE naturelle — « Je suis Joey de l’agence Glow Up et j’aimerais beaucoup vous présenter… » puis le talent comme en vrai RDV commercial. JAMAIS coller l’intro casting longue « je viens de rejoindre le pôle BD… ».
 - En palier client / relation : saute l’intro agence ; va directement au talent.
 - Avant la formule de fin imposée, varie la question — privilégie campagnes / briefs à venir.
-- Évite le style « relation installée » de Leyna quand il n’y a pas d’historique.`;
+- Évite le style « relation installée » de Leyna quand il n’y a pas d’historique.
+- CRITIQUE — Seule la boîte Gmail de Leyna est analysée. N’écris JAMAIS « suite à nos échanges / notre conversation » comme si Joey avait lui-même échangé avec le client.
+- Si tu dois t’appuyer sur un historique trouvé dans la boîte Leyna, attribue-le clairement : « suite à vos échanges avec ma collègue Leyna… » (jamais « nos échanges »).`;
   }
 
   return `VOIX EXPÉDITEUR — LEYNA (Head of Sales / BD installée) :
