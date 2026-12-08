@@ -6,7 +6,7 @@
  * (Plus d’onglets Research / Commercial Intelligence.)
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   Loader2,
@@ -181,6 +181,12 @@ export function IndivWizardWorkspace(props: {
   const [crmSearching, setCrmSearching] = useState(false);
   const [crmHits, setCrmHits] = useState<IndivCrmHit[]>([]);
   const [crmSearched, setCrmSearched] = useState(false);
+  /** Requête marque envoyée à l’API CRM. */
+  const [crmQuery, setCrmQuery] = useState(
+    () => (props.brandName || props.pitchName || "").trim()
+  );
+  /** Filtre local sur les résultats (nom / email / rôle). */
+  const [crmFilter, setCrmFilter] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [addBusy, setAddBusy] = useState(false);
   const [addDraft, setAddDraft] = useState({
@@ -190,52 +196,56 @@ export function IndivWizardWorkspace(props: {
     role: "",
   });
 
-  async function runCrmSearch() {
+  useEffect(() => {
+    const next = (props.brandName || props.pitchName || "").trim();
+    if (next) setCrmQuery(next);
+  }, [props.brandName, props.pitchName]);
+
+  async function runCrmSearch(overrideQuery?: string) {
+    const brand = (overrideQuery ?? crmQuery || props.brandName || props.pitchName || "")
+      .trim();
     setCrmOpen(true);
     setCrmSearching(true);
     setCrmSearched(false);
+    setCrmFilter("");
     try {
       let hits: IndivCrmHit[] = [];
       if (props.onSearchCrm) {
         hits = await props.onSearchCrm();
+      } else if (brand.length < 2) {
+        hits = [];
       } else {
-        const brand = (props.brandName || props.pitchName || "").trim();
-        if (brand.length < 2) {
-          hits = [];
-        } else {
-          // Toujours FR+BE (comme Projet outreach) — Cristaline etc. souvent en fiche BE.
-          const res = await fetch(
-            `/api/marques/contacts?brand=${encodeURIComponent(
-              brand
-            )}&includeBenelux=1&includeExcluded=1`,
-            { credentials: "include" }
+        // Toujours FR+BE (comme Projet outreach).
+        const res = await fetch(
+          `/api/marques/contacts?brand=${encodeURIComponent(
+            brand
+          )}&includeBenelux=1&includeExcluded=1`,
+          { credentials: "include" }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(
+            typeof data.error === "string"
+              ? data.error
+              : "Recherche CRM impossible."
           );
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error(
-              typeof data.error === "string"
-                ? data.error
-                : "Recherche CRM impossible."
-            );
-          }
-          hits = (Array.isArray(data.contacts) ? data.contacts : []).map(
-            (c: Record<string, unknown>) => {
-              const marketRaw = String(c.market || "").toUpperCase();
-              const market =
-                marketRaw === "BOTH" || marketRaw === "BENELUX"
-                  ? (marketRaw as "BOTH" | "BENELUX")
-                  : ("FR" as const);
-              return {
-                firstname: String(c.firstname || "").trim(),
-                lastname: String(c.lastname || "").trim(),
-                email: String(c.email || "").trim(),
-                role: String(c.role || "").trim(),
-                market,
-              };
-            }
-          );
-          // Garde aussi les contacts sans email (Cristaline CARTO) — pas « marque introuvable ».
         }
+        hits = (Array.isArray(data.contacts) ? data.contacts : []).map(
+          (c: Record<string, unknown>) => {
+            const marketRaw = String(c.market || "").toUpperCase();
+            const market =
+              marketRaw === "BOTH" || marketRaw === "BENELUX"
+                ? (marketRaw as "BOTH" | "BENELUX")
+                : ("FR" as const);
+            return {
+              firstname: String(c.firstname || "").trim(),
+              lastname: String(c.lastname || "").trim(),
+              email: String(c.email || "").trim(),
+              role: String(c.role || "").trim(),
+              market,
+            };
+          }
+        );
       }
       const already = new Set(
         (props.recipients || [])
@@ -256,6 +266,23 @@ export function IndivWizardWorkspace(props: {
       setCrmSearching(false);
     }
   }
+
+  const displayedCrmHits = useMemo(() => {
+    const q = crmFilter.trim().toLowerCase();
+    if (!q) return crmHits;
+    return crmHits.filter((h) => {
+      const hay = [
+        h.firstname,
+        h.lastname,
+        h.email,
+        h.role || "",
+        marketLabel(h.market),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [crmHits, crmFilter]);
 
   async function addContact(contact: IndivCrmHit) {
     if (!props.onAddContact) return;
@@ -645,21 +672,50 @@ export function IndivWizardWorkspace(props: {
               depuis {sender}.
             </p>
 
-            <div className="mb-2 flex flex-wrap gap-1.5">
+            <div className="mb-2 flex gap-1.5">
+              <div className="relative min-w-0 flex-1">
+                <Search
+                  className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 opacity-45"
+                  style={{ color: LICORICE }}
+                />
+                <input
+                  type="search"
+                  value={crmQuery}
+                  onChange={(e) => setCrmQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void runCrmSearch(e.currentTarget.value);
+                    }
+                  }}
+                  placeholder="Rechercher une marque CRM…"
+                  className="w-full rounded-lg border py-1.5 pl-7 pr-2 text-[12px] outline-none focus:ring-1"
+                  style={{
+                    borderColor: LINE,
+                    color: LICORICE,
+                    background: "white",
+                  }}
+                  autoComplete="off"
+                />
+              </div>
               <button
                 type="button"
-                disabled={crmSearching}
+                disabled={crmSearching || crmQuery.trim().length < 2}
                 onClick={() => void runCrmSearch()}
-                className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold disabled:opacity-40"
-                style={{ borderColor: LINE, color: LICORICE }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold disabled:opacity-40"
+                style={{ borderColor: LINE, color: LICORICE, background: CREAM }}
+                title="Chercher les contacts de cette marque (FR + BE)"
               >
                 {crmSearching ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
                 ) : (
                   <Search className="h-3 w-3" />
                 )}
-                Chercher CRM
+                Chercher
               </button>
+            </div>
+
+            <div className="mb-2 flex flex-wrap gap-1.5">
               <button
                 type="button"
                 onClick={() => setAddOpen((v) => !v)}
@@ -800,19 +856,45 @@ export function IndivWizardWorkspace(props: {
               <div className="mt-2 space-y-1.5">
                 <p className="m-0 text-[10px] font-semibold uppercase tracking-wide opacity-60">
                   Résultats CRM
+                  {crmSearched && !crmSearching
+                    ? ` · ${displayedCrmHits.length}${
+                        crmFilter.trim() && displayedCrmHits.length !== crmHits.length
+                          ? ` / ${crmHits.length}`
+                          : ""
+                      }`
+                    : ""}
                 </p>
+                {crmHits.length > 0 ? (
+                  <input
+                    type="search"
+                    value={crmFilter}
+                    onChange={(e) => setCrmFilter(e.target.value)}
+                    placeholder="Filtrer par nom, email, rôle…"
+                    className="w-full rounded-lg border px-2 py-1.5 text-[12px] outline-none focus:ring-1"
+                    style={{
+                      borderColor: LINE,
+                      color: LICORICE,
+                      background: "white",
+                    }}
+                    autoComplete="off"
+                  />
+                ) : null}
                 {crmSearching ? (
                   <p className="m-0 text-[11px] opacity-55">Recherche…</p>
                 ) : crmSearched && crmHits.length === 0 ? (
                   <p className="m-0 text-[11px] opacity-55">
-                    Aucun contact CRM trouvé
+                    Aucun contact CRM pour « {crmQuery.trim() || "…"} »
                     {props.onRequestEnrichissement
                       ? " — passe par Enrichissement."
                       : "."}
                   </p>
+                ) : crmSearched && displayedCrmHits.length === 0 ? (
+                  <p className="m-0 text-[11px] opacity-55">
+                    Aucun contact ne correspond au filtre « {crmFilter.trim()} ».
+                  </p>
                 ) : (
                   <ul className="m-0 max-h-40 list-none space-y-1 overflow-y-auto p-0">
-                    {crmHits.map((h, idx) => {
+                    {displayedCrmHits.map((h, idx) => {
                       const hasEmail = h.email.includes("@");
                       const name =
                         [h.firstname, h.lastname].filter(Boolean).join(" ") ||
