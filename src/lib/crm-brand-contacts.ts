@@ -76,8 +76,11 @@ export async function loadBrandContactsFrAndBe(opts: {
   brandNames?: string[];
   /** Si true (défaut), ignore les contacts sans email. */
   requireEmail?: boolean;
+  /** Si true : inclut aussi les contacts « exclus outreach » (Rédiger). */
+  includeExcluded?: boolean;
 }): Promise<CrmBrandContact[]> {
   const requireEmail = opts.requireEmail !== false;
+  const includeExcluded = opts.includeExcluded === true;
   const marqueIds = Array.from(
     new Set((opts.marqueIds || []).map((id) => String(id || "").trim()).filter(Boolean))
   );
@@ -147,7 +150,7 @@ export async function loadBrandContactsFrAndBe(opts: {
     const frRows = await prisma.marqueContact.findMany({
       where: {
         marqueId: { in: marqueIds },
-        outreachExcluded: false,
+        ...(includeExcluded ? {} : { outreachExcluded: false }),
         diffusionOptOut: false,
       },
       select: {
@@ -217,7 +220,9 @@ export async function loadBrandContactsFrAndBe(opts: {
         slug: true,
         linkedMarqueId: true,
         contacts: {
-          where: { outreachExcluded: false, excluded: false },
+          where: includeExcluded
+            ? { excluded: false }
+            : { outreachExcluded: false, excluded: false },
           select: {
             id: true,
             prenom: true,

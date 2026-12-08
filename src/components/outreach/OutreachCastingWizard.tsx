@@ -110,6 +110,8 @@ export type OutreachCastingTargetRef = {
   email: string;
   language?: string | null;
   pipeline?: "FR" | "BENELUX";
+  /** Fiche CRM : FR, BENELUX, ou BOTH (présent sur les 2). */
+  market?: "FR" | "BENELUX" | "BOTH" | null;
   siblingTargetId?: string;
   siblingPipeline?: "FR" | "BENELUX";
   draftSubject?: string | null;
@@ -260,6 +262,16 @@ type Props = {
   ) => Promise<void>;
   /** File enrichissement CRM depuis Rédiger (ferme le wizard côté parent). */
   onRequestEnrichissement?: (groupKey: string) => Promise<void>;
+  /** Compteurs 30s par contact (parent pipeline indiv). */
+  pendingScheduledSends?: Array<{
+    missionId: string;
+    scheduledAt: number;
+    recipientEmail?: string;
+    recipientLabel?: string;
+    brandLabel?: string;
+  }>;
+  onCancelScheduledSend?: (missionId: string) => void;
+  scheduledNowTick?: number;
   /**
    * Mode pipeline indiv : 1 talent verrouillé × N marques.
    * Utilise les caches indiv + sélection auto de ce talent.
@@ -421,6 +433,9 @@ export default function OutreachCastingWizard({
   onDraftsWritten,
   onAddContact,
   onRequestEnrichissement,
+  pendingScheduledSends,
+  onCancelScheduledSend,
+  scheduledNowTick,
   lockedTalentId = null,
   mode,
   campaignId = null,
@@ -5604,10 +5619,22 @@ export default function OutreachCastingWizard({
                   : null
               }
               recipients={current.targets
-                .map((t) => ({
-                  name: `${t.firstname || ""} ${t.lastname || ""}`.trim(),
-                  email: String(t.email || "").trim(),
-                }))
+                .map((t) => {
+                  const marketRaw = String(t.market || t.pipeline || "")
+                    .trim()
+                    .toUpperCase();
+                  const market =
+                    marketRaw === "BOTH" || marketRaw === "BENELUX"
+                      ? (marketRaw as "BOTH" | "BENELUX")
+                      : marketRaw === "FR"
+                        ? ("FR" as const)
+                        : null;
+                  return {
+                    name: `${t.firstname || ""} ${t.lastname || ""}`.trim(),
+                    email: String(t.email || "").trim(),
+                    market,
+                  };
+                })
                 .filter((r) => r.email.includes("@"))}
               senderLabel={
                 current.targets.find((t) => t.fromEmail)?.fromEmail ||
@@ -6302,8 +6329,19 @@ export default function OutreachCastingWizard({
                   : undefined
               }
               enrichissementBusy={enrichBusy}
-              includeBeneluxCrm={
-                readBothMarkets || market === "BENELUX" || isProjectMode
+              includeBeneluxCrm={true}
+              pendingSends={(pendingScheduledSends || [])
+                .filter((s) => s.missionId === current.groupKey)
+                .map((s) => ({
+                  email: String(s.recipientEmail || "").toLowerCase(),
+                  label: s.recipientLabel || s.recipientEmail || "",
+                  scheduledAt: s.scheduledAt,
+                }))}
+              nowTick={scheduledNowTick}
+              onCancelPendingSend={
+                onCancelScheduledSend
+                  ? () => onCancelScheduledSend(current.groupKey)
+                  : undefined
               }
             />
           ) : current &&

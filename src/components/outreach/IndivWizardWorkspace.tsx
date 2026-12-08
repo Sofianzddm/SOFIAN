@@ -24,7 +24,25 @@ export type IndivCrmHit = {
   lastname: string;
   email: string;
   role?: string;
+  /** Fiche CRM : FR, BENELUX, ou BOTH (présent sur les 2). */
+  market?: "FR" | "BENELUX" | "BOTH";
 };
+
+function marketFlag(market?: string | null): string {
+  const m = String(market || "").toUpperCase();
+  if (m === "BOTH") return "🇫🇷🇧🇪";
+  if (m === "BENELUX" || m === "BE") return "🇧🇪";
+  if (m === "FR") return "🇫🇷";
+  return "";
+}
+
+function marketLabel(market?: string | null): string {
+  const m = String(market || "").toUpperCase();
+  if (m === "BOTH") return "FR+BE";
+  if (m === "BENELUX" || m === "BE") return "Benelux";
+  if (m === "FR") return "France";
+  return "";
+}
 
 const LICORICE = "#1A1110";
 const OLD_ROSE = "#C08B8B";
@@ -80,7 +98,11 @@ export function IndivWizardWorkspace(props: {
   onRefreshIntel?: () => void;
   onGenerateMail?: () => void;
   draft: { subject: string; bodyHtml: string } | null;
-  recipients: Array<{ name: string; email: string }>;
+  recipients: Array<{
+    name: string;
+    email: string;
+    market?: "FR" | "BENELUX" | "BOTH" | null;
+  }>;
   /** Emails cochés pour rédaction / envoi. */
   selectedEmails?: string[];
   onToggleRecipient?: (email: string) => void;
@@ -145,6 +167,14 @@ export function IndivWizardWorkspace(props: {
   /** Recherche CRM fiche marque (par défaut : fetch /api/marques/contacts). */
   onSearchCrm?: () => Promise<IndivCrmHit[]>;
   includeBeneluxCrm?: boolean;
+  /** Compteurs 30s après « Envoyer à ce contact ». */
+  pendingSends?: Array<{
+    email: string;
+    label?: string;
+    scheduledAt: number;
+  }>;
+  nowTick?: number;
+  onCancelPendingSend?: () => void;
 }) {
   const [previewOpen, setPreviewOpen] = useState(true);
   const [crmOpen, setCrmOpen] = useState(false);
@@ -173,11 +203,11 @@ export function IndivWizardWorkspace(props: {
         if (brand.length < 2) {
           hits = [];
         } else {
-          const be = props.includeBeneluxCrm ? "&includeBenelux=1" : "";
+          // Toujours FR+BE (comme Projet outreach) — Cristaline etc. souvent en fiche BE.
           const res = await fetch(
             `/api/marques/contacts?brand=${encodeURIComponent(
               brand
-            )}${be}&includeExcluded=1`,
+            )}&includeBenelux=1&includeExcluded=1`,
             { credentials: "include" }
           );
           const data = await res.json().catch(() => ({}));
@@ -188,20 +218,36 @@ export function IndivWizardWorkspace(props: {
                 : "Recherche CRM impossible."
             );
           }
-          hits = (Array.isArray(data.contacts) ? data.contacts : [])
-            .map((c: Record<string, unknown>) => ({
-              firstname: String(c.firstname || "").trim(),
-              lastname: String(c.lastname || "").trim(),
-              email: String(c.email || "").trim(),
-              role: String(c.role || "").trim(),
-            }))
-            .filter((c: IndivCrmHit) => c.email.includes("@"));
+          hits = (Array.isArray(data.contacts) ? data.contacts : []).map(
+            (c: Record<string, unknown>) => {
+              const marketRaw = String(c.market || "").toUpperCase();
+              const market =
+                marketRaw === "BOTH" || marketRaw === "BENELUX"
+                  ? (marketRaw as "BOTH" | "BENELUX")
+                  : ("FR" as const);
+              return {
+                firstname: String(c.firstname || "").trim(),
+                lastname: String(c.lastname || "").trim(),
+                email: String(c.email || "").trim(),
+                role: String(c.role || "").trim(),
+                market,
+              };
+            }
+          );
+          // Garde aussi les contacts sans email (Cristaline CARTO) — pas « marque introuvable ».
         }
       }
       const already = new Set(
-        (props.recipients || []).map((r) => r.email.toLowerCase())
+        (props.recipients || [])
+          .map((r) => r.email.toLowerCase())
+          .filter((e) => e.includes("@"))
       );
-      setCrmHits(hits.filter((h) => !already.has(h.email.toLowerCase())));
+      setCrmHits(
+        hits.filter((h) => {
+          if (!h.email.includes("@")) return true;
+          return !already.has(h.email.toLowerCase());
+        })
+      );
       setCrmSearched(true);
     } catch {
       setCrmHits([]);
@@ -659,6 +705,23 @@ export function IndivWizardWorkspace(props: {
                   const email = r.email.toLowerCase();
                   const checked = selectedSet.has(email);
                   const draft = draftsByEmail.get(email);
+                  const pendingForContact = (props.pendingSends || []).find(
+                    (p) => p.email === email
+                  );
+                  // Fallback mission-level (pas d’email ciblé) : affiche sur le contact actif.
+                  const pendingMission =
+                    !pendingForContact &&
+                    activeEmail?.toLowerCase() === email
+                      ? (props.pendingSends || []).find((p) => !p.email)
+                      : undefined;
+                  const pendingHit = pendingForContact || pendingMission;
+                  const tick = props.nowTick ?? Date.now();
+                  const remaining = pendingHit
+                    ? Math.max(
+                        0,
+                        Math.ceil((pendingHit.scheduledAt - tick) / 1000)
+                      )
+                    : null;
                   return (
                     <li key={email}>
                       <label
@@ -686,7 +749,15 @@ export function IndivWizardWorkspace(props: {
                             className="block text-[12px] font-semibold"
                             style={{ color: LICORICE }}
                           >
+                            {marketFlag(r.market)
+                              ? `${marketFlag(r.market)} `
+                              : ""}
                             {r.name || email.split("@")[0]}
+                            {marketLabel(r.market) ? (
+                              <span className="ml-1.5 text-[10px] font-semibold opacity-55">
+                                {marketLabel(r.market)}
+                              </span>
+                            ) : null}
                           </span>
                           <span className="block truncate text-[11px] opacity-55">
                             {r.email}
@@ -695,6 +766,26 @@ export function IndivWizardWorkspace(props: {
                             <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
                               <Check className="h-3 w-3" />
                               Brouillon prêt
+                            </span>
+                          ) : null}
+                          {remaining !== null ? (
+                            <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-800">
+                                Envoi auto dans {remaining}s
+                              </span>
+                              {props.onCancelPendingSend ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    props.onCancelPendingSend?.();
+                                  }}
+                                  className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+                                >
+                                  Annuler
+                                </button>
+                              ) : null}
                             </span>
                           ) : null}
                         </span>
@@ -714,43 +805,90 @@ export function IndivWizardWorkspace(props: {
                   <p className="m-0 text-[11px] opacity-55">Recherche…</p>
                 ) : crmSearched && crmHits.length === 0 ? (
                   <p className="m-0 text-[11px] opacity-55">
-                    Aucun contact CRM disponible à ajouter
+                    Aucun contact CRM trouvé
                     {props.onRequestEnrichissement
                       ? " — passe par Enrichissement."
                       : "."}
                   </p>
                 ) : (
                   <ul className="m-0 max-h-40 list-none space-y-1 overflow-y-auto p-0">
-                    {crmHits.map((h) => (
-                      <li
-                        key={h.email}
-                        className="flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5"
-                        style={{ borderColor: LINE }}
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span
-                            className="block truncate text-[11px] font-semibold"
-                            style={{ color: LICORICE }}
-                          >
-                            {[h.firstname, h.lastname].filter(Boolean).join(" ") ||
-                              h.email}
-                          </span>
-                          <span className="block truncate text-[10px] opacity-55">
-                            {h.email}
-                            {h.role ? ` · ${h.role}` : ""}
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          disabled={addBusy || !props.onAddContact}
-                          onClick={() => void addContact(h)}
-                          className="shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-40"
-                          style={{ background: OLD_ROSE }}
+                    {crmHits.map((h, idx) => {
+                      const hasEmail = h.email.includes("@");
+                      const name =
+                        [h.firstname, h.lastname].filter(Boolean).join(" ") ||
+                        h.email ||
+                        `Contact ${idx + 1}`;
+                      return (
+                        <li
+                          key={
+                            hasEmail
+                              ? h.email.toLowerCase()
+                              : `no-mail-${name}-${idx}`
+                          }
+                          className="flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5"
+                          style={{ borderColor: LINE }}
                         >
-                          + Ajouter
-                        </button>
-                      </li>
-                    ))}
+                          <span className="min-w-0 flex-1">
+                            <span
+                              className="block truncate text-[11px] font-semibold"
+                              style={{ color: LICORICE }}
+                            >
+                              {marketFlag(h.market)
+                                ? `${marketFlag(h.market)} `
+                                : ""}
+                              {name}
+                              {marketLabel(h.market) ? (
+                                <span className="ml-1 text-[10px] font-semibold opacity-55">
+                                  {marketLabel(h.market)}
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="block truncate text-[10px] opacity-55">
+                              {hasEmail
+                                ? h.email
+                                : "Sans email — enrichissement requis"}
+                              {h.role ? ` · ${h.role}` : ""}
+                            </span>
+                          </span>
+                          {hasEmail ? (
+                            <button
+                              type="button"
+                              disabled={addBusy || !props.onAddContact}
+                              onClick={() => void addContact(h)}
+                              className="shrink-0 rounded-md px-2 py-1 text-[10px] font-semibold text-white disabled:opacity-40"
+                              style={{ background: OLD_ROSE }}
+                            >
+                              + Ajouter
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={props.enrichissementBusy}
+                              onClick={() => {
+                                if (props.onRequestEnrichissement) {
+                                  void props.onRequestEnrichissement();
+                                  return;
+                                }
+                                setAddOpen(true);
+                                setAddDraft({
+                                  firstname: h.firstname,
+                                  lastname: h.lastname,
+                                  email: "",
+                                  role: h.role || "",
+                                });
+                              }}
+                              className="shrink-0 rounded-md border px-2 py-1 text-[10px] font-semibold disabled:opacity-40"
+                              style={{ borderColor: OLD_ROSE, color: OLD_ROSE }}
+                              title="Pas d’email en fiche — enrichir ou saisir manuellement"
+                            >
+                              {props.onRequestEnrichissement
+                                ? "Enrichir"
+                                : "Compléter"}
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>

@@ -126,6 +126,8 @@ type Mission = {
     needsManualReview?: boolean;
     recipientDrafts?: Array<Record<string, unknown>>;
     activeRecipientEmail?: string;
+    pendingSendEmails?: string[];
+    pendingSendDrafts?: Record<string, unknown>;
     /** Motif si la rédaction auto a échoué / été bloquée (ex. REVUE NÉGO). */
     draftFailure?: { reason?: string; at?: string } | null;
   } | null;
@@ -168,6 +170,9 @@ type ScheduledSend = {
   brandLabel: string;
   scheduledAt: number;
   fromEmail?: string;
+  /** Compteur 30s par contact (envoi séparé Rédiger). */
+  recipientEmail?: string;
+  recipientLabel?: string;
 };
 
 const DEFAULT_PORTFOLIO_FROM = "leyna@glowupagence.fr";
@@ -869,6 +874,7 @@ export function ProspectingPipelineClient() {
           "Marque basculée dans « Enrichissement » — complète les contacts CRM. Rédige seulement après."
       );
       void loadReadyToSend();
+      void loadMissions().catch(() => {});
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : "Erreur réseau.");
@@ -962,22 +968,68 @@ export function ProspectingPipelineClient() {
   useEffect(() => {
     // Inclut aussi les renvois post-envoi (stage SENT + sentAt déjà set) :
     // schedule-send ne redescend pas en TO_SEND, il pose seulement scheduledSendAt.
-    const hydrated: ScheduledSend[] = missions
-      .filter((m) => Boolean(m.scheduledSendAt))
-      .map((m) => ({
-        missionId: m.id,
-        brandLabel: `${m.creatorName} → ${brandDisplayName(m)}`,
-        scheduledAt: new Date(m.scheduledSendAt!).getTime(),
-        fromEmail: missionFromEmail(m),
-      }));
-    setScheduledSends((prev) => {
-      const byId = new Map(prev.map((s) => [s.missionId, s]));
-      for (const s of hydrated) byId.set(s.missionId, s);
-      for (const id of Array.from(byId.keys())) {
-        const stillPlanned = missions.find((m) => m.id === id && m.scheduledSendAt);
-        if (!stillPlanned) byId.delete(id);
+    const hydrated: ScheduledSend[] = [];
+    for (const m of missions) {
+      if (!m.scheduledSendAt) continue;
+      const scheduledAt = new Date(m.scheduledSendAt).getTime();
+      const fromEmail = missionFromEmail(m);
+      const brand = brandDisplayName(m);
+      const pending = Array.isArray(m.castingResearchSnapshot?.pendingSendEmails)
+        ? m.castingResearchSnapshot!.pendingSendEmails!
+            .map((e) => String(e || "").trim().toLowerCase())
+            .filter((e) => e.includes("@"))
+        : [];
+      const uniquePending = Array.from(new Set(pending));
+      if (uniquePending.length > 0) {
+        for (const email of uniquePending) {
+          const contact = (m.clientContacts || []).find(
+            (c) =>
+              String(c?.email || "")
+                .trim()
+                .toLowerCase() === email
+          );
+          const label = [contact?.firstname, contact?.lastname]
+            .map((x) => String(x || "").trim())
+            .filter(Boolean)
+            .join(" ");
+          hydrated.push({
+            missionId: m.id,
+            brandLabel: `${m.creatorName} → ${brand}`,
+            scheduledAt,
+            fromEmail,
+            recipientEmail: email,
+            recipientLabel: label || email.split("@")[0] || email,
+          });
+        }
+      } else {
+        hydrated.push({
+          missionId: m.id,
+          brandLabel: `${m.creatorName} → ${brand}`,
+          scheduledAt,
+          fromEmail,
+        });
       }
-      return Array.from(byId.values());
+    }
+    setScheduledSends((prev) => {
+      const keyOf = (s: ScheduledSend) =>
+        `${s.missionId}::${String(s.recipientEmail || "").toLowerCase()}`;
+      const byKey = new Map(prev.map((s) => [keyOf(s), s]));
+      for (const s of hydrated) {
+        const k = keyOf(s);
+        const prevHit = byKey.get(k);
+        byKey.set(k, {
+          ...s,
+          recipientLabel: s.recipientLabel || prevHit?.recipientLabel,
+        });
+      }
+      for (const k of Array.from(byKey.keys())) {
+        const missionId = k.split("::")[0] || "";
+        const stillPlanned = missions.find(
+          (m) => m.id === missionId && m.scheduledSendAt
+        );
+        if (!stillPlanned) byKey.delete(k);
+      }
+      return Array.from(byKey.values());
     });
   }, [missions]);
 
@@ -2108,7 +2160,7 @@ export function ProspectingPipelineClient() {
     }
   }
 
-  /** Charge les contacts fiche marque CRM (FR / BE selon talent). */
+  /** Charge les contacts fiche marque CRM (FR + BE, drapeaux inclus). */
   async function fetchFicheContactsForMission(m: Mission): Promise<
     Array<{
       firstname: string;
@@ -2116,30 +2168,29 @@ export function ProspectingPipelineClient() {
       email: string;
       role?: string;
       language?: "fr" | "en";
+      market?: "FR" | "BENELUX" | "BOTH";
     }>
   > {
     const brand = brandDisplayName(m) || m.targetBrand || "";
     if (brand.trim().length < 2) return [];
     try {
-      const includeBe = missionTalentIsBelgian(m) ? "&includeBenelux=1" : "";
-      // includeExcluded=1 : Rédiger montre toute la fiche (hors opt-out),
-      // pas seulement les contacts « actifs outreach ».
+      // Rédiger : toujours FR+BE (comme Projet outreach) — ne filtre plus
+      // selon le pays du talent (sinon Cristaline BE invisible pour Arthur FR).
       const cres = await fetch(
         `/api/marques/contacts?brand=${encodeURIComponent(
           brand
-        )}${includeBe}&includeExcluded=1`,
+        )}&includeBenelux=1&includeExcluded=1`,
         { credentials: "include" }
       );
       const cdata = await cres.json().catch(() => ({}));
       if (!cres.ok || !Array.isArray(cdata.contacts)) return [];
-      const wantBe = missionTalentIsBelgian(m);
       return cdata.contacts
         .map((c: Record<string, unknown>) => {
           const marketRaw = String(c.market || "").toUpperCase();
           const market =
             marketRaw === "BENELUX" || marketRaw === "BOTH"
-              ? marketRaw
-              : "FR";
+              ? (marketRaw as "BENELUX" | "BOTH")
+              : ("FR" as const);
           return {
             firstname: String(c.firstname || "").trim(),
             lastname: String(c.lastname || "").trim(),
@@ -2151,28 +2202,7 @@ export function ProspectingPipelineClient() {
             market,
           };
         })
-        .filter(
-          (c: { email: string; market: string }) =>
-            c.email.includes("@") &&
-            (wantBe
-              ? c.market === "BENELUX" || c.market === "BOTH"
-              : c.market === "FR" || c.market === "BOTH")
-        )
-        .map(
-          ({
-            firstname,
-            lastname,
-            email,
-            role,
-            language,
-          }: {
-            firstname: string;
-            lastname: string;
-            email: string;
-            role: string;
-            language: "fr" | "en";
-          }) => ({ firstname, lastname, email, role, language })
-        );
+        .filter((c: { email: string }) => c.email.includes("@"));
     } catch {
       return [];
     }
@@ -2237,6 +2267,7 @@ export function ProspectingPipelineClient() {
         email: string;
         role?: string;
         language?: "fr" | "en";
+        market?: "FR" | "BENELUX" | "BOTH";
       }>
     >();
     await Promise.all(
@@ -2263,13 +2294,26 @@ export function ProspectingPipelineClient() {
         const fiche = ficheByMissionId.get(m.id) || [];
         const contacts =
           localWithEmail.length > 0
-            ? localWithEmail
+            ? localWithEmail.map((c) => ({
+                firstname: String(c?.firstname || "").trim(),
+                lastname: String(c?.lastname || "").trim(),
+                email: String(c?.email || "").trim(),
+                role: String(c?.role || "").trim(),
+                language: (c as { language?: string }).language,
+                market:
+                  (c as { market?: "FR" | "BENELUX" | "BOTH" }).market ||
+                  (String((c as { market?: string }).market || "").toUpperCase() ===
+                  "BENELUX"
+                    ? ("BENELUX" as const)
+                    : ("FR" as const)),
+              }))
             : fiche.map((c) => ({
                 firstname: c.firstname,
                 lastname: c.lastname,
                 email: c.email,
                 role: c.role || "",
                 language: c.language,
+                market: c.market || ("FR" as const),
               }));
         const emails = contacts
           .map((c) => String(c?.email || "").trim())
@@ -2304,6 +2348,13 @@ export function ProspectingPipelineClient() {
                   const langRaw = String(
                     (c as { language?: string }).language || ""
                   ).toLowerCase();
+                  const marketRaw = String(
+                    (c as { market?: string }).market || ""
+                  ).toUpperCase();
+                  const market =
+                    marketRaw === "BOTH" || marketRaw === "BENELUX"
+                      ? (marketRaw as "BOTH" | "BENELUX")
+                      : ("FR" as const);
                   return {
                     id: `${m.id}-${index}`,
                     contactMissionId: m.id,
@@ -2317,6 +2368,11 @@ export function ProspectingPipelineClient() {
                       m.draftLanguage === "en"
                         ? "en"
                         : "fr",
+                    market,
+                    pipeline:
+                      market === "BENELUX" || market === "BOTH"
+                        ? ("BENELUX" as const)
+                        : ("FR" as const),
                     draftSubject: m.draftEmailSubject || null,
                     draftBodyHtml: m.draftEmailBody || null,
                     fromEmail: missionFromEmail(m),
@@ -2558,9 +2614,10 @@ export function ProspectingPipelineClient() {
         ? missions
         : missions.filter((m) => m.talentId === selectedTalentId);
     for (const m of filteredMissions) {
-      // Les cartes en file Enrichissement restent rédigeables (À rédiger, etc.).
-      // L’onglet Enrichissement les liste aussi pour compléter les contacts CRM.
+      // File Enrichissement / mise en attente : hors colonnes pipeline.
+      // On rédige seulement après résolution des contacts CRM.
       if (isRecontactHoldActive(m.recontactHoldUntil)) continue;
+      if (m.awaitingContactsCompletion) continue;
       map[m.stage].push(m);
     }
     const timeOf = (m: Mission): number => {
@@ -4097,13 +4154,32 @@ export function ProspectingPipelineClient() {
                     </p>
                   )}
                   {(() => {
-                    const planned = scheduledSends.find((s) => s.missionId === m.id);
-                    if (!planned) return null;
-                    const remaining = Math.max(0, Math.ceil((planned.scheduledAt - nowTick) / 1000));
+                    const plannedList = scheduledSends.filter(
+                      (s) => s.missionId === m.id
+                    );
+                    if (plannedList.length === 0) return null;
                     return (
-                      <p className="mt-1 inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
-                        Envoi auto dans {remaining}s
-                      </p>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {plannedList.map((planned) => {
+                          const remaining = Math.max(
+                            0,
+                            Math.ceil((planned.scheduledAt - nowTick) / 1000)
+                          );
+                          const who =
+                            planned.recipientLabel ||
+                            planned.recipientEmail ||
+                            null;
+                          return (
+                            <p
+                              key={`${planned.missionId}::${planned.recipientEmail || ""}`}
+                              className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700"
+                            >
+                              Envoi auto dans {remaining}s
+                              {who ? ` · ${who}` : ""}
+                            </p>
+                          );
+                        })}
+                      </div>
                     );
                   })()}
                   {m.sentAt && (
@@ -5035,20 +5111,23 @@ export function ProspectingPipelineClient() {
       )}
 
       {scheduledSends.length > 0 && (
-        <div className="fixed bottom-4 left-4 right-4 z-50 flex w-auto max-w-[360px] flex-col gap-2 sm:left-auto">
+        <div className="fixed bottom-4 left-4 right-4 z-[200] flex w-auto max-w-[360px] flex-col gap-2 sm:left-auto">
           {scheduledSends.map((planned) => {
             const remaining = Math.max(0, Math.ceil((planned.scheduledAt - nowTick) / 1000));
+            const contactBit = planned.recipientLabel || planned.recipientEmail;
             return (
               <div
-                key={planned.missionId}
+                key={`${planned.missionId}::${planned.recipientEmail || ""}`}
                 className="rounded-xl border border-blue-200 bg-white p-3 shadow-lg"
               >
                 <p className="text-sm font-semibold text-blue-900">
                   Envoi auto dans {remaining}s
+                  {contactBit ? ` · ${contactBit}` : ""}
                 </p>
                 <p className="mt-1 text-xs text-gray-600">
-                  {planned.brandLabel} · depuis{" "}
-                  {planned.fromEmail || DEFAULT_PORTFOLIO_FROM}
+                  {planned.brandLabel}
+                  {planned.recipientEmail ? ` · ${planned.recipientEmail}` : ""}{" "}
+                  · depuis {planned.fromEmail || DEFAULT_PORTFOLIO_FROM}
                 </p>
                 <button
                   type="button"
@@ -5419,15 +5498,51 @@ export function ProspectingPipelineClient() {
               const scheduledAt2 = data2.scheduledSendAt
                 ? new Date(data2.scheduledSendAt).getTime()
                 : Date.now() + 30000;
-              setScheduledSends((prev) => [
-                ...prev.filter((s) => s.missionId !== groupKey),
-                {
-                  missionId: groupKey,
-                  brandLabel: `${m.creatorName} → ${brandDisplayName(m)}`,
-                  scheduledAt: scheduledAt2,
-                  fromEmail: missionFromEmail(m),
-                },
-              ]);
+              const label2 = recipientEmail.includes("@")
+                ? (() => {
+                    const t = castingWizardBrands
+                      .find((b) => b.groupKey === groupKey)
+                      ?.targets.find(
+                        (x) =>
+                          String(x.email || "")
+                            .trim()
+                            .toLowerCase() === recipientEmail
+                      );
+                    const name = `${t?.firstname || ""} ${t?.lastname || ""}`.trim();
+                    return name || recipientEmail.split("@")[0] || recipientEmail;
+                  })()
+                : undefined;
+              setScheduledSends((prev) => {
+                const withoutThis = prev.filter(
+                  (s) =>
+                    !(
+                      s.missionId === groupKey &&
+                      String(s.recipientEmail || "").toLowerCase() ===
+                        recipientEmail
+                    )
+                );
+                // schedule-send reset le timer mission → aligne les autres contacts.
+                const aligned = withoutThis.map((s) =>
+                  s.missionId === groupKey
+                    ? { ...s, scheduledAt: scheduledAt2 }
+                    : s
+                );
+                return [
+                  ...aligned,
+                  {
+                    missionId: groupKey,
+                    brandLabel: `${m.creatorName} → ${brandDisplayName(m)}`,
+                    scheduledAt: scheduledAt2,
+                    fromEmail: missionFromEmail(m),
+                    ...(recipientEmail.includes("@")
+                      ? {
+                          recipientEmail,
+                          recipientLabel: label2,
+                        }
+                      : {}),
+                  },
+                ];
+              });
               await loadMissions();
               return;
             }
@@ -5440,15 +5555,48 @@ export function ProspectingPipelineClient() {
           const scheduledAt = data.scheduledSendAt
             ? new Date(data.scheduledSendAt).getTime()
             : Date.now() + 30000;
-          setScheduledSends((prev) => [
-            ...prev.filter((s) => s.missionId !== groupKey),
-            {
-              missionId: groupKey,
-              brandLabel: `${m.creatorName} → ${brandDisplayName(m)}`,
-              scheduledAt,
-              fromEmail: missionFromEmail(m),
-            },
-          ]);
+          const label = recipientEmail.includes("@")
+            ? (() => {
+                const t = castingWizardBrands
+                  .find((b) => b.groupKey === groupKey)
+                  ?.targets.find(
+                    (x) =>
+                      String(x.email || "")
+                        .trim()
+                        .toLowerCase() === recipientEmail
+                  );
+                const name = `${t?.firstname || ""} ${t?.lastname || ""}`.trim();
+                return name || recipientEmail.split("@")[0] || recipientEmail;
+              })()
+            : undefined;
+          setScheduledSends((prev) => {
+            const withoutThis = prev.filter(
+              (s) =>
+                !(
+                  s.missionId === groupKey &&
+                  String(s.recipientEmail || "").toLowerCase() ===
+                    recipientEmail
+                )
+            );
+            const aligned = withoutThis.map((s) =>
+              s.missionId === groupKey ? { ...s, scheduledAt } : s
+            );
+            return [
+              ...aligned,
+              {
+                missionId: groupKey,
+                brandLabel: `${m.creatorName} → ${brandDisplayName(m)}`,
+                scheduledAt,
+                fromEmail: missionFromEmail(m),
+                ...(recipientEmail.includes("@")
+                  ? {
+                      recipientEmail,
+                      recipientLabel: label,
+                    }
+                  : {}),
+              },
+            ];
+          });
           await loadMissions();
         }}
         onDraftsWritten={async () => {
@@ -5576,6 +5724,9 @@ export function ProspectingPipelineClient() {
           setCastingWizardTalentId(null);
           setCastingWizardTalentName("");
         }}
+        pendingScheduledSends={scheduledSends}
+        onCancelScheduledSend={(missionId) => void cancelSend(missionId)}
+        scheduledNowTick={nowTick}
       />
 
       <CastingComposer

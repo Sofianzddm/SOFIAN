@@ -205,96 +205,13 @@ export async function GET(request: NextRequest) {
 
     if (includeBenelux) {
       const marqueIds = await resolveMarqueIdsForBrand(brand);
-      if (includeExcluded) {
-        // Chemin Rédiger BE : tous les contacts email hors opt-out (même exclus outreach).
-        const rows = await prisma.marqueContact.findMany({
-          where: {
-            marqueId: { in: marqueIds },
-            diffusionOptOut: false,
-            OR: [{ source: { not: "AO" } }, { source: null }],
-          },
-          select: {
-            id: true,
-            prenom: true,
-            nom: true,
-            email: true,
-            poste: true,
-            principal: true,
-            language: true,
-            outreachExcluded: true,
-            marque: { select: { nom: true } },
-          },
-          orderBy: [{ principal: "desc" }, { nom: "asc" }],
-        });
-        const blocklist = await loadCastingRecipientBlocklist();
-        const byKey = new Map<string, SearchedContact>();
-        for (const r of rows) {
-          const email = String(r.email || "").trim();
-          if (!email.includes("@")) continue;
-          const c: SearchedContact = {
-            id: r.id,
-            firstname: (r.prenom || "").trim(),
-            lastname: (r.nom || "").trim(),
-            email,
-            role: (r.poste || "").trim(),
-            companyName: r.marque?.nom || brand,
-            source: "app",
-            language:
-              String(r.language || "").toLowerCase() === "en" ? "en" : "fr",
-            market: "FR",
-            outreachExcluded: Boolean(r.outreachExcluded),
-            principal: Boolean(r.principal),
-          };
-          if (
-            isForbiddenCastingRecipient(
-              { email: c.email, firstname: c.firstname, lastname: c.lastname },
-              blocklist,
-              { brand: c.companyName || brand, market: "FR" }
-            )
-          ) {
-            continue;
-          }
-          const key = email.toLowerCase();
-          if (byKey.has(key)) continue;
-          byKey.set(key, c);
-        }
-        // Fusionne aussi le chemin BE classique (non exclus) pour market BENELUX/BOTH.
-        const merged = await loadBrandContactsFrAndBe({
-          marqueIds,
-          brandNames: [brand],
-          requireEmail: true,
-        });
-        for (const raw of merged) {
-          const c = mapMerged(raw);
-          const guardMarket =
-            c.market === "BENELUX" || c.market === "BOTH" ? "BENELUX" : "FR";
-          if (
-            isForbiddenCastingRecipient(
-              { email: c.email, firstname: c.firstname, lastname: c.lastname },
-              blocklist,
-              { brand: c.companyName || brand, market: guardMarket }
-            )
-          ) {
-            continue;
-          }
-          const key = c.email.trim().toLowerCase();
-          if (!key.includes("@") || byKey.has(key)) continue;
-          byKey.set(key, c);
-        }
-        return NextResponse.json({
-          contacts: Array.from(byKey.values()),
-          marqueId: marqueIds[0] ?? null,
-        });
-      }
+      // Base FR+BE avec drapeaux FR / BENELUX / BOTH (même logique Projet outreach).
       const merged = await loadBrandContactsFrAndBe({
         marqueIds,
         brandNames: [brand],
-        // Garder aussi sans email pour complétion manuelle (comportement historique FR).
-        requireEmail: false,
+        requireEmail: !includeExcluded,
+        includeExcluded,
       });
-      // loadBrandContactsFrAndBe a déjà filtré avec le bon market ;
-      // on re-applique le garde-fou en passant FR / BENELUX / BOTH
-      // (BOTH → exemption Benelux pour ne pas rebloquer @loreal.com).
       const blocklist = await loadCastingRecipientBlocklist();
       const byKey = new Map<string, SearchedContact>();
       for (const raw of merged) {
