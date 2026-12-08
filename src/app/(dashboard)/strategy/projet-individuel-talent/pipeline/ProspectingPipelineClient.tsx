@@ -5264,7 +5264,8 @@ export function ProspectingPipelineClient() {
               : {}),
             ...(meta?.activeRecipientEmail !== undefined
               ? {
-                  activeRecipientEmail: meta.activeRecipientEmail || null,
+                  activeRecipientEmail:
+                    meta.activeRecipientEmail || undefined,
                 }
               : {}),
             needsManualReview: Boolean(meta?.needsManualReview),
