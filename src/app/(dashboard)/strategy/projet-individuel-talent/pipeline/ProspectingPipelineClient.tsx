@@ -5237,8 +5237,9 @@ export function ProspectingPipelineClient() {
             snap: nextSnap,
             clientContacts: m0?.clientContacts,
           });
+          // Toujours miroiter les brouillons par contact (manuel Contabo + SWA).
           const syncedContacts =
-            isSalesWritingAgentMission(nextSnap) && drafts.length > 0
+            drafts.length > 0
               ? syncClientContactsWithSwaDrafts({
                   clientContacts: m0?.clientContacts,
                   drafts,
@@ -5253,6 +5254,9 @@ export function ProspectingPipelineClient() {
             isSalesWritingAgentMission(nextSnap) && !readiness.canShowReadyToSend
               ? "TO_DRAFT"
               : "DRAFTED_FOR_VALIDATION";
+          const activeEmail = String(meta?.activeRecipientEmail || "")
+            .trim()
+            .toLowerCase();
           await patchMission(brand.groupKey, {
             stage: nextStage,
             status: "EMAIL_DRAFTED",
@@ -5281,16 +5285,47 @@ export function ProspectingPipelineClient() {
                 : m
             )
           );
+          // Ne JAMAIS tamponner le même mail sur tous les targets.
           setCastingWizardBrands((prev) =>
             prev.map((b) =>
               b.groupKey === brand.groupKey
                 ? {
                     ...b,
-                    targets: b.targets.map((t) => ({
-                      ...t,
-                      draftSubject: subject,
-                      draftBodyHtml: bodyHtml,
-                    })),
+                    targets: b.targets.map((t) => {
+                      const email = String(t.email || "")
+                        .trim()
+                        .toLowerCase();
+                      const per = drafts.find((d) => d.email === email);
+                      if (per) {
+                        return {
+                          ...t,
+                          draftSubject: per.subject,
+                          draftBodyHtml: per.bodyHtml,
+                          castingResearchSnapshot: {
+                            ...(t.castingResearchSnapshot || {}),
+                            ...nextSnap,
+                          },
+                        };
+                      }
+                      if (activeEmail && email === activeEmail) {
+                        return {
+                          ...t,
+                          draftSubject: subject,
+                          draftBodyHtml: bodyHtml,
+                          castingResearchSnapshot: {
+                            ...(t.castingResearchSnapshot || {}),
+                            ...nextSnap,
+                          },
+                        };
+                      }
+                      return {
+                        ...t,
+                        castingResearchSnapshot: {
+                          ...(t.castingResearchSnapshot || {}),
+                          ...nextSnap,
+                        },
+                      };
+                    }),
                   }
                 : b
             )

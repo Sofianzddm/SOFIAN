@@ -323,12 +323,16 @@ export function IndivWizardWorkspace(props: {
     [props.recipients]
   );
 
+  // selectedEmails fourni par le parent = source de vérité (y compris [] vide).
+  // Ne jamais réinterpréter [] comme « tous cochés ».
   const selectedSet = useMemo(() => {
-    const raw = (props.selectedEmails || []).map((e) => e.toLowerCase());
-    if (raw.length > 0) return new Set(raw);
-    // Par défaut : tous les destinataires déjà présents
-    return new Set(allRecipients.map((r) => r.email.toLowerCase()));
-  }, [props.selectedEmails, allRecipients]);
+    if (Array.isArray(props.selectedEmails)) {
+      return new Set(
+        props.selectedEmails.map((e) => e.toLowerCase()).filter(Boolean)
+      );
+    }
+    return new Set<string>();
+  }, [props.selectedEmails]);
 
   const selectedRecipients = allRecipients.filter((r) =>
     selectedSet.has(r.email.toLowerCase())
@@ -532,7 +536,7 @@ export function IndivWizardWorkspace(props: {
                   minHeight={280}
                   placeholder="Corps du mail…"
                 />
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     disabled={props.savingEdit}
@@ -540,7 +544,13 @@ export function IndivWizardWorkspace(props: {
                     className="rounded-xl px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-40"
                     style={{ background: OLD_ROSE }}
                   >
-                    {props.savingEdit ? "Enregistrement…" : "Enregistrer"}
+                    {props.savingEdit
+                      ? "Enregistrement…"
+                      : `Enregistrer pour ${
+                          activeTab?.name ||
+                          activeEmail?.split("@")[0] ||
+                          "ce contact"
+                        }`}
                   </button>
                   <button
                     type="button"
@@ -550,6 +560,9 @@ export function IndivWizardWorkspace(props: {
                   >
                     Annuler
                   </button>
+                  <span className="text-[11px] opacity-55">
+                    Mail distinct · onglet actif uniquement
+                  </span>
                 </div>
               </div>
             ) : (
@@ -629,8 +642,12 @@ export function IndivWizardWorkspace(props: {
             </p>
           ) : activeEmail ? (
             <div className="py-6 text-center">
-              <p className="m-0 text-[13px] opacity-60">
-                Pas encore de brouillon pour ce contact.
+              <p className="m-0 text-[13px] font-semibold" style={{ color: LICORICE }}>
+                Mail pour{" "}
+                {activeTab?.name || activeEmail.split("@")[0]}
+              </p>
+              <p className="m-0 mt-1 text-[12px] opacity-60">
+                Colle / rédige un mail distinct, puis enregistre pour ce contact.
               </p>
               <div className="mt-3 flex flex-wrap justify-center gap-2">
                 {props.onGenerateMail ? (
@@ -646,11 +663,12 @@ export function IndivWizardWorkspace(props: {
                 <button
                   type="button"
                   onClick={props.onToggleEdit}
-                  className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-[12px] font-semibold"
-                  style={{ borderColor: LINE, color: LICORICE }}
+                  className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[12px] font-semibold text-white"
+                  style={{ background: OLD_ROSE }}
                 >
                   <Pencil className="h-3.5 w-3.5" />
-                  Écrire manuellement
+                  Écrire / coller pour{" "}
+                  {activeTab?.name || activeEmail.split("@")[0]}
                 </button>
               </div>
             </div>
@@ -832,10 +850,14 @@ export function IndivWizardWorkspace(props: {
                           <span className="block truncate text-[11px] opacity-55">
                             {r.email}
                           </span>
-                          {draft?.subject?.trim() ? (
+                          {draft?.subject?.trim() && draft?.bodyHtml?.trim() ? (
                             <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
                               <Check className="h-3 w-3" />
                               Brouillon prêt
+                            </span>
+                          ) : checked ? (
+                            <span className="mt-0.5 block text-[10px] font-medium opacity-50">
+                              Pas encore de mail enregistré
                             </span>
                           ) : null}
                           {remaining !== null ? (

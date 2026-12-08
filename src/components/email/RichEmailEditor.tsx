@@ -101,6 +101,17 @@ export default function RichEmailEditor({
   const [linkUrl, setLinkUrl] = useState("");
   const [colorPanelOpen, setColorPanelOpen] = useState(false);
   const linkInputRef = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
+  const onChangeHtmlRef = useRef(onChangeHtml);
+  onChangeHtmlRef.current = onChangeHtml;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      // Évite qu’un onUpdate TipTap au unmount réécrase le brouillon du contact suivant.
+      mountedRef.current = false;
+    };
+  }, []);
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -129,7 +140,8 @@ export default function RichEmailEditor({
       },
     },
     onUpdate: ({ editor }) => {
-      onChangeHtml(editor.getHTML());
+      if (!mountedRef.current) return;
+      onChangeHtmlRef.current(editor.getHTML());
     },
     onTransaction: () => {
       // Re-render pour rafraîchir l'état actif des boutons de la toolbar
