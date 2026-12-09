@@ -241,6 +241,7 @@ async function processOneMissionItem(itemId: string): Promise<{
           id: true,
           prenom: true,
           nom: true,
+          pays: true,
           instagram: true,
           niches: true,
           stats: { select: { igFollowers: true, ttFollowers: true } },
@@ -319,6 +320,12 @@ async function processOneMissionItem(itemId: string): Promise<{
     return { ok: false, brandName, error: "Talent manquant sur la mission" };
   }
   const talentName = `${talent.prenom || ""} ${talent.nom || ""}`.trim() || "Talent";
+  const { isBelgianPays } = await import("@/lib/pays");
+  const talentBelgian = isBelgianPays(
+    (talent as { pays?: string | null }).pays
+  );
+  const marketFocus = talentBelgian ? "BENELUX" : "FR";
+  const availabilityFocus = talentBelgian ? "BE" : "FR";
 
   // Portefeuille AVANT recherches / scan — branche Joey = cold, zéro Gmail.
   const { resolveIndivAssignedSender } = await import(
@@ -413,7 +420,7 @@ async function processOneMissionItem(itemId: string): Promise<{
       "/api/casting/brand-research",
       {
         brandName,
-        availabilityFocus: "FR",
+        availabilityFocus,
         projectBrief,
       }
     );
@@ -459,11 +466,22 @@ async function processOneMissionItem(itemId: string): Promise<{
     }
   }
 
-  // Contacts mission
+  // Contacts mission + CRM : talent belge → uniquement clients BE si dispo.
+  const { loadBrandContactsFrAndBe, selectContactsForTalentMarket } =
+    await import("@/lib/crm-brand-contacts");
+  type DraftContact = {
+    id: string;
+    firstname: string;
+    lastname: string;
+    email: string;
+    role: string;
+    language: "fr" | "en";
+    market?: string | null;
+  };
   const rawContacts = Array.isArray(mission.clientContacts)
     ? (mission.clientContacts as Array<Record<string, unknown>>)
     : [];
-  const contacts = rawContacts
+  let contacts: DraftContact[] = rawContacts
     .map((c, i) => {
       const email = String(c.email || "").trim();
       if (!email.includes("@")) return null;
@@ -474,10 +492,43 @@ async function processOneMissionItem(itemId: string): Promise<{
         email,
         role: String(c.role || "").trim(),
         language:
-          String(c.language || "").toLowerCase() === "en" ? "en" : "fr",
+          String(c.language || "").toLowerCase() === "en" ? ("en" as const) : ("fr" as const),
+        market: String(c.market || "").trim().toUpperCase() || null,
       };
     })
     .filter((c): c is NonNullable<typeof c> => Boolean(c));
+
+  try {
+    const crmRows = await loadBrandContactsFrAndBe({
+      marqueIds: mission.marqueId ? [mission.marqueId] : [],
+      brandNames: [brandName],
+      requireEmail: true,
+    });
+    const crmMapped: DraftContact[] = crmRows.map((c) => ({
+      id: c.id,
+      firstname: c.firstname,
+      lastname: c.lastname,
+      email: c.email,
+      role: c.role,
+      language: c.language,
+      market: c.market,
+    }));
+    const crmPicked = selectContactsForTalentMarket(crmMapped, {
+      talentBelgian,
+    });
+    const localPicked = selectContactsForTalentMarket(contacts, {
+      talentBelgian,
+    });
+    if (talentBelgian && crmPicked.length > 0) {
+      contacts = crmPicked;
+    } else if (localPicked.length > 0) {
+      contacts = localPicked;
+    } else {
+      contacts = crmPicked;
+    }
+  } catch {
+    contacts = selectContactsForTalentMarket(contacts, { talentBelgian });
+  }
 
   let recipientEmails = contacts.map((c) => c.email);
 
@@ -899,8 +950,8 @@ async function processOneMissionItem(itemId: string): Promise<{
     commercialOpportunityFacts?: unknown[];
   }>("/api/casting/generate-email", {
     language: genLanguage,
-    market: "FR",
-    availabilityFocus: "FR",
+    market: marketFocus,
+    availabilityFocus,
     brandName,
     brandResearch,
     talents: [

@@ -2828,14 +2828,20 @@ export default function OutreachCastingWizard({
         .filter((e) => e.includes("@"));
       // Brouillon = FR ; EN à l’envoi (langue contact).
       const lang: "fr" | "en" = "fr";
+      const lockedTalentBelgian =
+        Boolean(lockedTalentId) &&
+        isBelgianPays(talents.find((t) => t.id === lockedTalentId)?.pays);
       const composerMarket =
-        brand.alsoInSiblingMarket || readBothMarkets
-          ? "BOTH"
-          : brand.pipeline === "BENELUX"
-            ? "BENELUX"
-            : "FR";
+        lockedTalentBelgian
+          ? "BENELUX"
+          : brand.alsoInSiblingMarket || readBothMarkets
+            ? "BOTH"
+            : brand.pipeline === "BENELUX"
+              ? "BENELUX"
+              : "FR";
       const availabilityFocus: "FR" | "BE" =
-        brand.pipeline === "BENELUX" && !brand.alsoInSiblingMarket
+        lockedTalentBelgian ||
+        (brand.pipeline === "BENELUX" && !brand.alsoInSiblingMarket)
           ? "BE"
           : "FR";
       const agencyName =
@@ -5446,7 +5452,13 @@ export default function OutreachCastingWizard({
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({
                         brandName: pitch,
-                        availabilityFocus: "FR",
+                        availabilityFocus:
+                          lockedTalentId &&
+                          isBelgianPays(
+                            talents.find((t) => t.id === lockedTalentId)?.pays
+                          )
+                            ? "BE"
+                            : "FR",
                         forceRefresh: true,
                         projectBrief: lockedTalentId
                           ? {
@@ -6540,6 +6552,13 @@ export default function OutreachCastingWizard({
               }
               enrichissementBusy={enrichBusy}
               includeBeneluxCrm={true}
+              talentBelgian={
+                lockedTalentId
+                  ? isBelgianPays(
+                      talents.find((t) => t.id === lockedTalentId)?.pays
+                    )
+                  : false
+              }
               pendingSends={(pendingScheduledSends || [])
                 .filter((s) => s.missionId === current.groupKey)
                 .map((s) => ({

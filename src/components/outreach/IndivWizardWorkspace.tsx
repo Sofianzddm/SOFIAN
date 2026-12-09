@@ -179,6 +179,8 @@ export function IndivWizardWorkspace(props: {
   /** Recherche CRM fiche marque (par défaut : fetch /api/marques/contacts). */
   onSearchCrm?: () => Promise<IndivCrmHit[]>;
   includeBeneluxCrm?: boolean;
+  /** Talent belge : panneau CRM / prompt → clients BE only dès qu’ils sont dispo. */
+  talentBelgian?: boolean;
   /** Compteurs 30s après « Envoyer à ce contact ». */
   pendingSends?: Array<{
     email: string;
@@ -304,6 +306,12 @@ export function IndivWizardWorkspace(props: {
             };
           }
         );
+        if (props.talentBelgian) {
+          const { selectContactsForTalentMarket } = await import(
+            "@/lib/crm-contact-market"
+          );
+          hits = selectContactsForTalentMarket(hits, { talentBelgian: true });
+        }
       }
       const already = new Set(
         (props.recipients || [])
