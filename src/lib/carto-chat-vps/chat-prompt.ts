@@ -335,7 +335,17 @@ Coche mentalement — si une case manque, **retourne chercher** :
 - Si une agence est identifiée **avec mandat actuel**, approfondis son équipe — **sans abandonner l'interne**.
 
 **LIVRABLE FINAL :** une cartographie aussi complète que possible des contacts influence de la marque (interne + groupe + agence) {en_geo}, triés selon leur capacité réelle ou probable à recevoir, sélectionner ou valider des talents pour Glow Up Agency.
+`;
 
+/**
+ * Annexe lookalike — opt-in strict.
+ * CARTO_SIMILAR_BRANDS_IN_PROMPT === "1" → include.
+ * Absente / undefined / toute autre valeur → exclue du prompt Chat.
+ */
+const INCLUDE_SIMILAR_BRANDS =
+  process.env.CARTO_SIMILAR_BRANDS_IN_PROMPT === "1";
+
+const CARTO_SIMILAR_BRANDS_ANNEX = `
 ### ANNEXE — Marques similaires (après le livrable contacts uniquement)
 
 Une fois le livrable contacts **terminé**, ajoute une annexe courte — **pas** pendant la recherche des personnes, **pas** au détriment de l’exhaustivité contacts.
@@ -349,6 +359,11 @@ Pour chaque marque : **Nom** · **Pourquoi similaire** (secteur + preuve influen
 Tableau : **# | Marque | Pourquoi similaire (incl. preuve influence) | Site**  
 Pas de filiales du même groupe déjà couvert.
 `;
+
+/** true seulement si CARTO_SIMILAR_BRANDS_IN_PROMPT=1 (absent → false). */
+export function isCartoSimilarBrandsInPromptEnabled(): boolean {
+  return process.env.CARTO_SIMILAR_BRANDS_IN_PROMPT === "1";
+}
 const GEO_BY_MARKET: Record<
   CartoChatMarket,
   { en_geo: string; geo: string; geo_query: string }
@@ -415,7 +430,8 @@ function fillGeoPlaceholders(
 
 /** Prompt FR avec `{marque}` — rétrocompat discover / imports existants. */
 export const CARTO_CHAT_RESEARCH_PROMPT = fillGeoPlaceholders(
-  CARTO_CHAT_RESEARCH_PROMPT_BODY,
+  CARTO_CHAT_RESEARCH_PROMPT_BODY +
+    (INCLUDE_SIMILAR_BRANDS ? CARTO_SIMILAR_BRANDS_ANNEX : ""),
   "FR"
 );
 
@@ -426,7 +442,13 @@ export function buildCartoChatResearchPrompt(opts: {
 }): string {
   const market = opts.market === "BENELUX" ? "BENELUX" : "FR";
   const marque = String(opts.marque || "").trim() || "{marque}";
-  const base = fillGeoPlaceholders(CARTO_CHAT_RESEARCH_PROMPT_BODY, market).replaceAll(
+  // Re-lit l’env à chaque appel (pas le const module) pour les tests / hot reload.
+  const includeSimilar =
+    process.env.CARTO_SIMILAR_BRANDS_IN_PROMPT === "1";
+  const withAnnex = includeSimilar
+    ? CARTO_CHAT_RESEARCH_PROMPT_BODY + CARTO_SIMILAR_BRANDS_ANNEX
+    : CARTO_CHAT_RESEARCH_PROMPT_BODY;
+  const base = fillGeoPlaceholders(withAnnex, market).replaceAll(
     "{marque}",
     marque
   );
