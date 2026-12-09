@@ -1,6 +1,6 @@
 /**
  * Pilote ChatGPT via CDP / profil persistant.
- * Pool d'onglets (CARTO_CHAT_MAX_PARALLEL, défaut 15) — 1 marque = 1 slot.
+ * Pool d'onglets (CARTO_CHAT_MAX_PARALLEL, défaut 5) — 1 marque = 1 slot.
  */
 
 import { chromium } from "playwright";
@@ -138,6 +138,11 @@ export class ChatGptDriver {
     this.slots = [];
     /** Overridable in tests (fast sleep). */
     this._sleep = sleep;
+    /** Sérialise ensureBrowserAlive (health + watchdog + ask retries). */
+    this._ensureBrowserPromise = null;
+    /** Sérialise start/reconnect/initSlots — évite 8+8 onglets en parallèle. */
+    this._bootLock = null;
+    this._bootLockDepth = 0;
   }
 
   get page() {
@@ -178,7 +183,42 @@ export class ChatGptDriver {
     };
   }
 
+  async withBootLock(fn) {
+    // Réentrant : start/reconnect ne doivent pas s’auto-deadlock.
+    if (this._bootLockDepth > 0) {
+      this._bootLockDepth += 1;
+      try {
+        return await fn();
+      } finally {
+        this._bootLockDepth -= 1;
+      }
+    }
+    while (this._bootLock) {
+      try {
+        await this._bootLock;
+      } catch {
+        /* ignore */
+      }
+    }
+    let release;
+    this._bootLock = new Promise((r) => {
+      release = r;
+    });
+    this._bootLockDepth = 1;
+    try {
+      return await fn();
+    } finally {
+      this._bootLockDepth = 0;
+      this._bootLock = null;
+      release();
+    }
+  }
+
   async start() {
+    return this.withBootLock(() => this._startInner());
+  }
+
+  async _startInner() {
     const cdp = process.env.CARTO_CHAT_CDP_URL?.trim();
     if (cdp) {
       console.log(`[carto-chat-vps] attach CDP ${cdp}`);
@@ -230,12 +270,26 @@ export class ChatGptDriver {
   /** Page / browser encore utilisables ? */
   async isBrowserAlive() {
     try {
+      if (!this.slots.length) return false;
       if (!this.page) return false;
       await this.page.evaluate(() => true);
       return true;
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Browser mort OU pool slots vidé (reconnect raté mid-batch) OU majorité d’onglets closed.
+   * Utilisé par watchdog /health même quand des jobs « running » existent encore.
+   */
+  async needsHardHeal() {
+    if (!(await this.isBrowserAlive())) return true;
+    if (!this.slots.length) return true;
+    const dead = this.slots.filter((s) => !this.isPageUsable(s.page)).length;
+    if (dead >= Math.ceil(this.slots.length / 2)) return true;
+    if (!(await this.cdpEndpointAlive())) return true;
+    return false;
   }
 
   async cdpEndpointAlive() {
@@ -269,9 +323,66 @@ export class ChatGptDriver {
   resolveChromeProfileDir() {
     const fromEnv = process.env.CARTO_CHAT_PROFILE_DIR?.trim();
     if (fromEnv) return fromEnv;
+    // Profil login Contabo (VNC / recover) — priorité au path ops.
+    if (fs.existsSync("/opt/chatgpt-profile")) return "/opt/chatgpt-profile";
     const snap = "/root/snap/chromium/common/chatgpt-profile";
-    if (fs.existsSync(snap) || fs.existsSync(path.dirname(snap))) return snap;
+    if (fs.existsSync(snap)) return snap;
     return "/opt/chatgpt-profile";
+  }
+
+  /**
+   * Après upgrade Contabo / reboot, le display X disparaît souvent.
+   * Sans ça, Chromium meurt avec « Missing X server » et les slots restent à 0.
+   */
+  async ensureXvfb() {
+    const display = process.env.CARTO_CHAT_DISPLAY?.trim() || ":1";
+    const num = display.replace(/^:/, "");
+    const sock = `/tmp/.X11-unix/X${num}`;
+    if (fs.existsSync(sock)) {
+      return { ok: true, action: "xvfb-present", display };
+    }
+    try {
+      execFileSync("which", ["Xvfb"], { stdio: "ignore" });
+    } catch {
+      return {
+        ok: false,
+        action: "xvfb-missing",
+        error: "Xvfb introuvable — apt-get install -y xvfb",
+        display,
+      };
+    }
+    console.warn(`[carto-chat-vps] Xvfb absent → spawn ${display}`);
+    try {
+      spawn("pkill", ["Xvfb"], { stdio: "ignore", detached: true }).unref();
+    } catch {
+      /* ignore */
+    }
+    await delay(400);
+    const logFd = fs.openSync("/tmp/xvfb.log", "a");
+    const child = spawn(
+      "Xvfb",
+      [display, "-screen", "0", "1920x1080x24", "-ac"],
+      {
+        detached: true,
+        stdio: ["ignore", logFd, logFd],
+      }
+    );
+    child.unref();
+    fs.closeSync(logFd);
+    const deadline = Date.now() + 8_000;
+    while (Date.now() < deadline) {
+      if (fs.existsSync(sock)) {
+        return { ok: true, action: "xvfb-spawned", display, pid: child.pid };
+      }
+      await delay(300);
+    }
+    return {
+      ok: false,
+      action: "xvfb-spawn-failed",
+      error: "Xvfb socket absent après spawn — voir /tmp/xvfb.log",
+      display,
+      pid: child.pid,
+    };
   }
 
   /**
@@ -282,17 +393,17 @@ export class ChatGptDriver {
     if (process.env.CARTO_CHAT_AUTO_SPAWN_CHROME === "0") {
       return { ok: false, error: "auto-spawn désactivé (CARTO_CHAT_AUTO_SPAWN_CHROME=0)" };
     }
+    const xvfb = await this.ensureXvfb();
+    if (!xvfb.ok) {
+      return { ok: false, error: xvfb.error || "Xvfb down", xvfb };
+    }
     const bin = this.resolveChromeBin();
     const profile = this.resolveChromeProfileDir();
-    const display = process.env.CARTO_CHAT_DISPLAY?.trim() || ":1";
-    const xauth =
-      process.env.XAUTHORITY?.trim() ||
-      process.env.CARTO_CHAT_XAUTHORITY?.trim() ||
-      "/root/.Xauthority";
+    const display = xvfb.display || process.env.CARTO_CHAT_DISPLAY?.trim() || ":1";
     fs.mkdirSync(profile, { recursive: true });
 
     console.warn(
-      `[carto-chat-vps] auto-spawn Chrome CDP bin=${bin} profile=${profile} DISPLAY=${display}`
+      `[carto-chat-vps] auto-spawn Chrome CDP bin=${bin} profile=${profile} DISPLAY=${display} xvfb=${xvfb.action}`
     );
 
     // Tue d'anciens process debug pour libérer 9222
@@ -307,6 +418,12 @@ export class ChatGptDriver {
     await delay(800);
 
     const logFd = fs.openSync("/tmp/chrome-carto.log", "a");
+    // Xvfb -ac : pas d'XAUTHORITY (sinon Missing X / auth refuse Chrome).
+    const env = {
+      ...process.env,
+      DISPLAY: display,
+    };
+    delete env.XAUTHORITY;
     const child = spawn(
       bin,
       [
@@ -319,14 +436,11 @@ export class ChatGptDriver {
         "--disable-gpu",
         // Contabo : /dev/shm petit → Chromium crash silencieux sinon.
         "--disable-dev-shm-usage",
+        "--window-size=1920,1080",
         CHATGPT_URL,
       ],
       {
-        env: {
-          ...process.env,
-          DISPLAY: display,
-          XAUTHORITY: xauth,
-        },
+        env,
         detached: true,
         stdio: ["ignore", logFd, logFd],
       }
@@ -337,7 +451,7 @@ export class ChatGptDriver {
     const deadline = Date.now() + 25_000;
     while (Date.now() < deadline) {
       if (await this.cdpEndpointAlive()) {
-        return { ok: true, pid: child.pid, profile, bin };
+        return { ok: true, pid: child.pid, profile, bin, xvfb: xvfb.action };
       }
       await delay(800);
     }
@@ -351,6 +465,10 @@ export class ChatGptDriver {
   }
 
   async reconnectCdp() {
+    return this.withBootLock(() => this._reconnectCdpInner());
+  }
+
+  async _reconnectCdpInner() {
     const cdp = process.env.CARTO_CHAT_CDP_URL?.trim();
     if (!cdp) throw new Error("CARTO_CHAT_CDP_URL manquant pour reconnect");
     try {
@@ -376,7 +494,10 @@ export class ChatGptDriver {
       });
     }
     await this.initSlots();
-    return { ok: true, url: this.page?.url?.() || "" };
+    if (!this.slots.length) {
+      throw new Error("reconnect CDP OK mais 0 slots — initSlots a échoué");
+    }
+    return { ok: true, url: this.page?.url?.() || "", slots: this.slots.length };
   }
 
   /**
@@ -385,7 +506,20 @@ export class ChatGptDriver {
    */
   async ensureBrowserAlive(opts = {}) {
     const force = Boolean(opts.force);
-    if (!force && (await this.isBrowserAlive())) {
+    // Une seule heal à la fois — /health + watchdog + ask ne se marchent pas dessus.
+    if (this._ensureBrowserPromise) {
+      return this._ensureBrowserPromise;
+    }
+    this._ensureBrowserPromise = this._ensureBrowserAliveInner(force).finally(
+      () => {
+        this._ensureBrowserPromise = null;
+      }
+    );
+    return this._ensureBrowserPromise;
+  }
+
+  async _ensureBrowserAliveInner(force) {
+    if (!force && !(await this.needsHardHeal())) {
       const loggedIn = await this.isLoggedIn().catch(() => false);
       return { ok: true, action: "none", loggedIn };
     }
@@ -427,13 +561,41 @@ export class ChatGptDriver {
         action: spawned ? "spawn+reconnect" : "reconnect",
         loggedIn,
         needsLogin: !loggedIn,
+        slots: this.slots.length,
       };
     } catch (e) {
-      return {
-        ok: false,
-        action: "reconnect-failed",
-        error: e instanceof Error ? e.message : String(e),
-      };
+      // CDP répond mais Playwright HS → kill + respawn Chrome puis retry 1×
+      console.warn(
+        "[carto-chat-vps] reconnect failed → force respawn:",
+        e instanceof Error ? e.message : e
+      );
+      spawned = await this.spawnChromeCdp();
+      if (!spawned.ok) {
+        return {
+          ok: false,
+          action: "reconnect-failed",
+          error:
+            (e instanceof Error ? e.message : String(e)) +
+            ` · respawn: ${spawned.error || "?"}`,
+        };
+      }
+      try {
+        await this.reconnectCdp();
+        const loggedIn = await this.isLoggedIn().catch(() => false);
+        return {
+          ok: true,
+          action: "respawn+reconnect",
+          loggedIn,
+          needsLogin: !loggedIn,
+          slots: this.slots.length,
+        };
+      } catch (e2) {
+        return {
+          ok: false,
+          action: "reconnect-failed",
+          error: e2 instanceof Error ? e2.message : String(e2),
+        };
+      }
     }
   }
 
@@ -443,16 +605,21 @@ export class ChatGptDriver {
   async initSlots() {
     const n = Math.max(
       1,
-      Math.min(20, Number(process.env.CARTO_CHAT_MAX_PARALLEL || 15) || 15)
+      Math.min(20, Number(process.env.CARTO_CHAT_MAX_PARALLEL || 5) || 5)
     );
+    if (!this.context) throw new Error("initSlots: pas de context");
     const pages = this.context.pages();
     const chatPages = pages.filter((p) =>
       /chatgpt\.com|chat\.openai\.com/i.test(p.url())
     );
+    // Ferme les onglets ChatGPT en trop (crash mid-batch en laisse 15–20).
+    for (let i = n; i < chatPages.length; i++) {
+      await chatPages[i].close().catch(() => {});
+    }
     this.slots = [];
     for (let i = 0; i < n; i++) {
       let page = chatPages[i] || null;
-      if (!page) {
+      if (!page || page.isClosed?.()) {
         page = await this.context.newPage();
         try {
           await page.goto(CHATGPT_URL, {
@@ -476,6 +643,7 @@ export class ChatGptDriver {
 
   async acquireSlot(endMarker) {
     const deadline = Date.now() + 30 * 60_000;
+    let lastHealAt = 0;
     while (Date.now() < deadline) {
       if (this.isCancelled(endMarker)) {
         this.clearCancelled(endMarker);
@@ -489,6 +657,26 @@ export class ChatGptDriver {
           `[carto-chat-vps] slot ${free.id} acquis marker=${endMarker || "—"}`
         );
         return free;
+      }
+      // Pool vide / Chrome mort mid-batch → heal (pas toutes les 400ms).
+      const now = Date.now();
+      if (now - lastHealAt > 8_000) {
+        lastHealAt = now;
+        const needHeal =
+          !this.slots.length ||
+          (await this.needsHardHeal().catch(() => true));
+        if (needHeal) {
+          console.warn(
+            "[carto-chat-vps] acquireSlot: browser/slots HS → ensureBrowserAlive"
+          );
+          const healed = await this.ensureBrowserAlive({ force: true });
+          if (!healed.ok) {
+            throw new Error(
+              healed.error || "Chrome CDP down — aucun onglet Chat libre"
+            );
+          }
+          continue;
+        }
       }
       await this._sleep(
         process.env.CARTO_CHAT_TEST_FAST === "1" ? 1 : 400
@@ -1636,7 +1824,43 @@ export class ChatGptDriver {
       if (dueDeep) {
         lastDeepAt = elapsed;
         text = await this.readLastAssistantText({ deep: true });
-        const found = hasEndMarker(text, marker);
+        let found = hasEndMarker(text, marker);
+        // Filet cross-onglet : après le chaos multi-slots, la réponse + jeton
+        // peut être sur un autre tab que this.page (ALS) → lab à 0 char alors
+        // que /read-last (scan) voit déjà 18k + marker (LegalPlace).
+        if (!found && requireMarker && elapsed >= 45_000) {
+          const cross = await this.findAnswerWithMarker(marker).catch(() => null);
+          if (cross?.answer && hasEndMarker(cross.answer, marker)) {
+            console.log(
+              `[carto-chat-vps] cross-tab jeton @${Math.round(elapsed / 1000)}s chars=${cross.answer.length} slot=${cross.slotId ?? "?"}`
+            );
+            text = cross.answer;
+            found = true;
+            if (cross.slotId != null) {
+              const other = this.slots.find((s) => s.id === cross.slotId);
+              if (other?.page && other.page !== this.page) {
+                try {
+                  const store = pageAls.getStore();
+                  if (store) store.page = other.page;
+                  this._page = other.page;
+                } catch {
+                  /* ignore */
+                }
+              }
+            }
+            // Si UI idle → capture immédiate (évite hang search sticky)
+            if (!generating && (!searching || elapsed >= 90_000)) {
+              const confirmed = await this.confirmMarkerCapture(marker, text);
+              if (confirmed) return confirmed;
+              if (elapsed >= 120_000) {
+                console.log(
+                  `[carto-chat-vps] capture force cross-tab @${Math.round(elapsed / 1000)}s chars=${text.length}`
+                );
+                return withCorrectEndMarker(text, marker);
+              }
+            }
+          }
+        }
         console.log(
           `[carto-chat-vps] check jeton @${Math.round(elapsed / 1000)}s chars=${text.length} found=${found ? "oui" : "non"} gen=${generating} search=${searching} marker=${marker}`
         );
@@ -1660,7 +1884,9 @@ export class ChatGptDriver {
 
       if (typeof onProgress === "function") {
         try {
-          onProgress(len, {
+          // Ne remonte que le max observé côté caller ; ici on envoie
+          // aussi peakLen pour ne pas reporter un faux 0 intermittent.
+          onProgress(Math.max(len, peakLen, best.length), {
             generating,
             searching,
             elapsed,
@@ -1695,21 +1921,30 @@ export class ChatGptDriver {
       // isNew() bloquait parfois à jamais (réponse déjà complète vs prev) →
       // slot Contabo zombie alors que l’app avait déjà sauvé le mail.
       // Filet : jeton présent + UI idle + texte stable N polls → capture aussi.
+      // Après 90s avec jeton + !generating : ignore « searching » collé (faux positif Stop/UI).
+      const searchBlocking = searching && elapsed < 90_000;
       const markerReady =
         requireMarker &&
         hasEndMarker(text, marker) &&
         !generating &&
-        !searching;
+        !searchBlocking;
       if (markerReady && (isNew(text) || stableHits >= 5 || elapsed > 45_000)) {
         const confirmed = await this.confirmMarkerCapture(marker, text);
         if (confirmed) return confirmed;
         // Ne pas reset stableHits à 0 : sinon on ne sort jamais si isNew reste faux.
         if (stableHits < 5) stableHits = 0;
+        // Searching/gen sticky après jeton : ne pas bloquer indéfiniment.
+        if (elapsed >= 120_000 && hasEndMarker(text, marker) && !generating) {
+          console.log(
+            `[carto-chat-vps] capture force sticky-ui @${Math.round(elapsed / 1000)}s chars=${text.length} search=${searching}`
+          );
+          return withCorrectEndMarker(text, marker);
+        }
         await this._sleep(pollMs);
         continue;
       }
 
-      if (searching) {
+      if (searching && !(requireMarker && hasEndMarker(text, marker) && elapsed >= 90_000)) {
         stableHits = 0;
         lastLen = len;
         if (elapsed > 8_000 && elapsed % 14_000 < 800) {

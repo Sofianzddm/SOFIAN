@@ -4,6 +4,23 @@
 [lab /lab/carto-pipeline2] → CARTO_CHAT_VPS_URL → worker :3847 → Chrome ChatGPT ouvert
 ```
 
+## Auto-heal (crash Chrome / X manquant)
+
+Le worker doit se réparer **seul** si Chrome ou Xvfb tombe mid-batch :
+
+1. **Watchdog** (~30s) — heal même si des jobs sont `running` (plus de deadlock zombies).
+2. **`ensureBrowserAlive`** — Xvfb `:1` si besoin → spawn Chrome CDP → reconnect Playwright → réinit slots.
+3. **Zombies** — jobs `running` sans progrès → cancel + refile (max 2×).
+4. **Cron** `ensure-chrome-cdp.sh` toutes les **2 min** (filet OS si le process Node est HS).
+
+```bash
+# Une fois sur le VPS (cron filet)
+bash /opt/glowup-casting-worker/scripts/carto-chat-vps/install-cron-ensure-cdp.sh
+
+# Déployer driver/worker depuis le Mac
+SYNC_TARGET=carto bash scripts/carto-chat-vps/sync-driver.sh
+```
+
 ## Branchement rapide
 
 ### A. Sur le VPS (une fois)
@@ -11,15 +28,18 @@
 ```bash
 cd /opt/glowup-casting-worker   # ou ton clone du repo
 bash scripts/carto-chat-vps/setup-vps.sh
+bash scripts/carto-chat-vps/install-cron-ensure-cdp.sh
 ```
 
-Puis **Chrome + login** (VNC) :
+Puis **Chrome + login** (VNC) — ou laisse l’auto-spawn (Xvfb) si les cookies `/opt/chatgpt-profile` sont déjà là :
 
 ```bash
-google-chrome \
+# Manu si besoin
+export DISPLAY=:1; unset XAUTHORITY
+chromium-browser \
   --remote-debugging-port=9222 \
   --user-data-dir=/opt/chatgpt-profile \
-  --no-first-run \
+  --no-first-run --disable-dev-shm-usage \
   https://chatgpt.com/
 ```
 
@@ -28,7 +48,7 @@ Laisse Chrome ouvert. Vérif sur le VPS :
 ```bash
 curl -s http://127.0.0.1:3847/health \
   -H "Authorization: Bearer $CARTO_CHAT_VPS_SECRET"
-# → loggedIn: true
+# → loggedIn: true, slots.total > 0
 ```
 
 ### B. Sur ton Mac (dev)

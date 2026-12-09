@@ -807,7 +807,7 @@ Règles EXHAUSTIVES (critique — ne pas sous-extraire):
 ${perimeterRules()}
 ${marketRules}
 - agencies[]: agences nommées; primary:true = mandat influence/RP le plus solide.
-- similarBrands[]: section « Marques similaires qui font de l'influence » — jusqu'à 10 marques avec activité creator/influence (pas d'agences), hors ${opts.company}.
+- similarBrands[]: annexe « Marques similaires » (après le livrable contacts) — jusqu'à 10 marques avec activité creator/influence (pas d'agences), hors ${opts.company}. [] si absente.
   Si la section manque: []. N'invente PAS de marques absentes du texte.
 - poste: rôle réel — PAS "Profil LinkedIn…".
 - note: preuve courte.

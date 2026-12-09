@@ -10,9 +10,14 @@ import {
   isForbiddenCastingRecipient,
   loadCastingRecipientBlocklist,
 } from "@/lib/casting-recipient-guard";
+import type { CrmContactMarket } from "@/lib/crm-contact-market";
 
-/** FR / BE seuls, ou BOTH = même email présent sur les 2 fiches (FR+BE). */
-export type CrmContactMarket = "FR" | "BENELUX" | "BOTH";
+export type { CrmContactMarket } from "@/lib/crm-contact-market";
+export {
+  contactMatchesMarket,
+  normalizeContactMarket,
+  selectContactsForTalentMarket,
+} from "@/lib/crm-contact-market";
 
 export type CrmBrandContact = {
   id: string;
@@ -25,15 +30,6 @@ export type CrmBrandContact = {
   market: CrmContactMarket;
   companyName: string;
 };
-
-/** Talent FR → FR + BOTH ; talent BE → BENELUX + BOTH. */
-export function contactMatchesMarket(
-  market: CrmContactMarket | "FR" | "BENELUX" | null | undefined,
-  want: "FR" | "BENELUX"
-): boolean {
-  if (market === "BOTH") return true;
-  return market === want;
-}
 
 function normalizeEmail(email: string): string {
   return String(email || "").trim().toLowerCase();

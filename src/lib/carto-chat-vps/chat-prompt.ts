@@ -307,24 +307,6 @@ Même tableau.
 ## 5. Priorités Glow Up
 Les **5 à 10 personnes** à contacter en priorité — **mélange obligatoire** : au moins 1–2 internes marque/groupe **et** 1–2 agence si les deux circuits existent, avec justification.
 
-## 6. Marques similaires qui font de l’influence (obligatoire)
-
-Liste **exactement 10** marques **du marché {geo}**, **différentes de {marque}**, **qui font de l’influence** — critère dur, non négociable.
-
-**« Qui font de l’influence » =** la marque mène déjà (ou a mené récemment) des actions creator marketing visibles {en_geo} : campagnes avec influenceurs / creators, ambassadeurs, UGC rémunéré, seedings produits, partenariats TikTok / Instagram / YouTube.  
-**Interdit :** marques sans activité influence / creator marketing, pure retail offline, B2B sans creators, plateformes d’influence, agences.
-
-Pour chaque marque :
-- **Nom** exact
-- **Pourquoi similaire** (1 phrase : secteur / positionnement / audience **et** preuve concrète qu’elle fait de l’influence)
-- **Site web** si connu (sinon « — »)
-
-**Règles :**
-- Marques / annonceurs uniquement — **pas** d’agences, studios créa, plateformes pure-play (ex. Skeepers) ni marketplaces hors marque
-- **Pas** de filiales / sous-marques du même groupe déjà couvert dans cette carto
-- Si tu hésites sur l’activité influence d’une marque → **ne l’inclus pas**, remplace par une autre qui influence clairement
-- Tableau : **# | Marque | Pourquoi similaire (incl. preuve influence) | Site**
-
 ### CHECKLIST FINALE (avant de conclure)
 
 Coche mentalement — si une case manque, **retourne chercher** :
@@ -339,7 +321,6 @@ Coche mentalement — si une case manque, **retourne chercher** :
 - [ ] Équipe agence cartographiée seulement après le mandat
 - [ ] Double passe A+B oubliés (interne d'abord, puis agence)
 - [ ] Audit final d'exhaustivité (section 7) effectué
-- [ ] 10 marques similaires **qui font de l’influence** listées (section 6) — aucune sans activité creator / influence
 
 ### EXIGENCES DE QUALITÉ
 
@@ -354,8 +335,20 @@ Coche mentalement — si une case manque, **retourne chercher** :
 - Si une agence est identifiée **avec mandat actuel**, approfondis son équipe — **sans abandonner l'interne**.
 
 **LIVRABLE FINAL :** une cartographie aussi complète que possible des contacts influence de la marque (interne + groupe + agence) {en_geo}, triés selon leur capacité réelle ou probable à recevoir, sélectionner ou valider des talents pour Glow Up Agency.
-`;
 
+### ANNEXE — Marques similaires (après le livrable contacts uniquement)
+
+Une fois le livrable contacts **terminé**, ajoute une annexe courte — **pas** pendant la recherche des personnes, **pas** au détriment de l’exhaustivité contacts.
+
+Liste **exactement 10** marques **du marché {geo}**, **différentes de {marque}**, **qui font de l’influence**.
+
+**« Qui font de l’influence » =** campagnes creators / ambassadeurs / UGC / seedings / partenariats TikTok·IG·YT visibles {en_geo}.  
+**Interdit :** sans activité influence, pure retail offline, B2B sans creators, plateformes, agences.
+
+Pour chaque marque : **Nom** · **Pourquoi similaire** (secteur + preuve influence) · **Site** (ou « — »).  
+Tableau : **# | Marque | Pourquoi similaire (incl. preuve influence) | Site**  
+Pas de filiales du même groupe déjà couvert.
+`;
 const GEO_BY_MARKET: Record<
   CartoChatMarket,
   { en_geo: string; geo: string; geo_query: string }

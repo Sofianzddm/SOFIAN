@@ -28,6 +28,7 @@ import {
 } from "@/lib/recontact-hold";
 import { brandsLookSame } from "@/lib/brand-match";
 import { isBelgianPays } from "@/lib/pays";
+import { selectContactsForTalentMarket } from "@/lib/crm-contact-market";
 
 /** Miroir de `missionReasonLooksLikeGift` (évite d’importer le module Prisma côté client). */
 function isGiftPipelineMission(reason: string | null | undefined): boolean {
@@ -1337,6 +1338,7 @@ export function ProspectingPipelineClient() {
     const talent =
       String(m.creatorName || m.talentName || "").trim() || "TALENT";
     const brand = brandDisplayName(m) || "MARQUE";
+    const talentBelgian = missionTalentIsBelgian(m);
     // Contacts fiche marque CRM (prioritaires) — fallback contacts mission.
     let crmContacts: Array<{
       firstname?: string;
@@ -1348,7 +1350,8 @@ export function ProspectingPipelineClient() {
       principal?: boolean;
     }> = [];
     try {
-      const includeBe = missionTalentIsBelgian(m) ? "&includeBenelux=1" : "";
+      // Toujours FR+BE pour un talent belge : on filtre ensuite (BE only si dispo).
+      const includeBe = talentBelgian ? "&includeBenelux=1" : "";
       const cres = await fetch(
         `/api/marques/contacts?brand=${encodeURIComponent(
           brand
@@ -1357,47 +1360,46 @@ export function ProspectingPipelineClient() {
       );
       const cdata = await cres.json().catch(() => ({}));
       if (cres.ok && Array.isArray(cdata.contacts)) {
-        const wantBe = missionTalentIsBelgian(m);
-        crmContacts = cdata.contacts
-          .map((c: Record<string, unknown>) => {
-            const marketRaw = String(c.market || "").toUpperCase();
-            const market =
-              marketRaw === "BENELUX" || marketRaw === "BOTH"
-                ? marketRaw
-                : "FR";
-            return {
-              firstname: String(c.firstname || "").trim(),
-              lastname: String(c.lastname || "").trim(),
-              email: String(c.email || "").trim(),
-              role: String(c.role || "").trim(),
-              language: String(c.language || "").trim().toLowerCase(),
-              market,
-              principal: Boolean(c.principal),
-            };
-          })
-          .filter((c: { email: string; market: string }) => {
-            if (!c.email.includes("@")) return false;
-            if (wantBe) {
-              return c.market === "BENELUX" || c.market === "BOTH";
-            }
-            return c.market === "FR" || c.market === "BOTH";
-          });
+        crmContacts = selectContactsForTalentMarket(
+          cdata.contacts
+            .map((c: Record<string, unknown>) => {
+              const marketRaw = String(c.market || "").toUpperCase();
+              const market =
+                marketRaw === "BENELUX" || marketRaw === "BOTH"
+                  ? marketRaw
+                  : "FR";
+              return {
+                firstname: String(c.firstname || "").trim(),
+                lastname: String(c.lastname || "").trim(),
+                email: String(c.email || "").trim(),
+                role: String(c.role || "").trim(),
+                language: String(c.language || "").trim().toLowerCase(),
+                market,
+                principal: Boolean(c.principal),
+              };
+            })
+            .filter((c: { email: string }) => c.email.includes("@")),
+          { talentBelgian }
+        );
       }
     } catch {
       /* non-bloquant */
     }
     if (crmContacts.length === 0) {
       const local = Array.isArray(m.clientContacts) ? m.clientContacts : [];
-      crmContacts = local
-        .map((c) => ({
-          firstname: String(c.firstname || "").trim(),
-          lastname: String(c.lastname || "").trim(),
-          email: String(c.email || "").trim(),
-          role: String(c.role || "").trim(),
-          language: String(c.language || "").trim().toLowerCase(),
-          market: String(c.market || "").trim().toUpperCase() || undefined,
-        }))
-        .filter((c) => c.email.includes("@"));
+      crmContacts = selectContactsForTalentMarket(
+        local
+          .map((c) => ({
+            firstname: String(c.firstname || "").trim(),
+            lastname: String(c.lastname || "").trim(),
+            email: String(c.email || "").trim(),
+            role: String(c.role || "").trim(),
+            language: String(c.language || "").trim().toLowerCase(),
+            market: String(c.market || "").trim().toUpperCase() || undefined,
+          }))
+          .filter((c) => c.email.includes("@")),
+        { talentBelgian }
+      );
     }
     const prompt = buildIndivIntelPrompt({
       talentName: talent,
@@ -1489,29 +1491,29 @@ export function ProspectingPipelineClient() {
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Recherche impossible.");
-      const wantBe = missionTalentIsBelgian(m);
-      const results: SearchedContact[] = (Array.isArray(data.contacts) ? data.contacts : [])
-        .map((c: Record<string, unknown>) => {
-          const marketRaw = String(c.market || "").toUpperCase();
-          const market =
-            marketRaw === "BENELUX" || marketRaw === "BOTH"
-              ? ("BENELUX" as const)
-              : ("FR" as const);
-          return {
-            id: String(c.id || ""),
-            firstname: String(c.firstname || "").trim(),
-            lastname: String(c.lastname || "").trim(),
-            email: String(c.email || "").trim(),
-            role: String(c.role || "").trim(),
-            companyName: String(c.companyName || "").trim(),
-            source: "app" as const,
-            market,
-          };
-        })
-        // Talent belge → BE/BOTH seulement (aligné ready-to-send / envoi).
-        .filter((c: SearchedContact) =>
-          wantBe ? c.market === "BENELUX" : c.market === "FR"
-        );
+      const talentBelgian = missionTalentIsBelgian(m);
+      const results: SearchedContact[] = selectContactsForTalentMarket(
+        (Array.isArray(data.contacts) ? data.contacts : []).map(
+          (c: Record<string, unknown>) => {
+            const marketRaw = String(c.market || "").toUpperCase();
+            const market =
+              marketRaw === "BENELUX" || marketRaw === "BOTH"
+                ? ("BENELUX" as const)
+                : ("FR" as const);
+            return {
+              id: String(c.id || ""),
+              firstname: String(c.firstname || "").trim(),
+              lastname: String(c.lastname || "").trim(),
+              email: String(c.email || "").trim(),
+              role: String(c.role || "").trim(),
+              companyName: String(c.companyName || "").trim(),
+              source: "app" as const,
+              market,
+            };
+          }
+        ),
+        { talentBelgian }
+      );
       setContactSearchByMission((prev) => ({
         ...prev,
         [m.id]: { loading: false, results, searched: true },
@@ -2296,7 +2298,8 @@ export function ProspectingPipelineClient() {
       } · chargement contacts fiche…`
     );
 
-    // Précharge les contacts CRM quand la mission n’en a pas encore.
+    // Précharge CRM : toujours pour talent belge (pour préférer BE si dispo),
+    // sinon seulement si la mission n’a pas encore d’emails.
     const ficheByMissionId = new Map<
       string,
       Array<{
@@ -2314,7 +2317,8 @@ export function ProspectingPipelineClient() {
         const hasEmail = local.some((c) =>
           String(c?.email || "").includes("@")
         );
-        if (hasEmail) return;
+        const talentBelgian = missionTalentIsBelgian(m);
+        if (hasEmail && !talentBelgian) return;
         const fiche = await fetchFicheContactsForMission(m);
         if (fiche.length > 0) ficheByMissionId.set(m.id, fiche);
       })
@@ -2325,34 +2329,44 @@ export function ProspectingPipelineClient() {
     setCastingWizardBrands(
       forTalent.map((m) => {
         const brand = (m.marqueNom || m.targetBrand || "").trim();
+        const talentBelgian = missionTalentIsBelgian(m);
         const local = Array.isArray(m.clientContacts) ? m.clientContacts : [];
-        const localWithEmail = local.filter((c) =>
-          String(c?.email || "").includes("@")
-        );
-        const fiche = ficheByMissionId.get(m.id) || [];
+        const localMapped = local
+          .filter((c) => String(c?.email || "").includes("@"))
+          .map((c) => ({
+            firstname: String(c?.firstname || "").trim(),
+            lastname: String(c?.lastname || "").trim(),
+            email: String(c?.email || "").trim(),
+            role: String(c?.role || "").trim(),
+            language: (c as { language?: string }).language,
+            market:
+              (c as { market?: "FR" | "BENELUX" | "BOTH" }).market ||
+              (String((c as { market?: string }).market || "").toUpperCase() ===
+              "BENELUX"
+                ? ("BENELUX" as const)
+                : ("FR" as const)),
+          }));
+        const ficheMapped = (ficheByMissionId.get(m.id) || []).map((c) => ({
+          firstname: c.firstname,
+          lastname: c.lastname,
+          email: c.email,
+          role: c.role || "",
+          language: c.language,
+          market: c.market || ("FR" as const),
+        }));
+        const localFiltered = selectContactsForTalentMarket(localMapped, {
+          talentBelgian,
+        });
+        const ficheFiltered = selectContactsForTalentMarket(ficheMapped, {
+          talentBelgian,
+        });
+        // Talent belge : CRM BE prioritaire dès qu’il y en a.
         const contacts =
-          localWithEmail.length > 0
-            ? localWithEmail.map((c) => ({
-                firstname: String(c?.firstname || "").trim(),
-                lastname: String(c?.lastname || "").trim(),
-                email: String(c?.email || "").trim(),
-                role: String(c?.role || "").trim(),
-                language: (c as { language?: string }).language,
-                market:
-                  (c as { market?: "FR" | "BENELUX" | "BOTH" }).market ||
-                  (String((c as { market?: string }).market || "").toUpperCase() ===
-                  "BENELUX"
-                    ? ("BENELUX" as const)
-                    : ("FR" as const)),
-              }))
-            : fiche.map((c) => ({
-                firstname: c.firstname,
-                lastname: c.lastname,
-                email: c.email,
-                role: c.role || "",
-                language: c.language,
-                market: c.market || ("FR" as const),
-              }));
+          talentBelgian && ficheFiltered.length > 0
+            ? ficheFiltered
+            : localFiltered.length > 0
+              ? localFiltered
+              : ficheFiltered;
         const emails = contacts
           .map((c) => String(c?.email || "").trim())
           .filter((e) => e.includes("@"));
@@ -2491,9 +2505,9 @@ export function ProspectingPipelineClient() {
         // si l'API gate échoue, on laisse le backend PATCH/schedule bloquer
       }
 
+      const talentBelgian = missionTalentIsBelgian(m);
       const localContacts = Array.isArray(m.clientContacts) ? m.clientContacts : [];
-      // Destinataires fiche CRM marque (ex. Emma Kayser @ Redbull) si la
-      // mission n’a pas encore de clientContacts renseignés.
+      // Destinataires fiche CRM marque — talent belge : BE only si dispo.
       let ficheContacts: Array<{
         id: string;
         firstname: string;
@@ -2502,20 +2516,19 @@ export function ProspectingPipelineClient() {
         role?: string;
         market?: "FR" | "BENELUX";
       }> = [];
-      if (localContacts.length === 0) {
-        try {
-          const brand = brandDisplayName(m) || m.targetBrand || "";
-          const includeBe = missionTalentIsBelgian(m) ? "&includeBenelux=1" : "";
-          const cres = await fetch(
-            `/api/marques/contacts?brand=${encodeURIComponent(
-              brand
-            )}${includeBe}&includeExcluded=1`,
-            { credentials: "include" }
-          );
-          const cdata = await cres.json().catch(() => ({}));
-          if (cres.ok && Array.isArray(cdata.contacts)) {
-            const wantBe = missionTalentIsBelgian(m);
-            ficheContacts = cdata.contacts
+      try {
+        const brand = brandDisplayName(m) || m.targetBrand || "";
+        const includeBe = talentBelgian ? "&includeBenelux=1" : "";
+        const cres = await fetch(
+          `/api/marques/contacts?brand=${encodeURIComponent(
+            brand
+          )}${includeBe}&includeExcluded=1`,
+          { credentials: "include" }
+        );
+        const cdata = await cres.json().catch(() => ({}));
+        if (cres.ok && Array.isArray(cdata.contacts)) {
+          ficheContacts = selectContactsForTalentMarket(
+            cdata.contacts
               .map((c: Record<string, unknown>) => {
                 const marketRaw = String(c.market || "").toUpperCase();
                 const market: "FR" | "BENELUX" =
@@ -2531,36 +2544,36 @@ export function ProspectingPipelineClient() {
                   market,
                 };
               })
-              .filter(
-                (c: {
-                  email: string;
-                  market: "FR" | "BENELUX";
-                }) =>
-                  c.email.includes("@") &&
-                  (wantBe ? c.market === "BENELUX" : c.market === "FR")
-              );
-          }
-        } catch {
-          /* non-bloquant */
+              .filter((c: { email: string }) => c.email.includes("@")),
+            { talentBelgian }
+          );
         }
+      } catch {
+        /* non-bloquant */
       }
+      const localFiltered = selectContactsForTalentMarket(
+        localContacts.map((c, index) => ({
+          id: `${m.id}-${index}`,
+          firstname: String(c?.firstname || "").trim(),
+          lastname: String(c?.lastname || "").trim(),
+          email: String(c?.email || "").trim(),
+          role: String((c as { role?: string })?.role || "").trim(),
+          market: (c as { market?: "FR" | "BENELUX" })?.market,
+        })),
+        { talentBelgian }
+      );
+      // Priorité CRM marché (BE si talent belge + BE dispo), sinon mission filtrée.
       const composerContacts =
-        localContacts.length > 0
-          ? localContacts.map((c, index) => ({
-              id: `${m.id}-${index}`,
-              firstname: String(c?.firstname || "").trim(),
-              lastname: String(c?.lastname || "").trim(),
-              email: String(c?.email || "").trim(),
-              role: String((c as { role?: string })?.role || "").trim(),
-            }))
-          : ficheContacts.map((c) => ({
+        ficheContacts.length > 0
+          ? ficheContacts.map((c) => ({
               id: c.id || `${m.id}-${c.email}`,
               firstname: c.firstname,
               lastname: c.lastname,
               email: c.email,
               role: c.role || "",
               market: c.market,
-            }));
+            }))
+          : localFiltered;
       const snap = m.castingResearchSnapshot;
       setComposerContact({
         company: brandDisplayName(m),

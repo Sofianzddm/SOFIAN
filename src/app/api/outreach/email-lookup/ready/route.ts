@@ -428,9 +428,12 @@ export async function POST(request: NextRequest) {
         resolveMarqueId = be?.linkedMarqueId || null;
       }
       if (resolveMarqueId) {
+        // Enrichissement UI (Prêt / save contact) = validation humaine :
+        // sortir la file Attente même avec 1 seul email (comme « Contacts prêts »).
         const resolved = await resolveAwaitingEnrichissementForMarque({
           marqueId: resolveMarqueId,
           actorId: session.user.id,
+          force: true,
         });
         if (resolved.resolvedCount > 0) {
           awaitingNote = ` · ${resolved.resolvedCount} demande(s) casting débloquée(s) (${resolved.sourceLabel}).`;

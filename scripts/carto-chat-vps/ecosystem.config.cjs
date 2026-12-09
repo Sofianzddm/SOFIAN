@@ -34,9 +34,9 @@ module.exports = {
         // Défaut High / Élevé pour cartographie. Outreach = Instant (worker force).
         CARTO_CHAT_EFFORT_LEVEL: fileEnv.CARTO_CHAT_EFFORT_LEVEL || "3",
         OUTREACH_CHAT_EFFORT_LEVEL: fileEnv.OUTREACH_CHAT_EFFORT_LEVEL || "1",
-        // Jusqu'à 15 cartos Chat en parallèle (1 onglet = 1 marque, cap driver 20)
-        CARTO_CHAT_MAX_PARALLEL: fileEnv.CARTO_CHAT_MAX_PARALLEL || "15",
-        CARTO_CHAT_CARTO_MAX_SLOTS: fileEnv.CARTO_CHAT_CARTO_MAX_SLOTS || "15",
+        // Stable Contabo post-migration : 5 onglets max (au-delà Chrome tombe).
+        CARTO_CHAT_MAX_PARALLEL: fileEnv.CARTO_CHAT_MAX_PARALLEL || "5",
+        CARTO_CHAT_CARTO_MAX_SLOTS: fileEnv.CARTO_CHAT_CARTO_MAX_SLOTS || "5",
       },
     },
   ],

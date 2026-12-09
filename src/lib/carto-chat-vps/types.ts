@@ -23,7 +23,7 @@ export type CartoChatVpsPreviewResult = {
     note: string | null;
     primary?: boolean;
   }>;
-  /** Marques lookalike à prospecter (section 6 du livrable Chat). */
+  /** Marques lookalike (annexe Chat) — affichées en fin de pipeline, pas à l’étape 1. */
   similarBrands: CartoSimilarBrand[];
   meta: {
     model: string | null;

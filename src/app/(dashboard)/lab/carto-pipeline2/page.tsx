@@ -1189,6 +1189,56 @@ export default function CartoAiPipelineChatLabPage() {
             </div>
           </div>
         )}
+
+        {!beStillTodo && (preview?.similarBrands?.length ?? 0) > 0 ? (
+          <div className="overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50/40">
+            <div className="border-b border-emerald-200 bg-emerald-50 px-4 py-2.5">
+              <p className="text-sm font-semibold text-emerald-950">
+                Suite · marques similaires à prospecter
+              </p>
+              <p className="text-xs text-emerald-900/80">
+                Après la carto de <strong>{preview?.company}</strong> — lance la
+                suivante en un clic.
+              </p>
+            </div>
+            <ul className="divide-y divide-emerald-100 bg-white">
+              {preview!.similarBrands.map((b) => (
+                <li
+                  key={b.name}
+                  className="flex flex-wrap items-center gap-2 px-4 py-2.5 text-sm"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-gray-900">{b.name}</p>
+                    <p className="mt-0.5 text-xs text-gray-500">
+                      {b.reason || "—"}
+                      {b.website ? (
+                        <>
+                          {" · "}
+                          <a
+                            href={b.website}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-blue-600 hover:underline"
+                          >
+                            site
+                          </a>
+                        </>
+                      ) : null}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => launchSimilarBrand(b.name, b.website)}
+                    className="shrink-0 rounded-md bg-gray-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                  >
+                    Lancer la carto
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -1644,57 +1694,6 @@ export default function CartoAiPipelineChatLabPage() {
               </div>
             );
           })}
-
-          {(preview.similarBrands?.length ?? 0) > 0 ? (
-            <div className="overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50/40">
-              <div className="border-b border-emerald-200 bg-emerald-50 px-4 py-2.5">
-                <p className="text-sm font-semibold text-emerald-950">
-                  Marques similaires à prospecter
-                </p>
-                <p className="text-xs text-emerald-900/80">
-                  Suggestions Chat après l’analyse de{" "}
-                  <strong>{preview.company}</strong> — lance une carto en un
-                  clic.
-                </p>
-              </div>
-              <ul className="divide-y divide-emerald-100 bg-white">
-                {preview.similarBrands.map((b) => (
-                  <li
-                    key={b.name}
-                    className="flex flex-wrap items-center gap-2 px-4 py-2.5 text-sm"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="font-medium text-gray-900">{b.name}</p>
-                      <p className="mt-0.5 text-xs text-gray-500">
-                        {b.reason || "—"}
-                        {b.website ? (
-                          <>
-                            {" · "}
-                            <a
-                              href={b.website}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-blue-600 hover:underline"
-                            >
-                              site
-                            </a>
-                          </>
-                        ) : null}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={() => launchSimilarBrand(b.name, b.website)}
-                      className="shrink-0 rounded-md bg-gray-900 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-                    >
-                      Lancer la carto
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
 
           <div className="space-y-4 rounded-xl border border-gray-200 bg-white p-4">
             <div className="space-y-3 border-b border-gray-100 pb-4">

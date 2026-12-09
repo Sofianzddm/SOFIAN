@@ -25,13 +25,13 @@ const queue = [];
 const running = new Set();
 
 /**
- * Carto : max N jobs simultanés (défaut 15).
+ * Carto : max N jobs simultanés (défaut 5 — stable Contabo).
  * Wizard outreach : max 1 à la fois (qualité + anti-contamination session Chat).
  * À la pompe, la carto passe avant le wizard.
  */
 const CARTO_MAX_SLOTS = Math.max(
   1,
-  Math.min(20, Number(process.env.CARTO_CHAT_CARTO_MAX_SLOTS || 15) || 15)
+  Math.min(20, Number(process.env.CARTO_CHAT_CARTO_MAX_SLOTS || 5) || 5)
 );
 const OUTREACH_MAX_SLOTS = Math.max(
   1,
@@ -267,20 +267,113 @@ function pumpQueue() {
   }
 }
 
+/**
+ * Après crash Chrome mid-batch : jobs « running » sans progrès restent collés
+ * (slot mort / pool vidé). Cancel l’ask en cours + refile (max 2 auto-relances).
+ */
+function requeueZombieJobs(reason = "heal") {
+  const now = Date.now();
+  let n = 0;
+  for (const [marker, job] of jobs) {
+    if (!job || job.state !== "running") continue;
+    const ageMs = now - (Number(job.startedAt) || now);
+    const chars = Number(job.answerChars) || 0;
+    // Déjà en train d’écrire → ne pas casser une génération vivante.
+    if (chars >= 800 && ageMs < 20 * 60_000) continue;
+    // Trop récent (<45s) : laisse le retry ask() gérer.
+    if (ageMs < 45_000) continue;
+
+    const healCount = Number(job.healRequeues) || 0;
+    if (healCount >= 2) {
+      console.warn(
+        `[carto-chat-vps] zombie abandonné (trop de relances) marker=${marker} hint=${job.companyHint || "—"}`
+      );
+      const markersToCancel = new Set([marker]);
+      if (Array.isArray(job.steps)) {
+        for (const s of job.steps) {
+          const sm = String(s?.endMarker || "").trim();
+          if (sm) markersToCancel.add(sm);
+        }
+      }
+      for (const m of markersToCancel) {
+        void driver.cancelMarker(m);
+        const slot = driver.findSlotByMarker?.(m);
+        if (slot?.busy) driver.releaseSlot(slot);
+      }
+      job.state = "error";
+      job.finishedAt = now;
+      job.error = "Chrome crash — trop de relances auto (relance manuelle)";
+      running.delete(marker);
+      continue;
+    }
+
+    console.warn(
+      `[carto-chat-vps] zombie→requeue reason=${reason} marker=${marker} hint=${job.companyHint || "—"} age=${Math.round(ageMs / 1000)}s chars=${chars} heal#=${healCount + 1}`
+    );
+
+    const markersToCancel = new Set([marker]);
+    if (Array.isArray(job.steps)) {
+      for (const s of job.steps) {
+        const sm = String(s?.endMarker || "").trim();
+        if (sm) markersToCancel.add(sm);
+      }
+    }
+    for (const m of markersToCancel) {
+      void driver.cancelMarker(m);
+      const slot = driver.findSlotByMarker?.(m);
+      if (slot?.busy) driver.releaseSlot(slot);
+    }
+
+    // Invalide la génération ask() en vol (son finally ne touche plus running).
+    job.runGeneration = (Number(job.runGeneration) || 0) + 1;
+    job.healRequeues = healCount + 1;
+    job.state = "queued";
+    job.error = null;
+    job.finishedAt = 0;
+    job.answerChars = 0;
+    job.slotId = null;
+    job.startedAt = now;
+    job.requeuedAt = now;
+    job.requeueReason = reason;
+    running.delete(marker);
+    if (!queue.includes(marker)) queue.push(marker);
+    n += 1;
+  }
+  if (n) {
+    console.warn(`[carto-chat-vps] ${n} zombie(s) requeued (${reason})`);
+    pumpQueue();
+  }
+  return n;
+}
+
 function startJobOnSlot(job) {
   const endMarker = job.endMarker;
+  const generation = (job.runGeneration = (Number(job.runGeneration) || 0) + 1);
+  // Heal cancel avait marqué les jetons — sinon le nouvel ask sort tout de suite en « Annulé ».
+  driver.clearCancelled?.(endMarker);
+  if (Array.isArray(job.steps)) {
+    for (const s of job.steps) {
+      const sm = String(s?.endMarker || "").trim();
+      if (sm) driver.clearCancelled?.(sm);
+    }
+  }
   running.add(endMarker);
   job.state = "running";
-  job.startedAt = job.startedAt || Date.now();
+  job.startedAt = Date.now();
+  job.requeueReason = null;
   console.log(
-    `[carto-chat-vps] start kind=${job.kind || "carto"} marker=${endMarker} hint=${job.companyHint || "—"} queueLeft=${queue.length} cartoRunning=${countRunningByKind("carto")}/${CARTO_MAX_SLOTS}`
+    `[carto-chat-vps] start kind=${job.kind || "carto"} marker=${endMarker} hint=${job.companyHint || "—"} gen=${generation} queueLeft=${queue.length} cartoRunning=${countRunningByKind("carto")}/${CARTO_MAX_SLOTS}`
   );
 
   setImmediate(() => {
     const onProgress = (chars, meta) => {
       const j = jobs.get(endMarker);
       if (j && j.state === "running") {
-        j.answerChars = Number(chars) || 0;
+        // Monotone : une lecture flaky (0 / sidebar) ne doit jamais
+        // écraser un progrès réel — sinon le lab reste à « 0 char »
+        // alors que ChatGPT a déjà écrit (cas LegalPlace).
+        const n = Number(chars) || 0;
+        j.answerChars = Math.max(Number(j.answerChars) || 0, n);
         if (meta?.step && meta?.total) {
           j.promptPreview = `Tour ${meta.step}/${meta.total} · ${j.companyHint || ""}`.slice(
             0,
@@ -338,14 +431,25 @@ function startJobOnSlot(job) {
     run
       .then((result) => {
         const cur = jobs.get(endMarker);
-        // Cancel forcé pendant un hang CDP : ne pas écraser « Annulé ».
+        // Génération invalidée (heal requeue) ou cancel forcé.
+        if (!cur || cur.runGeneration !== generation) {
+          console.warn(
+            `[carto-chat-vps] ignore finalize gen périmée marker=${endMarker} gen=${generation} cur=${cur?.runGeneration}`
+          );
+          return;
+        }
         if (
-          cur &&
           cur.state === "error" &&
           /Annulé/i.test(String(cur.error || ""))
         ) {
           console.warn(
             `[carto-chat-vps] ignore finalize après cancel marker=${endMarker}`
+          );
+          return;
+        }
+        if (cur.state === "queued") {
+          console.warn(
+            `[carto-chat-vps] ignore finalize — déjà requeued marker=${endMarker}`
           );
           return;
         }
@@ -362,6 +466,7 @@ function startJobOnSlot(job) {
           ...finalized,
           prompt: job.prompt,
           kind: job.kind,
+          runGeneration: generation,
           answers: result.answers || undefined,
           pipelineStep: Array.isArray(job.steps) ? job.steps.length : undefined,
           pipelineTotal: Array.isArray(job.steps) ? job.steps.length : undefined,
@@ -372,14 +477,17 @@ function startJobOnSlot(job) {
       })
       .catch((e) => {
         const cur = jobs.get(endMarker);
+        if (!cur || cur.runGeneration !== generation) return;
         if (
-          cur &&
           cur.state === "error" &&
           /Annulé/i.test(String(cur.error || ""))
         ) {
           return;
         }
+        if (cur.state === "queued") return;
         const msg = e instanceof Error ? e.message : "Erreur ask";
+        // Cancel suite heal → ne pas écraser le requeue.
+        if (/Annulé/i.test(msg) && cur.requeueReason) return;
         jobs.set(endMarker, {
           ...job,
           state: "error",
@@ -389,12 +497,17 @@ function startJobOnSlot(job) {
           markerInjected: false,
           markerSource: "",
           kind: job.kind,
+          runGeneration: generation,
         });
         console.error("[carto-chat-vps] /ask-async error:", e);
       })
       .finally(() => {
-        running.delete(endMarker);
-        pumpQueue();
+        const cur = jobs.get(endMarker);
+        // Ne libère running que si c’est encore NOTRE génération.
+        if (cur && cur.runGeneration === generation) {
+          running.delete(endMarker);
+          pumpQueue();
+        }
       });
   });
 }
@@ -548,15 +661,16 @@ const server = http.createServer(async (req, res) => {
       ]);
 
     let autoHeal = null;
-    const alive = await withTimeout(
-      driver.isBrowserAlive().catch(() => false),
+    const needHeal = await withTimeout(
+      driver.needsHardHeal().catch(() => true),
       3_000,
-      "isBrowserAlive"
-    ).catch(() => false);
-    if (!alive) {
+      "needsHardHeal"
+    ).catch(() => true);
+    if (needHeal) {
+      // Xvfb + spawn Chrome peut prendre ~20–30s — ne pas couper à 12s.
       autoHeal = await withTimeout(
         driver.ensureBrowserAlive({ force: true }),
-        12_000,
+        35_000,
         "ensureBrowserAlive"
       ).catch((e) => ({
         ok: false,
@@ -564,8 +678,11 @@ const server = http.createServer(async (req, res) => {
         error: e instanceof Error ? e.message : String(e),
       }));
       console.warn(
-        `[carto-chat-vps] /health auto-heal → ${autoHeal?.action || "?"} ok=${autoHeal?.ok} loggedIn=${autoHeal?.loggedIn} err=${autoHeal?.error || ""}`
+        `[carto-chat-vps] /health auto-heal → ${autoHeal?.action || "?"} ok=${autoHeal?.ok} loggedIn=${autoHeal?.loggedIn} slots=${autoHeal?.slots ?? "?"} err=${autoHeal?.error || ""}`
       );
+      if (autoHeal?.ok) {
+        requeueZombieJobs("health-heal");
+      }
     }
     const primary = primaryJob();
     const st = await withTimeout(
@@ -576,6 +693,27 @@ const server = http.createServer(async (req, res) => {
       ok: false,
       error: e instanceof Error ? e.message : String(e),
     }));
+
+    // Status dit encore evaluate-failed / 0 slots → heal async (ne bloque pas la réponse).
+    const blockedReason = String(st?.blocked?.reason || "");
+    const slotsTotal = Number(st?.slots?.total || driver.slotsInfo()?.total || 0);
+    if (
+      !autoHeal?.ok &&
+      (blockedReason === "evaluate-failed" || slotsTotal === 0)
+    ) {
+      console.warn(
+        `[carto-chat-vps] /health → heal background (blocked=${blockedReason || "—"} slots=${slotsTotal})`
+      );
+      void driver
+        .ensureBrowserAlive({ force: true })
+        .then((r) => {
+          console.warn(
+            `[carto-chat-vps] /health bg-heal → ${r?.action} ok=${r?.ok} slots=${r?.slots ?? "?"}`
+          );
+          if (r?.ok) requeueZombieJobs("health-bg-heal");
+        })
+        .catch(() => {});
+    }
 
     const jobsList = [...jobs.values()]
       .map(publicJob)
@@ -988,57 +1126,101 @@ const server = http.createServer(async (req, res) => {
   send(res, 404, { error: "not found" });
 });
 
+async function bootBrowser() {
+  try {
+    await driver.start();
+    console.warn(
+      `[carto-chat-vps] boot OK slots=${driver.slotsInfo().total} loggedIn=${await driver.isLoggedIn().catch(() => false)}`
+    );
+    return;
+  } catch (e) {
+    console.error(
+      "[carto-chat-vps] start initial failed — tente auto-heal CDP:",
+      e instanceof Error ? e.message : e
+    );
+  }
+  const heal = await driver.ensureBrowserAlive({ force: true }).catch((e) => ({
+    ok: false,
+    action: "ensure-failed",
+    error: e instanceof Error ? e.message : String(e),
+  }));
+  if (heal?.ok) {
+    console.warn(
+      `[carto-chat-vps] auto-heal boot OK action=${heal.action} loggedIn=${heal.loggedIn} slots=${heal.slots ?? driver.slotsInfo().total}`
+    );
+    return;
+  }
+  // Ne JAMAIS exit(1) ici : /health doit rester joignable pour trigger un heal plus tard.
+  console.error(
+    `[carto-chat-vps] boot browser KO — API up quand même. err=${heal?.error || "?"} · watchdog/cron reprendront`
+  );
+}
+
 async function main() {
   if (!SECRET) {
     console.warn(
       "[carto-chat-vps] WARNING: CARTO_CHAT_VPS_SECRET vide — ok en local tunnel only"
     );
   }
-  try {
-    await driver.start();
-  } catch (e) {
-    console.error(
-      "[carto-chat-vps] start initial failed — tente auto-heal CDP:",
-      e instanceof Error ? e.message : e
-    );
-    const heal = await driver.ensureBrowserAlive({ force: true });
-    if (!heal.ok) throw e;
-    console.warn(
-      `[carto-chat-vps] auto-heal boot OK action=${heal.action} loggedIn=${heal.loggedIn}`
-    );
-  }
-  server.listen(PORT, BIND, () => {
-    console.log(`[carto-chat-vps] listening http://${BIND}:${PORT}`);
-    console.log(
-      `[carto-chat-vps] parallel slots=${driver.slotsInfo().total} · cartoMax=${CARTO_MAX_SLOTS} · outreachMax=${OUTREACH_MAX_SLOTS} (priorité carto)`
-    );
-    console.log(`[carto-chat-vps] health → GET /health`);
-    console.log(`[carto-chat-vps] ask    → POST /ask-async { prompt, endMarker, kind? }`);
-    console.log(`[carto-chat-vps] ensure → POST /ensure-cdp`);
-  });
 
-  // Watchdog : toutes les 45s (idle seulement) —
-  // 1) Chrome/CDP mort → spawn+reconnect
-  // 2) CDP up mais composer disparu → recoverComposer (évite « Champ prompt introuvable »)
+  // Écoute d’abord : sinon pm2 « online » + curl :3847 refuse pendant 10–60s
+  // (ou forever si Chrome/Xvfb est down) → lab croit le VPS mort.
+  await new Promise((resolve, reject) => {
+    server.listen(PORT, BIND, (err) => (err ? reject(err) : resolve()));
+  });
+  console.log(`[carto-chat-vps] listening http://${BIND}:${PORT}`);
+  console.log(
+    `[carto-chat-vps] parallel target=${CARTO_MAX_SLOTS} · outreachMax=${OUTREACH_MAX_SLOTS} (priorité carto)`
+  );
+  console.log(`[carto-chat-vps] health → GET /health`);
+  console.log(`[carto-chat-vps] ask    → POST /ask-async { prompt, endMarker, kind? }`);
+  console.log(`[carto-chat-vps] ensure → POST /ensure-cdp`);
+
+  await bootBrowser();
+  console.log(
+    `[carto-chat-vps] slots now=${driver.slotsInfo().total}`
+  );
+
+  // Watchdog : toutes les 30s —
+  // AVANT : skip si runningCount>0 → deadlock quand Chrome meurt mid-batch
+  // (jobs « running » zombies + 0 slots + jamais de heal).
+  // MAINTENANT : heal même sous charge si needsHardHeal().
   const watchMs = Math.max(
     15_000,
-    Number(process.env.CARTO_CHAT_WATCHDOG_MS || 45_000) || 45_000
+    Number(process.env.CARTO_CHAT_WATCHDOG_MS || 30_000) || 30_000
   );
   let watchdogBusy = false;
   setInterval(() => {
-    if (driver.runningCount > 0 || watchdogBusy) return;
+    if (watchdogBusy) return;
     watchdogBusy = true;
     (async () => {
-      const alive = await driver.isBrowserAlive().catch(() => false);
-      if (!alive) {
-        console.warn("[carto-chat-vps] watchdog: browser mort → ensureBrowserAlive");
+      const needHeal = await driver.needsHardHeal().catch(() => true);
+      if (needHeal) {
+        console.warn(
+          "[carto-chat-vps] watchdog: hard-heal (slots/browser HS, même si jobs running)"
+        );
         const r = await driver.ensureBrowserAlive({ force: true });
         console.warn(
-          `[carto-chat-vps] watchdog: ${r.action} ok=${r.ok} loggedIn=${r.loggedIn || false}`
+          `[carto-chat-vps] watchdog: ${r.action} ok=${r.ok} loggedIn=${r.loggedIn || false} slots=${r.slots ?? driver.slotsInfo().total}`
         );
+        if (r.ok) {
+          requeueZombieJobs("watchdog-heal");
+          await driver.recoverComposer({ timeoutMs: 12_000 }).catch(() => {});
+        }
         return;
       }
-      // Remplace les onglets déjà fermés même si le browser vit encore.
+
+      // Idle soft-heal seulement (ne pas spammer recoverComposer pendant un batch sain).
+      if (driver.runningCount > 0 || running.size > 0) {
+        // Remplace juste les onglets libres déjà fermés.
+        for (const s of driver.slots || []) {
+          if (s && !s.busy && !driver.isPageUsable(s.page)) {
+            await driver.ensureSlotPage(s).catch(() => {});
+          }
+        }
+        return;
+      }
+
       for (const s of driver.slots || []) {
         if (s && !s.busy && !driver.isPageUsable(s.page)) {
           await driver.ensureSlotPage(s).catch(() => {});

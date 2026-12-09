@@ -37,7 +37,9 @@ rsync -avz \
   "$ROOT/scripts/carto-chat-vps/ensure-chrome-cdp.sh" \
   "$ROOT/scripts/carto-chat-vps/install-cron-ensure-cdp.sh" \
   "$ROOT/scripts/carto-chat-vps/safe-restart-carto-chat.sh" \
+  "$ROOT/scripts/carto-chat-vps/recover-now.sh" \
   "$HOST:$REMOTE/"
+ssh -o ControlPath="$CTRL" "$HOST" "chmod +x $REMOTE/recover-now.sh $REMOTE/ensure-chrome-cdp.sh $REMOTE/install-cron-ensure-cdp.sh"
 
 ssh -o ControlPath="$CTRL" "$HOST" \
   "cd $REMOTE && pm2 startOrReload ecosystem.config.cjs --update-env && sleep 2 && curl -s http://127.0.0.1:3847/health; echo; pm2 logs carto-chat-vps --lines 12 --nostream"
