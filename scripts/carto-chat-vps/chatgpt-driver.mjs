@@ -323,11 +323,12 @@ export class ChatGptDriver {
   resolveChromeProfileDir() {
     const fromEnv = process.env.CARTO_CHAT_PROFILE_DIR?.trim();
     if (fromEnv) return fromEnv;
-    // Profil login Contabo (VNC / recover) — priorité au path ops.
-    if (fs.existsSync("/opt/chatgpt-profile")) return "/opt/chatgpt-profile";
-    const snap = "/root/snap/chromium/common/chatgpt-profile";
-    if (fs.existsSync(snap)) return snap;
-    return "/opt/chatgpt-profile";
+    // Contabo snap : profil login réel = chromium (pas /opt vide).
+    const chromium = "/root/snap/chromium/common/chromium";
+    if (fs.existsSync(path.join(chromium, "Default"))) return chromium;
+    const alt = "/root/snap/chromium/common/chatgpt-profile";
+    if (fs.existsSync(path.join(alt, "Default"))) return alt;
+    return chromium;
   }
 
   /**

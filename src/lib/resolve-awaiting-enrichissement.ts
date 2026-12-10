@@ -1190,6 +1190,73 @@ export async function autoEnsureOpenGiftDemandesNeedingEnrichissement(
   }
 }
 
+/**
+ * Pose `awaitingContactsCompletion` sur toutes les missions ouvertes du talent
+ * dont la fiche a encore &lt; 2 emails utilisables (marché talent).
+ * Utilisé par carto-pipeline2 « Noter tout à enrichir » + file enrichissement.
+ */
+export async function markAwaitingEnrichissementForTalent(
+  talentId: string
+): Promise<{ marked: number; scanned: number; talentName: string | null }> {
+  const tid = String(talentId || "").trim();
+  if (!tid) return { marked: 0, scanned: 0, talentName: null };
+
+  const talent = await prisma.talent.findUnique({
+    where: { id: tid },
+    select: { id: true, prenom: true, nom: true, pays: true },
+  });
+  if (!talent) return { marked: 0, scanned: 0, talentName: null };
+
+  const talentName = `${talent.prenom || ""} ${talent.nom || ""}`.trim() || null;
+
+  const openMissions = await prisma.contactMission.findMany({
+    where: {
+      talentId: tid,
+      status: { not: "CANCELLED" },
+      awaitingContactsCompletion: false,
+      OR: [
+        { campaignId: null },
+        { campaign: { status: { not: "CLOSED" } } },
+      ],
+    },
+    select: {
+      id: true,
+      marqueId: true,
+      enrichissementWaivedAt: true,
+    },
+    orderBy: { updatedAt: "desc" },
+    take: 3000,
+  });
+  if (openMissions.length === 0) {
+    return { marked: 0, scanned: 0, talentName };
+  }
+
+  const marqueIds = Array.from(
+    new Set(
+      openMissions
+        .map((m) => m.marqueId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+  const counts = await countEmailableByMarketForMarques(marqueIds);
+
+  const toMark = openMissions
+    .filter((m) => {
+      if (!m.marqueId) return true; // pas de fiche → à cartographier / enrichir
+      const n = emailableCountForTalentMarket(
+        counts.get(m.marqueId) || { fr: 0, be: 0 },
+        talent.pays
+      );
+      if (!needsEnrichissementContacts(n)) return false;
+      if (m.enrichissementWaivedAt && n >= 1) return false;
+      return true;
+    })
+    .map((m) => m.id);
+
+  const marked = await autoMarkAwaitingContactsBatch(toMark);
+  return { marked, scanned: openMissions.length, talentName };
+}
+
 /** Batch : pose le flag pour une liste de missions déjà classées « à enrichir ». */
 export async function autoMarkAwaitingContactsBatch(
   missionIds: string[]

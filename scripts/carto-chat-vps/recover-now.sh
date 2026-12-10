@@ -7,7 +7,8 @@ cd "$DIR"
 
 SECRET="$(grep -E '^CARTO_CHAT_VPS_SECRET=' .env 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"' || true)"
 DISPLAY_NUM="${CARTO_CHAT_DISPLAY:-:1}"
-PROFILE="${CARTO_CHAT_PROFILE_DIR:-/opt/chatgpt-profile}"
+# Profil login réel Contabo (snap) — /opt/chatgpt-profile est vide et illisible par snap.
+PROFILE="${CARTO_CHAT_PROFILE_DIR:-/root/snap/chromium/common/chromium}"
 BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium || true)"
 BIN="${BIN:-chromium-browser}"
 

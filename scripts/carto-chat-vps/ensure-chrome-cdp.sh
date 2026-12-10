@@ -5,7 +5,8 @@
 set -euo pipefail
 
 DISPLAY_NUM="${CARTO_CHAT_DISPLAY:-:1}"
-PROFILE="${CARTO_CHAT_PROFILE_DIR:-/opt/chatgpt-profile}"
+# Profil login Contabo (snap) — ne pas utiliser /opt/chatgpt-profile (vide).
+PROFILE="${CARTO_CHAT_PROFILE_DIR:-/root/snap/chromium/common/chromium}"
 BIN="${CARTO_CHAT_CHROME_BIN:-}"
 CDP_URL="${CARTO_CHAT_CDP_URL:-http://127.0.0.1:9222}"
 DISP_N="${DISPLAY_NUM#:}"

@@ -16,7 +16,7 @@ chmod +x "$SCRIPT"
 
 # Cron root : toutes les 2 min (Xvfb + Chrome CDP).
 # Plus serré qu’avant (*/5) : après migration Contabo le display tombe souvent.
-CRON_LINE="*/2 * * * * CARTO_CHAT_DISPLAY=\${CARTO_CHAT_DISPLAY:-:1} CARTO_CHAT_PROFILE_DIR=\${CARTO_CHAT_PROFILE_DIR:-/opt/chatgpt-profile} /bin/bash '$SCRIPT' >>'$LOG' 2>&1"
+CRON_LINE="*/2 * * * * CARTO_CHAT_DISPLAY=\${CARTO_CHAT_DISPLAY:-:1} CARTO_CHAT_PROFILE_DIR=\${CARTO_CHAT_PROFILE_DIR:-/root/snap/chromium/common/chromium} /bin/bash '$SCRIPT' >>'$LOG' 2>&1"
 TMP="$(mktemp)"
 crontab -l 2>/dev/null | grep -v 'ensure-chrome-cdp.sh' >"$TMP" || true
 echo "$CRON_LINE" >>"$TMP"

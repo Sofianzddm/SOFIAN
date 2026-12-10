@@ -5,6 +5,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 export type CartoAwaitingSourceKind = "pipeline" | "projet" | "gift";
 type SourceFilter = "all" | CartoAwaitingSourceKind;
 
+type AwaitingContext = {
+  missionId?: string;
+  kind?: CartoAwaitingSourceKind;
+  label?: string;
+  talentName?: string;
+  creatorName?: string;
+  marketNeeded?: "FR" | "BE";
+};
+
 export type CartoAwaitingLaunchItem = {
   key: string;
   brandName: string;
@@ -15,6 +24,7 @@ export type CartoAwaitingLaunchItem = {
   emailableCount?: number;
   emailableFr?: number;
   emailableBe?: number;
+  contexts?: AwaitingContext[];
 };
 
 export type CartoAwaitingLaunchTarget = {
@@ -22,6 +32,12 @@ export type CartoAwaitingLaunchTarget = {
   company: string;
   market: "FR" | "BENELUX" | "BOTH";
   marqueId: string | null;
+};
+
+type TalentOption = {
+  id: string;
+  prenom: string | null;
+  nom: string | null;
 };
 
 const SOURCE_FILTERS: Array<{
@@ -65,6 +81,23 @@ function itemSources(item: CartoAwaitingLaunchItem): CartoAwaitingSourceKind[] {
   return out;
 }
 
+function contextTalentName(ctx: AwaitingContext): string {
+  return String(ctx.talentName || ctx.creatorName || "").trim();
+}
+
+function itemTalentNames(item: CartoAwaitingLaunchItem): string[] {
+  const names = new Set<string>();
+  for (const ctx of Array.isArray(item.contexts) ? item.contexts : []) {
+    const name = contextTalentName(ctx);
+    if (name) names.add(name);
+  }
+  return Array.from(names);
+}
+
+function talentDisplayName(t: TalentOption): string {
+  return `${t.prenom || ""} ${t.nom || ""}`.trim() || t.id;
+}
+
 type Props = {
   launchingKey?: string | null;
   disabled?: boolean;
@@ -80,6 +113,10 @@ export function CartoAwaitingLaunchPanel({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
+  const [talents, setTalents] = useState<TalentOption[]>([]);
+  const [selectedTalentId, setSelectedTalentId] = useState("");
+  const [marking, setMarking] = useState(false);
+  const [markMessage, setMarkMessage] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -102,9 +139,45 @@ export function CartoAwaitingLaunchPanel({
     }
   }, []);
 
+  const loadTalents = useCallback(async () => {
+    try {
+      const res = await fetch("/api/talents");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return;
+      const list = Array.isArray(data)
+        ? data
+        : Array.isArray(data.talents)
+          ? data.talents
+          : [];
+      setTalents(
+        list
+          .map((t: { id?: string; prenom?: string | null; nom?: string | null }) => ({
+            id: String(t.id || ""),
+            prenom: t.prenom ?? null,
+            nom: t.nom ?? null,
+          }))
+          .filter((t: TalentOption) => t.id)
+          .sort((a: TalentOption, b: TalentOption) =>
+            talentDisplayName(a).localeCompare(talentDisplayName(b), "fr")
+          )
+      );
+    } catch {
+      /* ignore — sélecteur optionnel */
+    }
+  }, []);
+
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadTalents();
+  }, [load, loadTalents]);
+
+  const selectedTalent = useMemo(
+    () => talents.find((t) => t.id === selectedTalentId) || null,
+    [talents, selectedTalentId]
+  );
+  const selectedTalentName = selectedTalent
+    ? talentDisplayName(selectedTalent)
+    : "";
 
   const sourceCounts = useMemo(() => {
     const counts: Record<CartoAwaitingSourceKind, number> = {
@@ -122,9 +195,46 @@ export function CartoAwaitingLaunchPanel({
   }, [items]);
 
   const filteredItems = useMemo(() => {
-    if (sourceFilter === "all") return items;
-    return items.filter((item) => itemSources(item).includes(sourceFilter));
-  }, [items, sourceFilter]);
+    let list = items;
+    if (sourceFilter !== "all") {
+      list = list.filter((item) => itemSources(item).includes(sourceFilter));
+    }
+    if (selectedTalentName) {
+      list = list.filter((item) =>
+        itemTalentNames(item).some(
+          (name) => name.toLowerCase() === selectedTalentName.toLowerCase()
+        )
+      );
+    }
+    return list;
+  }, [items, sourceFilter, selectedTalentName]);
+
+  const markForTalent = useCallback(async () => {
+    if (!selectedTalentId || marking) return;
+    setMarking(true);
+    setMarkMessage(null);
+    setError(null);
+    try {
+      const res = await fetch(
+        "/api/enrichissement/awaiting-marques/mark-for-talent",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ talentId: selectedTalentId }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Impossible de noter les missions");
+      }
+      setMarkMessage(String(data.message || "OK"));
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erreur");
+    } finally {
+      setMarking(false);
+    }
+  }, [selectedTalentId, marking, load]);
 
   return (
     <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/50 p-4">
@@ -147,6 +257,53 @@ export function CartoAwaitingLaunchPanel({
           {loading ? "Chargement…" : "Rafraîchir"}
         </button>
       </div>
+
+      <div className="flex flex-wrap items-end gap-2 rounded-xl bg-white p-2.5 ring-1 ring-sky-200/80">
+        <label className="min-w-[12rem] flex-1 text-xs font-semibold text-sky-900/80">
+          Talent
+          <select
+            value={selectedTalentId}
+            onChange={(e) => {
+              setSelectedTalentId(e.target.value);
+              setMarkMessage(null);
+            }}
+            className="mt-1 w-full rounded-lg border border-sky-200 bg-white px-2.5 py-2 text-sm font-medium text-gray-900"
+          >
+            <option value="">Tous les talents</option>
+            {talents.map((t) => (
+              <option key={t.id} value={t.id}>
+                {talentDisplayName(t)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button
+          type="button"
+          disabled={!selectedTalentId || marking || disabled}
+          onClick={() => void markForTalent()}
+          className="rounded-lg bg-sky-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+          title="Pose en file toutes les missions ouvertes du talent qui ont &lt; 2 emails"
+        >
+          {marking ? "Notation…" : "Noter tout à enrichir"}
+        </button>
+        {selectedTalentId ? (
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedTalentId("");
+              setMarkMessage(null);
+            }}
+            className="rounded-lg border border-sky-200 bg-white px-3 py-2 text-xs font-semibold text-sky-900"
+          >
+            Effacer filtre
+          </button>
+        ) : null}
+      </div>
+      {markMessage ? (
+        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+          {markMessage}
+        </p>
+      ) : null}
 
       <div className="flex flex-wrap gap-1.5 rounded-xl bg-white p-1 ring-1 ring-sky-200/80">
         {SOURCE_FILTERS.map((f) => {
@@ -190,13 +347,18 @@ export function CartoAwaitingLaunchPanel({
       ) : filteredItems.length === 0 ? (
         <p className="rounded-lg border border-dashed border-sky-200 bg-white/70 px-4 py-6 text-center text-sm text-sky-900/80">
           {items.length === 0
-            ? "File vide — rien à lancer pour le moment."
-            : "Aucune marque pour ce filtre."}
+            ? selectedTalentId
+              ? "Rien en file pour ce talent — utilise « Noter tout à enrichir »."
+              : "File vide — rien à lancer pour le moment."
+            : selectedTalentName
+              ? `Aucune marque pour ${selectedTalentName} (filtre actif).`
+              : "Aucune marque pour ce filtre."}
         </p>
       ) : (
         <ul className="max-h-[28rem] space-y-1.5 overflow-y-auto">
           {filteredItems.map((item) => {
             const busy = launchingKey === item.key;
+            const talentNames = itemTalentNames(item);
             return (
               <li
                 key={item.key}
@@ -204,6 +366,11 @@ export function CartoAwaitingLaunchPanel({
               >
                 <span className="min-w-0 flex-1 font-medium text-gray-900">
                   {item.brandName}
+                  {talentNames.length > 0 ? (
+                    <span className="mt-0.5 block text-xs font-normal text-gray-500">
+                      {talentNames.join(" · ")}
+                    </span>
+                  ) : null}
                 </span>
                 <span className="shrink-0 text-xs text-gray-500">
                   {marketBadge(item)}
@@ -231,11 +398,11 @@ export function CartoAwaitingLaunchPanel({
       )}
       {items.length > 0 ? (
         <p className="text-xs text-sky-900/70">
-          {sourceFilter === "all"
-            ? `${items.length} marque${items.length > 1 ? "s" : ""}`
-            : `${filteredItems.length} / ${items.length} marque${
+          {selectedTalentName || sourceFilter !== "all"
+            ? `${filteredItems.length} / ${items.length} marque${
                 items.length > 1 ? "s" : ""
-              }`}{" "}
+              }`
+            : `${items.length} marque${items.length > 1 ? "s" : ""}`}{" "}
           — tu peux en lancer plusieurs (max Contabo).
         </p>
       ) : null}
