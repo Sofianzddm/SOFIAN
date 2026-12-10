@@ -18,6 +18,7 @@ export type CartoAwaitingLaunchItem = {
   key: string;
   brandName: string;
   marqueId: string | null;
+  fichePath?: string | null;
   marketsNeeded?: Array<"FR" | "BE">;
   sourceLabel?: string;
   sources?: CartoAwaitingSourceKind[];
@@ -117,6 +118,7 @@ export function CartoAwaitingLaunchPanel({
   const [selectedTalentId, setSelectedTalentId] = useState("");
   const [marking, setMarking] = useState(false);
   const [markMessage, setMarkMessage] = useState<string | null>(null);
+  const [resolvingKey, setResolvingKey] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -235,6 +237,71 @@ export function CartoAwaitingLaunchPanel({
       setMarking(false);
     }
   }, [selectedTalentId, marking, load]);
+
+  const ficheHref = (item: CartoAwaitingLaunchItem): string | null => {
+    if (item.fichePath) return item.fichePath;
+    if (item.marqueId) return `/marques/${item.marqueId}`;
+    return null;
+  };
+
+  /** Sort de la file dès que tu cliques Prêt (force — ton jugement prime). */
+  const markReady = useCallback(
+    async (item: CartoAwaitingLaunchItem) => {
+      if (resolvingKey || disabled) return;
+      setResolvingKey(item.key);
+      setError(null);
+      setMarkMessage(null);
+      try {
+        if (item.marqueId) {
+          const res = await fetch(
+            "/api/enrichissement/awaiting-marques/resolve",
+            {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ marqueId: item.marqueId, force: true }),
+            }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.error || "Impossible de sortir de la file.");
+          }
+          setMarkMessage(
+            data.message || `${item.brandName} sortie de la file.`
+          );
+        } else {
+          const missionIds = (item.contexts || [])
+            .map((c) => String(c.missionId || "").trim())
+            .filter(Boolean);
+          if (missionIds.length === 0) {
+            throw new Error("Pas de mission / fiche à valider.");
+          }
+          for (const id of missionIds) {
+            const res = await fetch(
+              `/api/strategy/contact-missions/${id}/resolve-enrichissement`,
+              {
+                method: "POST",
+                credentials: "include",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ force: true }),
+              }
+            );
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              throw new Error(data.error || "Impossible de valider.");
+            }
+          }
+          setMarkMessage(`${item.brandName} sortie de la file.`);
+        }
+        await load();
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Erreur");
+      } finally {
+        setResolvingKey(null);
+      }
+    },
+    [resolvingKey, disabled, load]
+  );
 
   return (
     <div className="space-y-3 rounded-xl border border-sky-200 bg-sky-50/50 p-4">
@@ -358,7 +425,9 @@ export function CartoAwaitingLaunchPanel({
         <ul className="max-h-[28rem] space-y-1.5 overflow-y-auto">
           {filteredItems.map((item) => {
             const busy = launchingKey === item.key;
+            const resolving = resolvingKey === item.key;
             const talentNames = itemTalentNames(item);
+            const href = ficheHref(item);
             return (
               <li
                 key={item.key}
@@ -376,9 +445,28 @@ export function CartoAwaitingLaunchPanel({
                   {marketBadge(item)}
                   {item.sourceLabel ? ` · ${item.sourceLabel}` : ""}
                 </span>
+                {href ? (
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="shrink-0 rounded-md border border-sky-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-50"
+                  >
+                    Ouvrir fiche
+                  </a>
+                ) : null}
                 <button
                   type="button"
-                  disabled={disabled || busy}
+                  disabled={disabled || busy || resolving}
+                  onClick={() => void markReady(item)}
+                  className="shrink-0 rounded-md border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-900 disabled:opacity-50"
+                  title="Sort immédiatement de la file (tu décides)"
+                >
+                  {resolving ? "…" : "Prêt"}
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled || busy || resolving}
                   onClick={() =>
                     void onLaunch({
                       key: item.key,
