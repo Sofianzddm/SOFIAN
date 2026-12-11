@@ -410,7 +410,10 @@ export async function runChatReadScreen(opts: {
     );
   }
   const answer = stripEndMarker(raw, expected);
-  const match = answerBelongsToCompany(answer, company);
+  // Même endMarker dans la réponse = CE run Contabo (done) → pas de gate titre
+  const match = answerBelongsToCompany(answer, company, {
+    trustedByEndMarker: Boolean(expected && answerHasEndMarker(raw, expected)),
+  });
   if (!match.ok) {
     throw new Error(match.reason);
   }
@@ -444,6 +447,8 @@ export async function runChatPaste(opts: {
   language?: "fr" | "en";
   market?: CartoChatMarket;
   chatAnswer: string;
+  /** true si la prose vient d’un job Contabo déjà lié (endMarker). */
+  trustedByEndMarker?: boolean;
 }): Promise<CartoChatVpsPreviewResult> {
   const started = Date.now();
   const company = opts.company.trim();
@@ -453,7 +458,9 @@ export async function runChatPaste(opts: {
   const market: CartoChatMarket =
     opts.market === "BENELUX" ? "BENELUX" : "FR";
 
-  const belong = answerBelongsToCompany(chatAnswer, company);
+  const belong = answerBelongsToCompany(chatAnswer, company, {
+    trustedByEndMarker: Boolean(opts.trustedByEndMarker),
+  });
   if (!belong.ok) throw new Error(belong.reason);
 
   const structured = await structureChatAnswer({

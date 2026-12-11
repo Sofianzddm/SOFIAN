@@ -178,11 +178,15 @@ export function extractCartoTitleBrand(answer: string): string | null {
  * Rayban titré « Première Vision » → reject. Point.
  * On ne compte PAS les mentions d’autres marques dans le corps
  * (une carto peut citer Accor / agences / clients sans être « contaminée »).
+ *
+ * Exception : `trustedByEndMarker` — le jeton GLOWUP_CART_DONE_* de CE run
+ * est déjà dans la réponse (job Contabo done) → l’identité du run est le
+ * marker, pas le titre (évite Boss « | COTY », typo « vorwek » / VORWERK…).
  */
 export function answerBelongsToCompany(
   answer: string,
   company: string,
-  _opts?: { siblingBrands?: string[] }
+  opts?: { siblingBrands?: string[]; trustedByEndMarker?: boolean }
 ): { ok: true } | { ok: false; reason: string } {
   if (isCartoPromptEcho(answer)) {
     return {
@@ -200,6 +204,11 @@ export function answerBelongsToCompany(
       ok: false,
       reason: "Capture écran ChatGPT (pas le livrable) — relance",
     };
+  }
+
+  // Jeton de CE run présent / job done lié → skip gate titre + mentions
+  if (opts?.trustedByEndMarker) {
+    return { ok: true };
   }
 
   const title = extractCartoTitleBrand(answer);

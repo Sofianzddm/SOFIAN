@@ -590,6 +590,8 @@ async function promoteItemToAwaitingTriage(opts: {
   chatAnswer: string | null;
   contacts: CartoAiContactCandidate[];
   agencies?: unknown;
+  /** Job Contabo lié à CE item (endMarker) → trust identité run. */
+  endMarker?: string | null;
 }): Promise<"awaiting_triage" | "failed"> {
   const answer = String(opts.chatAnswer || "");
   if (!answer || !opts.contacts.length) {
@@ -604,8 +606,11 @@ async function promoteItemToAwaitingTriage(opts: {
     distinct: ["company"],
     take: 250,
   });
+  const marker = String(opts.endMarker || "").trim();
   const belong = answerBelongsToCompany(answer, opts.company, {
     siblingBrands: siblings.map((s) => s.company),
+    // Item lié à un job Contabo (marker) = prose de CE run, pas un autre onglet
+    trustedByEndMarker: Boolean(marker),
   });
   if (!belong.ok) {
     return quarantineWrongBrandItem({ id: opts.id, reason: belong.reason });
@@ -650,15 +655,18 @@ async function structureItemToTriage(opts: {
     return "failed";
   }
 
-  // TITRE d’abord — JAMAIS écrire une prose Première Vision sur Rayban
+  // TITRE d’abord — sauf si CE item a un endMarker Contabo (identité = jeton)
   const siblings = await prisma.cartoChatBatchItem.findMany({
     where: { jobId: opts.jobId },
     select: { company: true },
     distinct: ["company"],
     take: 250,
   });
+  const marker = String(opts.endMarker || "").trim();
   const belong = answerBelongsToCompany(opts.chatAnswer, opts.company, {
     siblingBrands: siblings.map((s) => s.company),
+    // Item déjà lié à un job Contabo (endMarker) = prose de CE run
+    trustedByEndMarker: Boolean(marker),
   });
   if (!belong.ok) {
     await resetItemToPending({
@@ -684,6 +692,7 @@ async function structureItemToTriage(opts: {
       language: opts.language === "en" ? "en" : "fr",
       market: opts.market,
       chatAnswer: opts.chatAnswer,
+      trustedByEndMarker: Boolean(marker),
     });
     if (!result.contacts?.length) {
       if (opts.ageMs < 20 * 60_000) return "still_running";
@@ -705,6 +714,7 @@ async function structureItemToTriage(opts: {
       chatAnswer: result.chatAnswer || opts.chatAnswer,
       contacts: result.contacts,
       agencies: result.agencies || [],
+      endMarker: opts.endMarker,
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -779,8 +789,10 @@ async function tryCompleteRunningItem(
         distinct: ["company"],
         take: 250,
       });
+      const marker = String(fresh.endMarker || item.endMarker || "").trim();
       const belong = answerBelongsToCompany(ans, item.company, {
         siblingBrands: siblings.map((s) => s.company),
+        trustedByEndMarker: Boolean(marker),
       });
       if (!belong.ok) {
         await refreshJobCounters(item.jobId);
@@ -802,6 +814,7 @@ async function tryCompleteRunningItem(
       chatAnswer: fresh.chatAnswer || null,
       contacts: savedContacts,
       agencies: fresh.agencies,
+      endMarker: fresh.endMarker || item.endMarker,
     });
   }
 
@@ -995,6 +1008,7 @@ async function tryCompleteRunningItem(
           chatAnswer: result.chatAnswer || null,
           contacts: result.contacts,
           agencies: result.agencies || [],
+          endMarker: item.endMarker,
         });
       }
       if (ageMs < 20 * 60_000) return "still_running";
@@ -1056,6 +1070,7 @@ async function tryCompleteRunningItem(
       chatAnswer: result.chatAnswer || null,
       contacts: result.contacts,
       agencies: result.agencies || [],
+      endMarker: item.endMarker,
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
