@@ -6,12 +6,20 @@ export { isWorkday, isWeekday, isFrenchHoliday } from "@/lib/rh/holidays";
 
 export async function nextRhReference(prefix: string): Promise<string> {
   const year = new Date().getFullYear();
-  const count = await prisma.rhRequest.count({
-    where: {
-      reference: { startsWith: `${prefix}-${year}-` },
-    },
+  const starts = `${prefix}-${year}-`;
+  // Max+1 (pas count+1) : un trou (ex. TS-2026-0078 manquant) faisait
+  // recollisionner sur le dernier numéro existant → Unique constraint.
+  const rows = await prisma.rhRequest.findMany({
+    where: { reference: { startsWith: starts } },
+    select: { reference: true },
   });
-  return `${prefix}-${year}-${String(count + 1).padStart(4, "0")}`;
+  const re = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-${year}-(\\d+)$`);
+  let max = 0;
+  for (const row of rows) {
+    const m = row.reference.match(re);
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  return `${prefix}-${year}-${String(max + 1).padStart(4, "0")}`;
 }
 
 export async function writeRhAudit(params: {
@@ -54,21 +62,35 @@ export async function createRhRequest(params: {
             ? "TT"
             : "RH");
 
-  const reference = await nextRhReference(prefix);
-  return prisma.rhRequest.create({
-    data: {
-      reference,
-      type: params.type,
-      status: params.status ?? "PENDING",
-      employeeId: params.employeeId,
-      title: params.title,
-      comment: params.comment,
-      payload: (params.payload ?? {}) as Prisma.InputJsonValue,
-      days: params.days,
-      dateFrom: params.dateFrom,
-      dateTo: params.dateTo,
-    },
-  });
+  // Retry court si course concurrente sur la même référence.
+  let last: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const reference = await nextRhReference(prefix);
+    try {
+      return await prisma.rhRequest.create({
+        data: {
+          reference,
+          type: params.type,
+          status: params.status ?? "PENDING",
+          employeeId: params.employeeId,
+          title: params.title,
+          comment: params.comment,
+          payload: (params.payload ?? {}) as Prisma.InputJsonValue,
+          days: params.days,
+          dateFrom: params.dateFrom,
+          dateTo: params.dateTo,
+        },
+      });
+    } catch (e) {
+      last = e;
+      const code =
+        e && typeof e === "object" && "code" in e
+          ? String((e as { code?: string }).code || "")
+          : "";
+      if (code !== "P2002") throw e;
+    }
+  }
+  throw last;
 }
 
 /** Date calendaire → Date UTC midi (stable pour colonnes @db.Date). */
