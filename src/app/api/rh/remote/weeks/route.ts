@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
     session.employee.id,
     agreement,
     info.weekStart,
-    4
+    15
   );
   return NextResponse.json({
     agreement,

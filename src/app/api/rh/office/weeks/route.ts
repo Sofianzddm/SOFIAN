@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
     employeeId: session.employee.id,
     agreementDays: agreement,
     weekStart: info.weekStart,
-    weekCount: 4,
+    weekCount: 15,
   });
   const e = await prisma.rhEmployee.findUnique({
     where: { id: session.employee.id },

@@ -104,7 +104,7 @@ export async function getOfficeWeek(params: {
   weekStart: Date;
   weekCount?: number;
 }) {
-  const count = params.weekCount ?? 4;
+  const count = params.weekCount ?? 15;
   const weeks = [];
   const seen = new Set<string>();
   for (let i = 0; i < count; i++) {

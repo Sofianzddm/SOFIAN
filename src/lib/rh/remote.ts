@@ -8,7 +8,7 @@ export async function getRemoteWeeksForEmployee(
   employeeId: string,
   agreementDays: number,
   fromWeekStart: Date,
-  weekCount = 4
+  weekCount = 15
 ) {
   const settings = await getRhSettings();
   const remoteOpts = {
