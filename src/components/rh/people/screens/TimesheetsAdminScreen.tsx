@@ -64,6 +64,11 @@ type Props = {
     who: string,
     opts?: { skipConfirm?: boolean }
   ) => Promise<void> | void;
+  onCancelSignedTimesheet: (
+    timesheetId: string,
+    who: string,
+    weekLabel: string
+  ) => Promise<void> | void;
   onMonthlySignatures: () => Promise<void> | void;
   onRefreshSignatures: () => void;
   onOpenFiche: (employeeId: string) => void;
@@ -192,6 +197,7 @@ export function TimesheetsAdminScreen({
   onCancel,
   onApproveSelected,
   onRequestSignature,
+  onCancelSignedTimesheet,
   onMonthlySignatures,
   onRefreshSignatures,
   onOpenFiche,
@@ -1052,6 +1058,19 @@ export function TimesheetsAdminScreen({
                       Envoyer via DocuSeal
                     </RhButton>
                   )}
+                  <RhButton
+                    variant="danger"
+                    disabled={busy}
+                    onClick={() =>
+                      void onCancelSignedTimesheet(
+                        t.id,
+                        t.name,
+                        `S${t.isoWeek} · ${t.isoYear}`
+                      )
+                    }
+                  >
+                    Annuler → à refaire
+                  </RhButton>
                 </div>
               );
             })
@@ -1238,6 +1257,19 @@ export function TimesheetsAdminScreen({
                                   PDF signé
                                 </RhButton>
                               ) : null}
+                              <RhButton
+                                variant="danger"
+                                disabled={busy}
+                                onClick={() =>
+                                  void onCancelSignedTimesheet(
+                                    t.id,
+                                    emp.name,
+                                    `S${t.isoWeek} · ${t.isoYear}`
+                                  )
+                                }
+                              >
+                                Annuler → à refaire
+                              </RhButton>
                             </div>
                           );
                         })}

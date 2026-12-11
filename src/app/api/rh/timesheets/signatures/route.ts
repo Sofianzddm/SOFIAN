@@ -7,12 +7,14 @@ import {
   requireRhSessionFromRequest,
 } from "@/lib/rh/auth";
 import {
+  adminCancelTimesheet,
   listAwaitingSignature,
   listSignedTimesheets,
   requestMonthlySignatures,
   requestTimesheetSignature,
 } from "@/lib/rh/timesheet";
 import prisma from "@/lib/prisma";
+import { hasRhSecureSession } from "@/lib/rh/secure-session";
 
 function mapSignatureRow(t: {
   id: string;
@@ -72,6 +74,7 @@ export async function GET(request: NextRequest) {
 /**
  * POST actions :
  * - { action: "request", timesheetId }
+ * - { action: "cancel", timesheetId, note? } — annule feuille validée/signée → DRAFT + notif
  * - { action: "monthly", year, month } — batch mensuel (HR ou cron secret)
  */
 export async function POST(request: NextRequest) {
@@ -108,6 +111,46 @@ export async function POST(request: NextRequest) {
           actorId: session.employee.id,
         });
         return NextResponse.json({ timesheet: result });
+      }
+      if (body.action === "cancel") {
+        if (!(await hasRhSecureSession(session.app.user.id, request))) {
+          return NextResponse.json(
+            {
+              error: "Réservé au manager / RH (connexion sécurisée)",
+              code: "RH_MFA_REQUIRED",
+            },
+            { status: 403 }
+          );
+        }
+        const timesheetId = String(body.timesheetId || "");
+        if (!timesheetId) {
+          return NextResponse.json(
+            { error: "timesheetId requis" },
+            { status: 400 }
+          );
+        }
+        const ts = await prisma.rhTimesheet.findUnique({
+          where: { id: timesheetId },
+          select: { employeeId: true },
+        });
+        if (!ts) {
+          return NextResponse.json({ error: "Introuvable" }, { status: 404 });
+        }
+        const allowed = await canViewRhEmployee(
+          session.employee,
+          ts.employeeId
+        );
+        if (!allowed) {
+          return NextResponse.json({ error: "Interdit" }, { status: 403 });
+        }
+        const note =
+          typeof body.note === "string" ? body.note.trim() : undefined;
+        const result = await adminCancelTimesheet({
+          timesheetId,
+          actorId: session.employee.id,
+          note,
+        });
+        return NextResponse.json(result);
       }
       if (body.action === "monthly") {
         if (!isRhHr(session.employee.rhRole)) {

@@ -4861,6 +4861,8 @@ enum RhRequestType {
   PAUSE_AMEND
   ADDRESS_CHANGE
   CONTACT_CHANGE
+  /// Demande d’annulation (congé / récup / feuille) — validation RH
+  CANCEL_REQUEST
 }
 
 enum RhRequestStatus {

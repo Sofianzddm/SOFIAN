@@ -240,6 +240,18 @@ export async function GET(request: NextRequest) {
         };
       }
 
+      if (r.type === "CANCEL_REQUEST") {
+        detail = {
+          ...detail,
+          targetRequestId: payload.targetRequestId ?? null,
+          targetReference: payload.targetReference ?? null,
+          targetType: payload.targetType ?? null,
+          targetTitle: payload.targetTitle ?? null,
+          targetStatus: payload.targetStatus ?? null,
+          motive: r.comment,
+        };
+      }
+
       return {
         id: r.id,
         reference: r.reference,

@@ -17,7 +17,11 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json({
     items: requests.map((r) => {
-      const payload = (r.payload || {}) as { minutes?: number | null };
+      const payload = (r.payload || {}) as {
+        minutes?: number | null;
+        targetRequestId?: string;
+        targetReference?: string;
+      };
       return {
         id: r.id,
         reference: r.reference,
@@ -28,6 +32,8 @@ export async function GET(request: NextRequest) {
         reviewNote: r.reviewNote,
         days: r.days,
         minutes: payload.minutes ?? null,
+        targetRequestId: payload.targetRequestId ?? null,
+        targetReference: payload.targetReference ?? null,
         dateFrom: r.dateFrom?.toISOString() ?? null,
         dateTo: r.dateTo?.toISOString() ?? null,
         createdAt: r.createdAt.toISOString(),

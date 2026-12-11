@@ -416,6 +416,52 @@ export async function notifyTimesheetSubmitReminder(params: {
 }
 
 /** Annulation d’une demande → l’autre partie (RH ↔ collab). */
+/** RH annule une feuille (même signée) → collab doit la refaire. */
+export async function notifyTimesheetCancelledForRedo(params: {
+  employeeId: string;
+  isoWeek: number;
+  isoYear: number;
+  note?: string;
+  reference?: string | null;
+}) {
+  try {
+    const emp = await prisma.rhEmployee.findUnique({
+      where: { id: params.employeeId },
+      include: {
+        user: { select: { id: true, email: true, prenom: true, nom: true } },
+      },
+    });
+    if (!emp) return;
+    const prenom = emp.user.prenom || "bonjour";
+    const espace = `${baseUrl()}/rh/espace?tab=time`;
+    const ref = params.reference
+      ? `<br/>Réf. <strong>${escapeHtml(params.reference)}</strong>`
+      : "";
+    const note = params.note
+      ? `<p style="margin:12px 0 0;font-size:14px;color:#3D3330"><em>Motif : ${escapeHtml(params.note)}</em></p>`
+      : "";
+    await notifyUsers([emp.user], {
+      titre: `Feuille S${params.isoWeek} à refaire`,
+      message: `Ta feuille S${params.isoWeek} ${params.isoYear} a été annulée — rouvre-la et renvoie-la`,
+      lien: espace,
+      subject: `[RH] Feuille S${params.isoWeek} annulée — à refaire`,
+      html: mailShell(
+        "Feuille de temps à refaire",
+        `<p style="margin:0 0 12px">Bonjour ${escapeHtml(prenom)},</p>
+         <p style="margin:0 0 12px">Ta feuille de temps <strong>semaine ${params.isoWeek}</strong> (${params.isoYear}) a été <strong>annulée par les RH</strong>. Merci de la corriger et de la renvoyer pour validation.</p>
+         <div style="background:#F5EDE0;border-left:4px solid #C08B8B;border-radius:0 12px 12px 0;padding:12px 16px;font-size:14px;">
+           Semaine <strong>${params.isoWeek}</strong> · ${params.isoYear}${ref}
+         </div>${note}`,
+        espace,
+        "Refaire ma feuille",
+        { eyebrow: "Feuille de temps" }
+      ),
+    });
+  } catch (e) {
+    console.error("[rh.notify] timesheet cancel redo", e);
+  }
+}
+
 export async function notifyRhRequestCancelled(params: {
   requestId: string;
   employeeId: string;
@@ -438,7 +484,9 @@ export async function notifyRhRequestCancelled(params: {
         ? "feuille de temps / heures sup"
         : params.type === "UNPAID_LEAVE"
           ? "congé sans solde"
-          : "congé";
+          : params.type === "CANCEL_REQUEST"
+            ? "demande d’annulation"
+            : "congé";
 
     if (params.asManager) {
       // RH/manager annule → prévenir le collab

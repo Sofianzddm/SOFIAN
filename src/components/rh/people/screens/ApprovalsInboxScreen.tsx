@@ -29,6 +29,7 @@ const REQUEST_TYPE_LABEL: Record<string, string> = {
   ADDRESS_CHANGE: "Adresse TT",
   CONTACT_CHANGE: "Coordonnées",
   PAUSE_AMEND: "Pause / avenant",
+  CANCEL_REQUEST: "Demande d’annulation",
 };
 
 type Props = {
@@ -261,9 +262,11 @@ export function ApprovalsInboxScreen({
                   )
                 }
               >
-                {selectedHasOt && managerReview === "no"
-                  ? "Refuser (HS non vues)"
-                  : "Refuser"}
+                {selected.kind === "CANCEL_REQUEST"
+                  ? "Refuser l’annulation"
+                  : selectedHasOt && managerReview === "no"
+                    ? "Refuser (HS non vues)"
+                    : "Refuser"}
               </RhButton>
               <RhButton
                 disabled={
@@ -289,7 +292,9 @@ export function ApprovalsInboxScreen({
                   })
                 }
               >
-                Approuver
+                {selected.kind === "CANCEL_REQUEST"
+                  ? "Valider l’annulation"
+                  : "Approuver"}
               </RhButton>
             </div>
             {expenseMissingPj ? (
@@ -572,6 +577,60 @@ export function ApprovalsInboxScreen({
                   </p>
                 </div>
               )}
+
+              {selected.kind === "CANCEL_REQUEST" ? (
+                <div
+                  className="rounded-[12px] p-3"
+                  style={{
+                    background: "var(--rh-surface-inset)",
+                    border: "1px solid var(--rh-border-subtle)",
+                  }}
+                >
+                  <div
+                    className="font-semibold"
+                    style={{ color: "var(--rh-text)" }}
+                  >
+                    Demande d’annulation
+                  </div>
+                  <div
+                    className="mt-2 grid gap-2 text-[12.5px]"
+                    style={{ color: "var(--rh-text-body)" }}
+                  >
+                    <div>
+                      <span style={{ color: "var(--rh-text-muted)" }}>
+                        Cible ·{" "}
+                      </span>
+                      {REQUEST_TYPE_LABEL[
+                        String(selected.detailRaw.targetType || "")
+                      ] || String(selected.detailRaw.targetType || "—")}{" "}
+                      ·{" "}
+                      <span className="rh-mono font-semibold">
+                        {String(
+                          selected.detailRaw.targetReference || "—"
+                        )}
+                      </span>
+                    </div>
+                    {selected.detailRaw.targetTitle ? (
+                      <div>
+                        <span style={{ color: "var(--rh-text-muted)" }}>
+                          Intitulé ·{" "}
+                        </span>
+                        {String(selected.detailRaw.targetTitle)}
+                      </div>
+                    ) : null}
+                    <div>
+                      <span style={{ color: "var(--rh-text-muted)" }}>
+                        Motif salarié ·{" "}
+                      </span>
+                      {String(
+                        selected.detailRaw.motive ||
+                          selected.comment ||
+                          "—"
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
 
               {selected.kind === "PAUSE_AMEND" ? (
                 <div

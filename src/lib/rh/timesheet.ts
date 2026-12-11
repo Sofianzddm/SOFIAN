@@ -25,6 +25,7 @@ import {
   notifyTimesheetWeekend,
   notifyTimesheetSignatureRequest,
   notifyTimesheetSubmitReminder,
+  notifyTimesheetCancelledForRedo,
 } from "@/lib/rh/notify";
 import { displayName, initials } from "@/lib/rh/auth";
 import { isFrenchHoliday } from "@/lib/rh/holidays";
@@ -1187,6 +1188,109 @@ export async function listSignedTimesheets(opts?: {
     ],
     take: opts?.take ?? 500,
   });
+}
+
+/**
+ * RH / manager : annule une feuille déjà validée ou signée.
+ * Remet en DRAFT en base (jours conservés), retire le crédit récup HS,
+ * annule la demande liée, notifie le salarié pour la refaire.
+ */
+export async function adminCancelTimesheet(params: {
+  timesheetId: string;
+  actorId: string;
+  note?: string;
+}) {
+  const ts = await prisma.rhTimesheet.findUnique({
+    where: { id: params.timesheetId },
+    include: {
+      request: { select: { id: true, status: true, reference: true } },
+    },
+  });
+  if (!ts) throw new Error("Feuille introuvable");
+
+  if (ts.status === "DRAFT") {
+    throw new Error("Cette feuille est déjà en brouillon");
+  }
+
+  const wasValidated =
+    ts.status === "APPROVED" || ts.status === "SIGNED";
+  const note =
+    params.note?.trim() ||
+    "Feuille annulée par RH — à corriger et renvoyer";
+
+  await prisma.$transaction(async (tx) => {
+    if (wasValidated && ts.ot25Minutes + ts.ot50Minutes > 0) {
+      await applyTimesheetOtRecupDelta(
+        {
+          employeeId: ts.employeeId,
+          deltaOtMinutes: -(ts.ot25Minutes + ts.ot50Minutes),
+        },
+        tx
+      );
+    }
+
+    await tx.rhTimesheet.update({
+      where: { id: ts.id },
+      data: {
+        status: "DRAFT",
+        requestId: null,
+        signatureRequestedAt: null,
+        signedAt: null,
+        signatureName: null,
+        pdfUrl: null,
+        signedPdfUrl: null,
+        docusealSubmissionId: null,
+        docusealSigningUrl: null,
+      },
+    });
+
+    if (ts.requestId) {
+      await tx.rhRequest.update({
+        where: { id: ts.requestId },
+        data: {
+          status: "CANCELLED",
+          reviewedById: params.actorId,
+          reviewedAt: new Date(),
+          reviewNote: note,
+        },
+      });
+    }
+
+    await tx.rhAuditLog.create({
+      data: {
+        actorId: params.actorId,
+        targetId: ts.employeeId,
+        action: "timesheet.cancel.admin",
+        detail: {
+          timesheetId: ts.id,
+          isoYear: ts.isoYear,
+          isoWeek: ts.isoWeek,
+          wasStatus: ts.status,
+          requestId: ts.requestId,
+          note,
+          otReversedMinutes: wasValidated
+            ? ts.ot25Minutes + ts.ot50Minutes
+            : 0,
+        },
+      },
+    });
+  });
+
+  await notifyTimesheetCancelledForRedo({
+    employeeId: ts.employeeId,
+    isoWeek: ts.isoWeek,
+    isoYear: ts.isoYear,
+    note,
+    reference: ts.request?.reference ?? null,
+  });
+
+  return {
+    ok: true as const,
+    timesheetId: ts.id,
+    isoYear: ts.isoYear,
+    isoWeek: ts.isoWeek,
+    employeeId: ts.employeeId,
+  };
 }
 
 export async function getTimesheetPdfBuffer(timesheetId: string): Promise<{

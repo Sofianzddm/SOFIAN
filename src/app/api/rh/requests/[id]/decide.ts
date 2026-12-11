@@ -7,6 +7,7 @@ import {
 import { decideLeaveRequest } from "@/lib/rh/leave";
 import { decideTimesheet } from "@/lib/rh/timesheet";
 import { decideExpense } from "@/lib/rh/expenses";
+import { decideCancelRequest } from "@/lib/rh/request-cancel";
 import { isoWeekInfo, writeRhAudit } from "@/lib/rh/workflow";
 import { notifyRhDecision } from "@/lib/rh/notify";
 import { normalizeRemoteAgreement } from "@/lib/rh/calculations";
@@ -52,7 +53,14 @@ async function decide(
   }
 
   try {
-    if (req.type === "LEAVE" || req.type === "UNPAID_LEAVE") {
+    if (req.type === "CANCEL_REQUEST") {
+      await decideCancelRequest({
+        requestId: id,
+        reviewerId: session.employee.id,
+        approve,
+        note,
+      });
+    } else if (req.type === "LEAVE" || req.type === "UNPAID_LEAVE") {
       await decideLeaveRequest({
         requestId: id,
         reviewerId: session.employee.id,

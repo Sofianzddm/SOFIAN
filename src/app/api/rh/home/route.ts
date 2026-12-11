@@ -351,6 +351,7 @@ export async function GET(request: NextRequest) {
     EXPENSE: "expenses",
     REMOTE_PLAN: "remote",
     REMOTE_EXCEPTION: "remote",
+    CANCEL_REQUEST: "requests",
   };
 
   const refusedTodos = recentRefused.map((r) => ({

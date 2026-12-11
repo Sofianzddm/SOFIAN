@@ -60,7 +60,9 @@ export async function createRhRequest(params: {
           ? "TS"
           : params.type === "REMOTE_EXCEPTION" || params.type === "REMOTE_PLAN"
             ? "TT"
-            : "RH");
+            : params.type === "CANCEL_REQUEST"
+              ? "ANN"
+              : "RH");
 
   // Retry court si course concurrente sur la même référence.
   let last: unknown;

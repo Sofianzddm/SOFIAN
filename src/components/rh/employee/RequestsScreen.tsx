@@ -26,6 +26,7 @@ type RowItem = EmployeeRequest & {
   reviewNote?: string;
   rawStatus: string;
   rawType: string;
+  targetRequestId?: string | null;
 };
 
 const TYPE_LABEL: Record<string, string> = {
@@ -38,6 +39,7 @@ const TYPE_LABEL: Record<string, string> = {
   CONTACT_CHANGE: "Coordonnées",
   ADDRESS_CHANGE: "Adresse TT",
   PAUSE_AMEND: "Pause temps",
+  CANCEL_REQUEST: "Demande d’annulation",
 };
 
 function mapStatus(raw: string): RequestStatus {
@@ -89,6 +91,8 @@ export function RequestsScreen({
   const [copied, setCopied] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [cancelFormOpen, setCancelFormOpen] = useState(false);
+  const [cancelComment, setCancelComment] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -108,6 +112,12 @@ export function RequestsScreen({
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    setCancelFormOpen(false);
+    setCancelComment("");
+    setActionMsg(null);
+  }, [sel]);
 
   const list: RowItem[] = useMemo(
     () =>
@@ -150,6 +160,10 @@ export function RequestsScreen({
           reviewNote,
           rawStatus,
           rawType: typeKey,
+          targetRequestId:
+            typeof item.targetRequestId === "string"
+              ? item.targetRequestId
+              : null,
           flow: [
             {
               label: "Demande déposée",
@@ -189,32 +203,58 @@ export function RequestsScreen({
     [items]
   );
 
-  function canCancel(req: RowItem): boolean {
-    if (
+  const pendingCancelTargetIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const r of list) {
+      if (
+        r.rawType === "CANCEL_REQUEST" &&
+        (r.rawStatus === "PENDING" || r.rawStatus === "PAUSED") &&
+        r.targetRequestId
+      ) {
+        ids.add(r.targetRequestId);
+      }
+    }
+    return ids;
+  }, [list]);
+
+  /** Retrait immédiat (encore en file), y compris une demande d’annulation. */
+  function canWithdraw(req: RowItem): boolean {
+    return (
       req.rawStatus === "PENDING" ||
       req.rawStatus === "PAUSED" ||
       req.rawStatus === "DRAFT"
-    ) {
-      return true;
-    }
-    // Congé / feuille approuvés : possible tant que pas signé (API décide du détail)
-    if (
-      req.rawStatus === "APPROVED" &&
-      (req.rawType === "LEAVE" ||
-        req.rawType === "UNPAID_LEAVE" ||
-        req.rawType === "TIMESHEET")
-    ) {
-      return true;
-    }
-    return false;
+    );
   }
 
-  async function cancelSelected(req: RowItem) {
-    const approved = req.rawStatus === "APPROVED";
-    const msg = approved
-      ? `Annuler « ${req.type} » déjà approuvée ? Le solde sera rétabli si besoin, et ton manager / RH sera notifié.`
-      : "Annuler cette demande ? Ton manager / RH sera notifié et elle sortira de sa file.";
-    if (!window.confirm(msg)) return;
+  /** Demande d’annulation RH (déjà approuvée). */
+  function canRequestCancel(req: RowItem): boolean {
+    if (
+      !(
+        req.rawType === "LEAVE" ||
+        req.rawType === "UNPAID_LEAVE" ||
+        req.rawType === "TIMESHEET"
+      )
+    ) {
+      return false;
+    }
+    if (req.rawStatus !== "APPROVED" && req.rawStatus !== "SIGNED") {
+      return false;
+    }
+    return !pendingCancelTargetIds.has(req.id);
+  }
+
+  function hasPendingCancel(req: RowItem): boolean {
+    return pendingCancelTargetIds.has(req.id);
+  }
+
+  async function withdrawSelected(req: RowItem) {
+    if (
+      !window.confirm(
+        "Annuler cette demande ? Elle sortira de la file RH et une notification sera envoyée."
+      )
+    ) {
+      return;
+    }
     setCancelling(true);
     setActionMsg(null);
     try {
@@ -231,6 +271,42 @@ export function RequestsScreen({
       }
       setActionMsg("Demande annulée");
       toast.success("Demande annulée — notification envoyée");
+      await load();
+    } catch (e) {
+      const err = e instanceof Error ? e.message : "Erreur";
+      setActionMsg(err);
+      toast.error(err);
+    } finally {
+      setCancelling(false);
+    }
+  }
+
+  async function submitCancelRequest(req: RowItem) {
+    const comment = cancelComment.trim();
+    if (comment.length < 3) {
+      toast.error("Indique un motif (au moins 3 caractères)");
+      return;
+    }
+    setCancelling(true);
+    setActionMsg(null);
+    try {
+      const res = await fetch(`/api/rh/requests/${req.id}/request-cancel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ comment }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          typeof data.error === "string"
+            ? data.error
+            : "Demande d’annulation impossible"
+        );
+      }
+      setCancelFormOpen(false);
+      setCancelComment("");
+      setActionMsg("Demande d’annulation envoyée");
+      toast.success("Demande d’annulation envoyée — Maud / RH notifié(e)");
       await load();
     } catch (e) {
       const err = e instanceof Error ? e.message : "Erreur";
@@ -473,35 +549,103 @@ export function RequestsScreen({
                     {actionMsg}
                   </p>
                 ) : null}
-                <div className="flex gap-2">
-                  <RhButton
-                    variant="secondary"
-                    style={{ flex: 1, fontSize: 12 }}
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(selected.ref);
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1500);
-                      } catch {
-                        /* ignore */
-                      }
+                {hasPendingCancel(selected) ? (
+                  <p
+                    className="m-0 text-[12px] font-medium"
+                    style={{ color: EMP_COLORS.orange }}
+                  >
+                    Demande d’annulation déjà en cours auprès des RH.
+                  </p>
+                ) : null}
+
+                {cancelFormOpen && canRequestCancel(selected) ? (
+                  <div
+                    className="rounded-[12px] p-3 grid gap-2"
+                    style={{
+                      background: "var(--rh-surface-inset, #F7F3EE)",
+                      border: "1px solid var(--rh-border-subtle, #E8DFD4)",
                     }}
                   >
-                    <Copy size={12} /> {copied ? "Copié !" : "Copier"}
-                  </RhButton>
-                  {canCancel(selected) ? (
+                    <EmpLabel>Motif de l’annulation</EmpLabel>
+                    <textarea
+                      value={cancelComment}
+                      onChange={(e) => setCancelComment(e.target.value)}
+                      rows={3}
+                      placeholder="Ex. erreur de date, report client, oubli…"
+                      className="w-full resize-y rounded-[10px] border px-3 py-2 text-[12.5px] outline-none"
+                      style={{
+                        borderColor: "var(--rh-border-subtle, #E8DFD4)",
+                        color: EMP_COLORS.text,
+                        background: "#fff",
+                      }}
+                    />
+                    <div className="flex gap-2">
+                      <RhButton
+                        variant="secondary"
+                        style={{ flex: 1, fontSize: 12 }}
+                        disabled={cancelling}
+                        onClick={() => {
+                          setCancelFormOpen(false);
+                          setCancelComment("");
+                        }}
+                      >
+                        Fermer
+                      </RhButton>
+                      <RhButton
+                        variant="danger"
+                        style={{ flex: 1, fontSize: 12 }}
+                        disabled={cancelling}
+                        onClick={() => void submitCancelRequest(selected)}
+                      >
+                        <Ban size={12} />
+                        {cancelling ? "…" : "Envoyer aux RH"}
+                      </RhButton>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="flex flex-col gap-2">
+                  <div className="flex gap-2">
+                    <RhButton
+                      variant="secondary"
+                      style={{ flex: 1, fontSize: 12 }}
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(selected.ref);
+                          setCopied(true);
+                          setTimeout(() => setCopied(false), 1500);
+                        } catch {
+                          /* ignore */
+                        }
+                      }}
+                    >
+                      <Copy size={12} /> {copied ? "Copié !" : "Copier"}
+                    </RhButton>
+                    {canWithdraw(selected) ? (
+                      <RhButton
+                        variant="danger"
+                        style={{ flex: 1, fontSize: 12 }}
+                        disabled={cancelling}
+                        onClick={() => void withdrawSelected(selected)}
+                      >
+                        <Ban size={12} />
+                        {cancelling ? "…" : "Annuler"}
+                      </RhButton>
+                    ) : null}
+                  </div>
+                  {canRequestCancel(selected) && !cancelFormOpen ? (
                     <RhButton
                       variant="danger"
-                      style={{ flex: 1, fontSize: 12 }}
+                      style={{ width: "100%", fontSize: 13, fontWeight: 600 }}
                       disabled={cancelling}
-                      onClick={() => void cancelSelected(selected)}
+                      onClick={() => {
+                        setCancelFormOpen(true);
+                        setCancelComment("");
+                        setActionMsg(null);
+                      }}
                     >
-                      <Ban size={12} />
-                      {cancelling
-                        ? "…"
-                        : selected.rawStatus === "APPROVED"
-                          ? "Annuler (approuvée)"
-                          : "Annuler"}
+                      <Ban size={14} />
+                      Demande d’annulation
                     </RhButton>
                   ) : null}
                 </div>

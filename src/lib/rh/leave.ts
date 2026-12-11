@@ -366,6 +366,63 @@ export async function debitLeaveBalance(params: {
   }
 }
 
+/**
+ * Miroir de debitLeaveBalance : remet des jours pris (annulation congé / récup).
+ * Même ordre de périodes (plus anciennes d’abord) + invariant syncLeaveBalanceNumbers.
+ */
+export async function creditLeaveBalance(params: {
+  employeeId: string;
+  hireDate: Date;
+  accountCode: RhLeaveAccount;
+  days: number;
+}) {
+  if (!BALANCE_ACCOUNTS.has(params.accountCode) || params.days <= 0) return;
+  const bals = await prisma.rhLeaveBalance.findMany({
+    where: {
+      employeeId: params.employeeId,
+      accountCode: params.accountCode,
+    },
+    orderBy: { periodStart: "asc" },
+  });
+  let left = params.days;
+  for (const bal of bals) {
+    if (left <= 0) break;
+    const current = syncLeaveBalanceNumbers({
+      accrued: bal.accrued,
+      taken: bal.taken,
+    });
+    const give = Math.min(current.taken, left);
+    if (give <= 0) continue;
+    const synced = syncLeaveBalanceNumbers({
+      accrued: bal.accrued,
+      taken: current.taken - give,
+    });
+    await prisma.rhLeaveBalance.update({
+      where: { id: bal.id },
+      data: {
+        taken: synced.taken,
+        remaining: synced.remaining,
+        bookable:
+          params.accountCode === "CP"
+            ? bookableBalance(
+                synced.remaining,
+                params.hireDate,
+                new Date(),
+                "CP"
+              )
+            : synced.remaining,
+      },
+    });
+    left -= give;
+  }
+  if (left > 0.001) {
+    // Données incohérentes (taken trop bas) : on ne laisse pas passer en silence
+    throw new Error(
+      `Impossible de rétablir entièrement le solde ${params.accountCode} (${left.toFixed(4)} j restants)`
+    );
+  }
+}
+
 /** Période active d’un compte (évite l’exercice CP futur). */
 async function findActiveLeaveBalance(
   employeeId: string,

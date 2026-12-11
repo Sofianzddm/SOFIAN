@@ -233,7 +233,12 @@ function PeopleAppInner() {
     who: string,
     opts?: { managerReviewed?: boolean; managerReviewedWithId?: string }
   ) {
-    if (!window.confirm(`Approuver la demande de ${who} ?`)) return;
+    const item = inboxItems.find((i) => i.id === id);
+    const confirmMsg =
+      item?.kind === "CANCEL_REQUEST"
+        ? `Valider l’annulation demandée par ${who} ? La demande d’origine sera annulée et les soldes rétablis si besoin.`
+        : `Approuver la demande de ${who} ?`;
+    if (!window.confirm(confirmMsg)) return;
     setBusy(true);
     flash("");
     try {
@@ -412,6 +417,54 @@ function PeopleAppInner() {
       await loadSignatures();
     } catch (e) {
       flash(e instanceof Error ? e.message : "Erreur signature", "err");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCancelSignedTimesheet(
+    timesheetId: string,
+    who: string,
+    weekLabel: string
+  ) {
+    if (
+      !window.confirm(
+        `Annuler la feuille ${weekLabel} de ${who} ?\nElle repasse en brouillon, le crédit récup HS est retiré si besoin, et ${who} est notifié(e) pour la refaire.`
+      )
+    ) {
+      return;
+    }
+    const motif =
+      window.prompt("Motif d’annulation (visible par le salarié) :") ?? "";
+    if (!motif.trim()) {
+      flash("Motif requis pour annuler une feuille signée", "err");
+      return;
+    }
+    setBusy(true);
+    flash("");
+    try {
+      const res = await fetch("/api/rh/timesheets/signatures", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "cancel",
+          timesheetId,
+          note: motif.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          typeof data.error === "string" ? data.error : "Annulation impossible"
+        );
+      }
+      flash(
+        `Feuille ${weekLabel} annulée — ${who} notifié(e) pour la refaire`
+      );
+      await loadSignatures();
+      await refresh();
+    } catch (e) {
+      flash(e instanceof Error ? e.message : "Erreur d'annulation", "err");
     } finally {
       setBusy(false);
     }
@@ -924,6 +977,7 @@ function PeopleAppInner() {
           onCancel={handleCancelRequest}
           onApproveSelected={handleApproveSelectedTimesheets}
           onRequestSignature={handleRequestSignature}
+          onCancelSignedTimesheet={handleCancelSignedTimesheet}
           onMonthlySignatures={handleMonthlySignatures}
           onRefreshSignatures={() => void loadSignatures()}
           onOpenFiche={openFiche}
