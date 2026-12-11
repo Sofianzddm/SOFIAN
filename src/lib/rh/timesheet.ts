@@ -1159,7 +1159,7 @@ export async function listAwaitingSignature(opts?: {
   });
 }
 
-/** Feuilles déjà signées (accès RH / manager). */
+/** Feuilles déjà signées (accès RH / manager). Sans plafond : un take:500 coupait Alice & co. */
 export async function listSignedTimesheets(opts?: {
   managerId?: string;
   hr?: boolean;
@@ -1186,7 +1186,8 @@ export async function listSignedTimesheets(opts?: {
       { isoYear: "desc" },
       { isoWeek: "desc" },
     ],
-    take: opts?.take ?? 500,
+    // Défaut : tout charger (≈900+ feuilles). take optionnel seulement si besoin.
+    ...(opts?.take != null ? { take: opts.take } : {}),
   });
 }
 

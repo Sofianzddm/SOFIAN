@@ -1069,7 +1069,7 @@ export function TimesheetsAdminScreen({
                       )
                     }
                   >
-                    Annuler → à refaire
+                    Annuler
                   </RhButton>
                 </div>
               );
@@ -1268,7 +1268,7 @@ export function TimesheetsAdminScreen({
                                   )
                                 }
                               >
-                                Annuler → à refaire
+                                Annuler
                               </RhButton>
                             </div>
                           );
