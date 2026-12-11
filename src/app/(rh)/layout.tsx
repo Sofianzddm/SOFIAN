@@ -24,15 +24,15 @@ export default function RhLayout({ children }: { children: React.ReactNode }) {
     >
       {children}
       <Toaster
-        theme="dark"
+        theme="light"
         position="bottom-right"
         richColors
         closeButton
         toastOptions={{
           style: {
-            background: "#12161C",
-            border: "1px solid #2B333F",
-            color: "#E7ECF2",
+            background: "#FFFFFF",
+            border: "1px solid #D9D9D4",
+            color: "#0A0A0A",
           },
         }}
       />

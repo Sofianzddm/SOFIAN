@@ -971,8 +971,8 @@ export function TaskDetailPage({
                               key={i}
                               className="inline-flex rounded px-1 mx-0.5 text-[13px] font-medium"
                               style={{
-                                background: "rgba(124,140,248,.2)",
-                                color: "#A5B0FA",
+                                background: "rgba(67,56,202,.2)",
+                                color: "#6366F1",
                               }}
                             >
                               @{part.value}

@@ -10,6 +10,15 @@ import {
   RhPageHero,
 } from "@/components/rh/ui/primitives";
 import { LIME, type InboxItem, type SigItem } from "@/components/rh/people/people-utils";
+import { TimesheetReviewDetail } from "@/components/rh/people/screens/TimesheetReviewDetail";
+import {
+  MANAGER_OT_REFUSE_NOTE,
+  ManagerOtReviewGate,
+  canApproveOtReview,
+  timesheetDetailHasOt,
+  type ManagerOption,
+  type ManagerReviewChoice,
+} from "@/components/rh/people/screens/ManagerOtReviewGate";
 
 type TimeFilter = "pending" | "missing" | "awaiting" | "signed";
 
@@ -36,8 +45,18 @@ type Props = {
   sigLoading: boolean;
   busy: boolean;
   isHr: boolean;
-  onApprove: (id: string, who: string) => Promise<void> | void;
-  onRefuse: (id: string, who: string) => Promise<void> | void;
+  managers: ManagerOption[];
+  employees: Array<Record<string, unknown>>;
+  onApprove: (
+    id: string,
+    who: string,
+    opts?: { managerReviewed?: boolean; managerReviewedWithId?: string }
+  ) => Promise<void> | void;
+  onRefuse: (
+    id: string,
+    who: string,
+    opts?: { note?: string }
+  ) => Promise<void> | void;
   onCancel?: (id: string, who: string) => Promise<void> | void;
   onApproveSelected: (ids: string[]) => Promise<void> | void;
   onRequestSignature: (timesheetId: string, who: string) => Promise<void> | void;
@@ -162,6 +181,8 @@ export function TimesheetsAdminScreen({
   sigLoading,
   busy,
   isHr,
+  managers,
+  employees,
   onApprove,
   onRefuse,
   onCancel,
@@ -174,6 +195,12 @@ export function TimesheetsAdminScreen({
 }: Props) {
   const [filter, setFilter] = useState<TimeFilter>("pending");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [managerReview, setManagerReview] =
+    useState<ManagerReviewChoice>(null);
+  const [reviewedManagerId, setReviewedManagerId] = useState<string | null>(
+    null
+  );
   const now = useMemo(() => {
     const d = new Date();
     d.setDate(d.getDate() - 7);
@@ -257,6 +284,50 @@ export function TimesheetsAdminScreen({
     setSelected(new Set());
   }, [pendingItems]);
 
+  useEffect(() => {
+    if (pendingItems.length === 0) {
+      setFocusId(null);
+      return;
+    }
+    if (!focusId || !pendingItems.some((i) => i.id === focusId)) {
+      setFocusId(pendingItems[0].id);
+    }
+  }, [pendingItems, focusId]);
+
+  useEffect(() => {
+    setManagerReview(null);
+    setReviewedManagerId(null);
+  }, [focusId]);
+
+  const focused = useMemo(
+    () => pendingItems.find((i) => i.id === focusId) ?? pendingItems[0] ?? null,
+    [pendingItems, focusId]
+  );
+
+  const focusIndex = useMemo(
+    () => (focused ? pendingItems.findIndex((i) => i.id === focused.id) : -1),
+    [pendingItems, focused]
+  );
+
+  useEffect(() => {
+    if (filter !== "pending" || pendingItems.length === 0) return;
+    function onKey(e: KeyboardEvent) {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowDown" || e.key === "j") {
+        e.preventDefault();
+        const next = pendingItems[Math.min(pendingItems.length - 1, Math.max(0, focusIndex) + 1)];
+        if (next) setFocusId(next.id);
+      } else if (e.key === "ArrowUp" || e.key === "k") {
+        e.preventDefault();
+        const prev = pendingItems[Math.max(0, focusIndex - 1)];
+        if (prev) setFocusId(prev.id);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [filter, pendingItems, focusIndex]);
+
   const allSelected =
     pendingItems.length > 0 && pendingItems.every((i) => selected.has(i.id));
 
@@ -272,6 +343,21 @@ export function TimesheetsAdminScreen({
   function toggleAll() {
     if (allSelected) setSelected(new Set());
     else setSelected(new Set(pendingItems.map((i) => i.id)));
+  }
+
+  function handleApproveSelected() {
+    const ids = [...selected];
+    const withOt = pendingItems.filter(
+      (i) => ids.includes(i.id) && timesheetDetailHasOt(i.detailRaw)
+    );
+    if (withOt.length > 0) {
+      onFlash(
+        `HS : valide une par une (${withOt.length} feuille${withOt.length > 1 ? "s" : ""} avec heures sup — vue manager requise)`,
+        "err"
+      );
+      return;
+    }
+    void onApproveSelected(ids);
   }
 
   async function handleRemind(item: MissingItem) {
@@ -384,11 +470,11 @@ export function TimesheetsAdminScreen({
               onClick={() => setFilter(f.id)}
               className="border-0 cursor-pointer rounded-full px-3.5 py-2 text-[12.5px] font-semibold"
               style={{
-                background: on ? "rgba(229,242,181,.16)" : "transparent",
-                color: on ? LIME : "#8B95A5",
+                background: on ? "var(--rh-accent)" : "var(--rh-surface)",
+                color: on ? "var(--rh-accent-fg)" : "var(--rh-text-muted)",
                 outline: on
-                  ? `2px solid ${LIME}`
-                  : "1px solid #1B212A",
+                  ? "1px solid var(--rh-accent)"
+                  : "1px solid var(--rh-border-subtle)",
               }}
             >
               {f.label}
@@ -399,91 +485,309 @@ export function TimesheetsAdminScreen({
       </div>
 
       {filter === "pending" ? (
-        <RhCard>
-          <RhCardHead
-            title={`À valider${pendingItems.length ? ` · ${pendingItems.length}` : ""}`}
-            right={
-              pendingItems.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <RhButton variant="secondary" disabled={busy} onClick={toggleAll}>
-                    {allSelected ? "Tout désélectionner" : "Tout sélectionner"}
-                  </RhButton>
-                  <RhButton
-                    disabled={busy || selected.size === 0}
-                    onClick={() => void onApproveSelected([...selected])}
-                  >
-                    Approuver ({selected.size})
-                  </RhButton>
-                </div>
-              ) : undefined
-            }
-          />
-          {pendingItems.length === 0 ? (
-            <div className="p-4 text-[12px]" style={{ color: "#8B95A5" }}>
+        pendingItems.length === 0 ? (
+          <RhCard>
+            <div className="p-6 text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
               Aucune feuille en attente
             </div>
-          ) : (
-            pendingItems.map((i) => {
-              const checked = selected.has(i.id);
-              return (
-                <div
-                  key={i.id}
-                  className="flex flex-wrap items-center gap-3 px-4 py-3"
-                  style={{ borderBottom: "1px solid #15191F" }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleOne(i.id)}
-                    aria-label={`Sélectionner ${i.who}`}
-                    className="cursor-pointer"
-                  />
-                  <RhAvatar
-                    initials={i.initials}
-                    color={i.color}
-                    size={26}
-                    src={i.avatarUrl}
-                  />
-                  <button
-                    type="button"
-                    className="flex-1 min-w-[140px] border-0 bg-transparent cursor-pointer text-left p-0"
-                    onClick={() => i.employeeId && onOpenFiche(i.employeeId)}
-                  >
-                    <div className="text-[12.5px] font-medium">{i.who}</div>
-                    <div
-                      className="rh-mono text-[10px]"
-                      style={{ color: "#7E8998" }}
-                    >
-                      {i.meta} · {i.title}
-                    </div>
-                  </button>
-                  {onCancel ? (
+          </RhCard>
+        ) : (
+          <div className="rh-layout-master-detail">
+            <RhCard>
+              <RhCardHead
+                title={`File · ${pendingItems.length}`}
+                right={
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <RhButton
                       variant="secondary"
                       disabled={busy}
-                      onClick={() => void onCancel(i.id, i.who)}
+                      onClick={toggleAll}
                     >
-                      Annuler
+                      {allSelected ? "Aucun" : "Tous"}
                     </RhButton>
-                  ) : null}
-                  <RhButton
-                    variant="danger"
-                    disabled={busy}
-                    onClick={() => void onRefuse(i.id, i.who)}
-                  >
-                    Refuser
-                  </RhButton>
-                  <RhButton
-                    disabled={busy}
-                    onClick={() => void onApprove(i.id, i.who)}
-                  >
-                    Approuver
-                  </RhButton>
-                </div>
-              );
-            })
-          )}
-        </RhCard>
+                    <RhButton
+                      disabled={busy || selected.size === 0}
+                      onClick={handleApproveSelected}
+                    >
+                      OK ({selected.size})
+                    </RhButton>
+                  </div>
+                }
+              />
+              <div
+                className="px-3 py-1.5 text-[10px]"
+                style={{
+                  color: "var(--rh-text-dim)",
+                  borderBottom: "1px solid var(--rh-divider-row)",
+                }}
+              >
+                ↑↓ pour naviguer
+              </div>
+              <div className="max-h-[min(72vh,780px)] overflow-y-auto">
+                {pendingItems.map((i) => {
+                  const checked = selected.has(i.id);
+                  const on = focused?.id === i.id;
+                  const week = String(i.detailRaw.week || "").replace(
+                    /^\d{4}-W/,
+                    "S"
+                  );
+                  const total = String(i.detailRaw.totalLabel || "—");
+                  const ot25 = String(i.detailRaw.ot25Label || "");
+                  const ot50 = String(i.detailRaw.ot50Label || "");
+                  const otMin =
+                    (ot25 && ot25 !== "0 h" && ot25 !== "0 h 00"
+                      ? ot25
+                      : null) ||
+                    (ot50 && ot50 !== "0 h" && ot50 !== "0 h 00"
+                      ? ot50
+                      : null);
+                  const hasWeekend = Array.isArray(i.detailRaw.days)
+                    ? (i.detailRaw.days as Array<Record<string, unknown>>).some(
+                        (d) => d.exception
+                      )
+                    : false;
+                  return (
+                    <div
+                      key={i.id}
+                      className="flex items-stretch gap-0"
+                      style={{
+                        borderBottom: "1px solid var(--rh-divider-row)",
+                        background: on
+                          ? "var(--rh-surface-selected)"
+                          : "transparent",
+                        borderLeft: `2px solid ${on ? "var(--rh-accent)" : "transparent"}`,
+                      }}
+                    >
+                      <label
+                        className="flex items-center px-3 cursor-pointer"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleOne(i.id)}
+                          aria-label={`Sélectionner ${i.who}`}
+                          className="cursor-pointer"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setFocusId(i.id)}
+                        className="flex-1 min-w-0 text-left flex items-center gap-2.5 py-2.5 pr-3 border-0 cursor-pointer bg-transparent"
+                        style={{ color: "var(--rh-text)" }}
+                      >
+                        <RhAvatar
+                          initials={i.initials}
+                          color={i.color}
+                          size={28}
+                          src={i.avatarUrl}
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="text-[12.5px] font-medium truncate"
+                              style={{ color: "var(--rh-text)" }}
+                            >
+                              {i.who}
+                            </span>
+                            {hasWeekend ? (
+                              <span
+                                className="shrink-0 w-1.5 h-1.5 rounded-full"
+                                style={{ background: "#C2410C" }}
+                                title="Week-end / férié"
+                              />
+                            ) : null}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="rh-mono shrink-0 rounded-[5px] px-1.5 py-0.5 text-[9.5px] font-semibold"
+                              style={{
+                                background: on
+                                  ? "var(--rh-chip)"
+                                  : "var(--rh-surface-inset)",
+                                color: "var(--rh-text)",
+                                border: "1px solid var(--rh-border-subtle)",
+                              }}
+                            >
+                              {week || "—"}
+                            </span>
+                            <span
+                              className="rh-mono text-[10px] truncate"
+                              style={{ color: "var(--rh-text-muted)" }}
+                            >
+                              {total}
+                              {otMin ? ` · HS ${otMin}` : ""}
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </RhCard>
+
+            {focused ? (
+              <RhCard strong>
+                {(() => {
+                  const hasOt = timesheetDetailHasOt(focused.detailRaw);
+                  const canApprove =
+                    !hasOt ||
+                    canApproveOtReview(managerReview, reviewedManagerId);
+                  const mustRefuse = hasOt && managerReview === "no";
+                  const defaultManagerId = (() => {
+                    const emp = employees.find(
+                      (e) => String(e.id) === String(focused.employeeId)
+                    );
+                    return emp?.managerId
+                      ? String(emp.managerId)
+                      : null;
+                  })();
+                  const managersForGate = (() => {
+                    const list = [...managers];
+                    if (
+                      defaultManagerId &&
+                      !list.some((m) => m.id === defaultManagerId)
+                    ) {
+                      const mgr = employees.find(
+                        (e) => String(e.id) === defaultManagerId
+                      );
+                      if (mgr) {
+                        list.unshift({
+                          id: defaultManagerId,
+                          name: String(mgr.name || "Manager N+1"),
+                          role: String(mgr.rhRole || "MANAGER"),
+                        });
+                      }
+                    }
+                    return list;
+                  })();
+                  return (
+                    <>
+                      <div
+                        className="sticky top-0 z-[2] flex flex-wrap items-center gap-3 px-4 py-3"
+                        style={{
+                          background: "var(--rh-surface)",
+                          borderBottom: "1px solid var(--rh-border-subtle)",
+                        }}
+                      >
+                        <RhAvatar
+                          initials={focused.initials}
+                          color={focused.color}
+                          size={36}
+                          src={focused.avatarUrl}
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="text-[15px] font-semibold truncate">
+                            {focused.who}
+                          </div>
+                          <div
+                            className="rh-mono text-[10px] truncate"
+                            style={{ color: "var(--rh-text-muted)" }}
+                          >
+                            {focused.meta}
+                            {focusIndex >= 0
+                              ? ` · ${focusIndex + 1}/${pendingItems.length}`
+                              : ""}
+                            {hasOt ? " · HS" : ""}
+                          </div>
+                        </div>
+                        {onCancel ? (
+                          <RhButton
+                            variant="secondary"
+                            disabled={busy}
+                            onClick={() =>
+                              void onCancel(focused.id, focused.who)
+                            }
+                          >
+                            Annuler
+                          </RhButton>
+                        ) : null}
+                        <RhButton
+                          variant="danger"
+                          disabled={busy}
+                          onClick={() =>
+                            void onRefuse(
+                              focused.id,
+                              focused.who,
+                              mustRefuse
+                                ? { note: MANAGER_OT_REFUSE_NOTE }
+                                : undefined
+                            )
+                          }
+                        >
+                          {mustRefuse ? "Refuser (HS non vues)" : "Refuser"}
+                        </RhButton>
+                        <RhButton
+                          disabled={busy || !canApprove || mustRefuse}
+                          title={
+                            mustRefuse
+                              ? "HS non vues → refuse la feuille"
+                              : hasOt && !canApprove
+                                ? "Atteste « Oui » et choisis le manager"
+                                : undefined
+                          }
+                          onClick={() =>
+                            void onApprove(focused.id, focused.who, {
+                              managerReviewed: hasOt ? true : undefined,
+                              managerReviewedWithId: hasOt
+                                ? reviewedManagerId || undefined
+                                : undefined,
+                            })
+                          }
+                        >
+                          Approuver
+                        </RhButton>
+                      </div>
+                      <div className="p-4 max-h-[min(72vh,780px)] overflow-y-auto flex flex-col gap-4">
+                        <TimesheetReviewDetail
+                          key={focused.id}
+                          detail={focused.detailRaw}
+                          comment={focused.comment}
+                        />
+                        {hasOt ? (
+                          <ManagerOtReviewGate
+                            value={managerReview}
+                            onChange={setManagerReview}
+                            managers={managersForGate}
+                            reviewedManagerId={reviewedManagerId}
+                            onReviewedManagerIdChange={setReviewedManagerId}
+                            defaultManagerId={defaultManagerId}
+                            ot25Label={
+                              typeof focused.detailRaw.ot25Label === "string"
+                                ? focused.detailRaw.ot25Label
+                                : null
+                            }
+                            ot50Label={
+                              typeof focused.detailRaw.ot50Label === "string"
+                                ? focused.detailRaw.ot50Label
+                                : null
+                            }
+                            onRefuseSuggested={() =>
+                              void onRefuse(focused.id, focused.who, {
+                                note: MANAGER_OT_REFUSE_NOTE,
+                              })
+                            }
+                          />
+                        ) : null}
+                        {focused.employeeId ? (
+                          <button
+                            type="button"
+                            className="border-0 bg-transparent cursor-pointer text-left text-[12.5px] font-medium p-0"
+                            style={{ color: LIME }}
+                            onClick={() => onOpenFiche(focused.employeeId)}
+                          >
+                            Voir la fiche collaborateur →
+                          </button>
+                        ) : null}
+                      </div>
+                    </>
+                  );
+                })()}
+              </RhCard>
+            ) : null}
+          </div>
+        )
       ) : null}
 
       {filter === "missing" ? (
@@ -531,11 +835,11 @@ export function TimesheetsAdminScreen({
             }
           />
           {missingLoading ? (
-            <div className="p-4 text-[12px]" style={{ color: "#8B95A5" }}>
+            <div className="p-4 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
               Chargement…
             </div>
           ) : missing.length === 0 ? (
-            <div className="p-4 text-[12px]" style={{ color: "#8B95A5" }}>
+            <div className="p-4 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
               Tout le monde a envoyé sa feuille pour S{isoWeek}.
             </div>
           ) : (
@@ -545,7 +849,7 @@ export function TimesheetsAdminScreen({
                 <div
                   key={m.employeeId}
                   className="flex flex-wrap items-center gap-3 px-4 py-3"
-                  style={{ borderBottom: "1px solid #15191F" }}
+                  style={{ borderBottom: "1px solid var(--rh-divider-row)" }}
                 >
                   <RhAvatar
                     initials={m.initials}
@@ -561,7 +865,7 @@ export function TimesheetsAdminScreen({
                     <div className="text-[12.5px] font-medium">{m.name}</div>
                     <div
                       className="rh-mono text-[10px]"
-                      style={{ color: "#7E8998" }}
+                      style={{ color: "var(--rh-text-muted)" }}
                     >
                       {m.department} · {m.matricule}
                       {reminderLabel
@@ -573,10 +877,10 @@ export function TimesheetsAdminScreen({
                   <RhBadge
                     bg={
                       m.status === "PAUSED"
-                        ? "rgba(240,194,78,.15)"
-                        : "rgba(242,96,78,.12)"
+                        ? "rgba(161,98,7,.15)"
+                        : "rgba(220,38,38,.12)"
                     }
-                    fg={m.status === "PAUSED" ? "#F0C24E" : "#F2604E"}
+                    fg={m.status === "PAUSED" ? "#A16207" : "#DC2626"}
                   >
                     {STATUS_LABEL[m.status] || m.status}
                   </RhBadge>
@@ -608,11 +912,11 @@ export function TimesheetsAdminScreen({
             }
           />
           {sigLoading && !sigItems.length ? (
-            <div className="p-4 text-[12px]" style={{ color: "#8B95A5" }}>
+            <div className="p-4 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
               Chargement…
             </div>
           ) : sigItems.length === 0 ? (
-            <div className="p-4 text-[12px]" style={{ color: "#8B95A5" }}>
+            <div className="p-4 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
               Aucune feuille validée en attente de signature
             </div>
           ) : (
@@ -620,13 +924,13 @@ export function TimesheetsAdminScreen({
               <div
                 key={t.id}
                 className="flex flex-wrap items-center gap-3 px-4 py-3"
-                style={{ borderBottom: "1px solid #15191F" }}
+                style={{ borderBottom: "1px solid var(--rh-divider-row)" }}
               >
                 <div className="flex-1 min-w-[160px]">
                   <div className="text-[12.5px] font-medium">{t.name}</div>
                   <div
                     className="rh-mono text-[10px]"
-                    style={{ color: "#7E8998" }}
+                    style={{ color: "var(--rh-text-muted)" }}
                   >
                     S{t.isoWeek} {t.isoYear} ·{" "}
                     {Math.round(t.totalMinutes / 60)} h
@@ -648,7 +952,7 @@ export function TimesheetsAdminScreen({
                   </RhButton>
                 )}
                 {t.signatureRequestedAt ? (
-                  <RhBadge bg="rgba(70,214,192,.13)" fg="#46D6C0">
+                  <RhBadge bg="rgba(15,118,110,.13)" fg="#0F766E">
                     DocuSeal · en attente
                   </RhBadge>
                 ) : (
@@ -680,21 +984,21 @@ export function TimesheetsAdminScreen({
             }
           />
           {sigLoading && !signedItems.length ? (
-            <div className="p-4 text-[12px]" style={{ color: "#8B95A5" }}>
+            <div className="p-4 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
               Chargement…
             </div>
           ) : signedItems.length === 0 ? (
-            <div className="p-4 text-[12px]" style={{ color: "#8B95A5" }}>
+            <div className="p-4 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
               Aucune feuille signée pour le moment
             </div>
           ) : (
             <>
               <div
                 className="flex flex-wrap items-end gap-3 px-4 py-3"
-                style={{ borderBottom: "1px solid #15191F" }}
+                style={{ borderBottom: "1px solid var(--rh-divider-row)" }}
               >
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px]" style={{ color: "#7E8998" }}>
+                  <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                     Salarié
                   </span>
                   <select
@@ -712,7 +1016,7 @@ export function TimesheetsAdminScreen({
                   </select>
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-[11px]" style={{ color: "#7E8998" }}>
+                  <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                     Mois
                   </span>
                   <select
@@ -729,7 +1033,7 @@ export function TimesheetsAdminScreen({
                     ))}
                   </select>
                 </label>
-                <span className="text-[12px]" style={{ color: "#7E8998" }}>
+                <span className="text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
                   {signedGrouped.reduce((s, g) => s + g.totalCount, 0)} feuille
                   {signedGrouped.reduce((s, g) => s + g.totalCount, 0) > 1
                     ? "s"
@@ -740,18 +1044,18 @@ export function TimesheetsAdminScreen({
               </div>
 
               {signedGrouped.length === 0 ? (
-                <div className="p-4 text-[12px]" style={{ color: "#8B95A5" }}>
+                <div className="p-4 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
                   Aucune feuille pour ce filtre
                 </div>
               ) : (
                 signedGrouped.map((emp) => (
                   <div
                     key={emp.employeeId}
-                    style={{ borderBottom: "1px solid #15191F" }}
+                    style={{ borderBottom: "1px solid var(--rh-divider-row)" }}
                   >
                     <div
                       className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5"
-                      style={{ background: "#0E1116" }}
+                      style={{ background: "var(--rh-surface-inset)" }}
                     >
                       <button
                         type="button"
@@ -762,13 +1066,13 @@ export function TimesheetsAdminScreen({
                       >
                         <div
                           className="text-[13px] font-semibold"
-                          style={{ color: "#E7ECF2" }}
+                          style={{ color: "var(--rh-text)" }}
                         >
                           {emp.name}
                         </div>
                         <div
                           className="text-[11px]"
-                          style={{ color: "#7E8998" }}
+                          style={{ color: "var(--rh-text-muted)" }}
                         >
                           {emp.totalCount} feuille
                           {emp.totalCount > 1 ? "s" : ""}
@@ -783,14 +1087,14 @@ export function TimesheetsAdminScreen({
                           className="px-4 py-1.5 text-[11px] font-semibold uppercase tracking-[0.04em]"
                           style={{
                             color: LIME,
-                            background: "rgba(229,242,181,.06)",
-                            borderTop: "1px solid #15191F",
+                            background: "rgba(10,10,10,0.053)",
+                            borderTop: "1px solid var(--rh-divider-row)",
                           }}
                         >
                           {month.label}
                           <span
                             className="ml-2 font-normal normal-case tracking-normal"
-                            style={{ color: "#7E8998" }}
+                            style={{ color: "var(--rh-text-muted)" }}
                           >
                             · {month.items.length} semaine
                             {month.items.length > 1 ? "s" : ""}
@@ -812,18 +1116,18 @@ export function TimesheetsAdminScreen({
                             <div
                               key={t.id}
                               className="flex flex-wrap items-center gap-3 px-4 py-2.5"
-                              style={{ borderTop: "1px solid #12161C" }}
+                              style={{ borderTop: "1px solid var(--rh-surface-control)" }}
                             >
                               <div className="flex-1 min-w-[140px]">
                                 <div
                                   className="rh-mono text-[12.5px] font-medium"
-                                  style={{ color: "#E7ECF2" }}
+                                  style={{ color: "var(--rh-text)" }}
                                 >
                                   S{t.isoWeek} · {t.isoYear}
                                 </div>
                                 <div
                                   className="rh-mono text-[10px]"
-                                  style={{ color: "#7E8998" }}
+                                  style={{ color: "var(--rh-text-muted)" }}
                                 >
                                   {Math.round(t.totalMinutes / 60)} h
                                   {signedLabel
@@ -831,7 +1135,7 @@ export function TimesheetsAdminScreen({
                                     : ""}
                                 </div>
                               </div>
-                              <RhBadge bg="rgba(70,214,192,.13)" fg="#46D6C0">
+                              <RhBadge bg="rgba(15,118,110,.13)" fg="#0F766E">
                                 Signée
                               </RhBadge>
                               {pdfHref ? (

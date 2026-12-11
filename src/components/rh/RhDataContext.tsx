@@ -50,7 +50,16 @@ type RhDataCtx = {
   loading: boolean;
   error: string | null;
   refresh: () => Promise<void>;
-  approve: (id: string, note?: string) => Promise<void>;
+  approve: (
+    id: string,
+    noteOrOpts?:
+      | string
+      | {
+          note?: string;
+          managerReviewed?: boolean;
+          managerReviewedWithId?: string;
+        }
+  ) => Promise<void>;
   refuse: (id: string, note?: string) => Promise<void>;
 };
 
@@ -112,11 +121,28 @@ export function RhDataProvider({
   }, [refresh]);
 
   const approve = useCallback(
-    async (id: string, note?: string) => {
+    async (
+      id: string,
+      noteOrOpts?:
+        | string
+        | {
+            note?: string;
+            managerReviewed?: boolean;
+            managerReviewedWithId?: string;
+          }
+    ) => {
+      const opts =
+        typeof noteOrOpts === "string"
+          ? { note: noteOrOpts }
+          : noteOrOpts || {};
       const res = await fetch(`/api/rh/requests/${id}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ note }),
+        body: JSON.stringify({
+          note: opts.note,
+          managerReviewed: opts.managerReviewed === true,
+          managerReviewedWithId: opts.managerReviewedWithId || undefined,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {

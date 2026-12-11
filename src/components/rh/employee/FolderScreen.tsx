@@ -196,7 +196,7 @@ export function FolderScreen() {
                   <div
                     key={d.id}
                     className="flex items-center gap-3 px-3 py-2.5"
-                    style={{ borderBottom: "1px solid #15191F" }}
+                    style={{ borderBottom: "1px solid var(--rh-divider-row)" }}
                   >
                     <FileText size={14} style={{ color: EMP_COLORS.dim }} />
                     <div className="flex-1 min-w-0">
@@ -278,7 +278,7 @@ export function FolderScreen() {
               <div className="flex items-center gap-3">
                 <RhAvatar
                   initials={me?.employee.initials || "??"}
-                  color={me?.employee.avatarColor || "#E5F2B5"}
+                  color={me?.employee.avatarColor || "var(--rh-accent)"}
                   size={56}
                   radius={14}
                   src={avatarUrl}

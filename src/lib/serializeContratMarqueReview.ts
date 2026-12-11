@@ -64,6 +64,8 @@ export type CommentRow = {
   auteurRole: string;
   contenu: string;
   createdAt: string;
+  /** Null = commentaire legacy (avant le versioning) → rattaché à la V1. */
+  versionId: string | null;
 };
 
 export function annotationsForClient(rows: ContratMarqueAnnotation[]): AnnotationRow[] {
@@ -88,10 +90,23 @@ export function commentairesForClient(rows: ContratMarqueCommentaire[]): Comment
     auteurRole: c.auteurRole,
     contenu: c.contenu,
     createdAt: c.createdAt.toISOString(),
+    versionId: c.versionId ?? null,
   }));
 }
 
-/** Messages du fil « général » : version actuelle uniquement + legacy `versionId` null (avant le champ). */
+/** Messages visibles pour une version donnée (+ legacy `versionId` null sur la V1). */
+export function commentairesForVersion(
+  commentaires: CommentRow[],
+  version: { id: string; numero: number } | null,
+  hasVersions: boolean
+): CommentRow[] {
+  if (!hasVersions || !version) return commentaires;
+  return commentaires.filter(
+    (c) => c.versionId === version.id || (c.versionId == null && version.numero === 1)
+  );
+}
+
+/** @deprecated Prefer `commentairesForClient` + filtre client par version. */
 export function commentairesForCurrentVersionOnly(collab: {
   contratMarqueVersionActuelle: number;
   contratMarqueVersions: { id: string; numero: number }[];
@@ -106,8 +121,9 @@ export function commentairesForCurrentVersionOnly(collab: {
   if (!latest) {
     return commentairesForClient(collab.contratMarqueCommentaires);
   }
-  const filtered = collab.contratMarqueCommentaires.filter(
-    (c) => c.versionId == null || c.versionId === latest.id
+  return commentairesForVersion(
+    commentairesForClient(collab.contratMarqueCommentaires),
+    latest,
+    true
   );
-  return commentairesForClient(filtered);
 }

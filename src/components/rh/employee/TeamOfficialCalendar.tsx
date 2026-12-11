@@ -21,6 +21,14 @@ import {
   TT,
   type PlanningEmp,
 } from "@/components/rh/people/people-utils";
+import {
+  AUTHORIZED,
+  HOL,
+  RECUP,
+  RH_STATUS,
+  SCHOOL,
+  UNPAID,
+} from "@/components/rh/palette";
 
 export type TeamCalKind = "ABSENCE" | "TT";
 
@@ -131,13 +139,13 @@ export function TeamOfficialCalendar({
       : ([
           ["CP", "Congés payés", CP],
           ["RTT", "RTT", RTT],
-          ["Réc", "Récup", RTT],
-          ["CNP", "Sans solde", "#8B95A5"],
+          ["Réc", "Récup", RECUP],
+          ["CNP", "Sans solde", UNPAID],
           ["Mal", "Maladie", SICK],
-          ["Éco", "École", "#B48CF0"],
-          ["Aut", "Autres", "#8ED98A"],
-          ["…", "En attente", "#F2874E"],
-          ["Fér", "Férié", "#A78BFA"],
+          ["Éco", "École", SCHOOL],
+          ["Aut", "Autres", AUTHORIZED],
+          ["…", "En attente", RH_STATUS.pending],
+          ["Fér", "Férié", HOL],
         ] as const);
 
   return (
@@ -180,7 +188,7 @@ export function TeamOfficialCalendar({
               </RhButton>
               <span
                 className="rh-mono whitespace-nowrap px-1 text-[11px]"
-                style={{ color: "#8B95A5" }}
+                style={{ color: "var(--rh-text-muted)" }}
               >
                 {range.days[0]?.slice(5) || "—"} →{" "}
                 {range.days[range.days.length - 1]?.slice(5) || "—"}
@@ -241,7 +249,7 @@ export function TeamOfficialCalendar({
 
           <div
             className="flex flex-wrap items-center justify-between gap-2 text-[12px]"
-            style={{ color: "#8B95A5" }}
+            style={{ color: "var(--rh-text-muted)" }}
           >
             <span>
               {loading
@@ -272,7 +280,7 @@ export function TeamOfficialCalendar({
                   className="rh-gantt-legend-code"
                   style={{
                     background: color,
-                    color: "#0E1116",
+                    color: "#FFFFFF",
                     borderColor: color,
                   }}
                 >
@@ -287,13 +295,13 @@ export function TeamOfficialCalendar({
 
       {loading && byDept.length === 0 ? (
         <RhCard>
-          <div className="p-6 text-[13px]" style={{ color: "#8B95A5" }}>
+          <div className="p-6 text-[13px]" style={{ color: "var(--rh-text-muted)" }}>
             Chargement du planning…
           </div>
         </RhCard>
       ) : byDept.length === 0 ? (
         <RhCard>
-          <div className="p-6 text-[13px]" style={{ color: "#8B95A5" }}>
+          <div className="p-6 text-[13px]" style={{ color: "var(--rh-text-muted)" }}>
             {kind === "TT"
               ? "Personne en télétravail sur cette période."
               : "Aucune absence sur cette période."}
@@ -305,7 +313,7 @@ export function TeamOfficialCalendar({
             <RhCardHead
               title={pole}
               badge={
-                <RhBadge bg="#1D2530" fg="#8B95A5">
+                <RhBadge bg="var(--rh-chip)" fg="var(--rh-text-muted)">
                   {rows.length}
                 </RhBadge>
               }

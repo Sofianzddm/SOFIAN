@@ -50,9 +50,11 @@ export async function GET(request: NextRequest) {
     take: 100,
   });
 
-  // Enrichir si la relation n’est pas liée (payload-only)
-  const items = await Promise.all(
-    requests.map(async (r) => {
+  // Enrichir si la relation n’est pas liée (payload-only).
+  // `null` = à exclure (ex. feuille déjà validée mais request encore PENDING).
+  const items = (
+    await Promise.all(
+      requests.map(async (r) => {
       const payload = r.payload as Record<string, unknown>;
       let detail: Record<string, unknown> = {
         comment: r.comment,
@@ -131,6 +133,24 @@ export async function GET(request: NextRequest) {
             include: { days: { orderBy: { date: "asc" } } },
           });
         }
+        // Désync : feuille déjà validée/signée mais demande encore PENDING → sortir de l’inbox
+        if (
+          ts &&
+          (ts.status === "APPROVED" || ts.status === "SIGNED") &&
+          (r.status === "PENDING" || r.status === "PAUSED")
+        ) {
+          await prisma.rhRequest.update({
+            where: { id: r.id },
+            data: {
+              status: "APPROVED",
+              reviewedAt: r.reviewedAt ?? new Date(),
+              reviewNote:
+                r.reviewNote ||
+                "Auto-sync : feuille déjà validée (statut timesheet)",
+            },
+          });
+          return null;
+        }
         if (
           ts &&
           (ts.status === "DRAFT" ||
@@ -143,6 +163,7 @@ export async function GET(request: NextRequest) {
         detail = {
           ...detail,
           timesheetId: ts?.id,
+          timesheetStatus: ts?.status ?? null,
           week: ts
             ? `${ts.isoYear}-W${String(ts.isoWeek).padStart(2, "0")}`
             : null,
@@ -162,9 +183,6 @@ export async function GET(request: NextRequest) {
                       ? minutesToLabel(prem.premium50)
                       : null,
                   otPremiumTotalLabel: minutesToLabel(prem.premiumTotal),
-                  paidEquivalentLabel: minutesToLabel(
-                    ts.totalMinutes + prem.premiumTotal
-                  ),
                 };
               })()
             : {}),
@@ -244,8 +262,39 @@ export async function GET(request: NextRequest) {
           matricule: r.employee.matricule,
         },
       };
-    })
-  );
+      })
+    )
+  ).filter((item): item is NonNullable<typeof item> => item != null);
 
-  return NextResponse.json({ items });
+  // Dédupliquer les feuilles : 1 entrée inbox max par timesheetId (la plus récente)
+  const seenTimesheets = new Set<string>();
+  const deduped = [];
+  for (const item of items) {
+    if (item.type === "TIMESHEET") {
+      const tid = String(
+        (item.detail as { timesheetId?: string } | undefined)?.timesheetId ||
+          (item.payload as { timesheetId?: string } | undefined)?.timesheetId ||
+          ""
+      );
+      if (tid) {
+        if (seenTimesheets.has(tid)) {
+          // Orpheline plus ancienne → fermer pour ne plus polluer
+          if (item.status === "PENDING" || item.status === "PAUSED") {
+            await prisma.rhRequest.update({
+              where: { id: item.id },
+              data: {
+                status: "CANCELLED",
+                reviewNote: "Doublon inbox — même feuille déjà en file",
+              },
+            });
+          }
+          continue;
+        }
+        seenTimesheets.add(tid);
+      }
+    }
+    deduped.push(item);
+  }
+
+  return NextResponse.json({ items: deduped });
 }

@@ -159,9 +159,9 @@ export async function GET(request: NextRequest) {
   if (overdueTasks.length > 0) {
     reminders.push({
       id: "tasks-overdue",
-      bar: "#F2604E",
+      bar: "#DC2626",
       tag: "Tâches",
-      tagBg: "#F2604E",
+      tagBg: "#DC2626",
       title:
         overdueTasks.length === 1
           ? `Tâche en retard : ${overdueTasks[0].title}`
@@ -177,9 +177,9 @@ export async function GET(request: NextRequest) {
   } else if (openTasksCount > 0) {
     reminders.push({
       id: "tasks-open",
-      bar: "#7C8CF8",
+      bar: "#4338CA",
       tag: "Tâches",
-      tagBg: "#7C8CF8",
+      tagBg: "#4338CA",
       title:
         openTasksCount === 1
           ? `1 tâche à traiter : ${openTasks[0].title}`
@@ -217,9 +217,9 @@ export async function GET(request: NextRequest) {
   if (pendingTt) {
     reminders.push({
       id: "tt-pending",
-      bar: "#7C8CF8",
+      bar: "#4338CA",
       tag: "TT",
-      tagBg: "#7C8CF8",
+      tagBg: "#4338CA",
       title: pendingTt.title,
       meta: `${pendingTt.reference} · en attente de validation manager`,
       cta: "Voir",
@@ -234,9 +234,9 @@ export async function GET(request: NextRequest) {
   ) {
     reminders.push({
       id: "tt-declare",
-      bar: "#7C8CF8",
+      bar: "#4338CA",
       tag: "Présence",
-      tagBg: "#7C8CF8",
+      tagBg: "#4338CA",
       title: "Déclare ta présence de la semaine",
       meta: `Droit ${emp.remoteAgreement} j TT — le TT part en validation`,
       cta: "Déclarer",
@@ -254,9 +254,9 @@ export async function GET(request: NextRequest) {
   if (addrPending) {
     reminders.push({
       id: "addr-pending",
-      bar: "#7C8CF8",
+      bar: "#4338CA",
       tag: "Adresse",
-      tagBg: "#7C8CF8",
+      tagBg: "#4338CA",
       title: "Adresse TT en validation",
       meta: addrPending.reference,
       cta: "Voir",
@@ -270,9 +270,9 @@ export async function GET(request: NextRequest) {
   if (!empRow?.remoteAddressLine1 && emp.remoteAgreement > 0 && !addrPending) {
     reminders.push({
       id: "addr-missing",
-      bar: "#F0C24E",
+      bar: "#A16207",
       tag: "Adresse",
-      tagBg: "#F0C24E",
+      tagBg: "#A16207",
       title: "Renseigne ton adresse de télétravail",
       meta: "Validation RH obligatoire",
       cta: "Compléter",
@@ -289,9 +289,9 @@ export async function GET(request: NextRequest) {
     if (daysLeft <= 45) {
       reminders.push({
         id: "recup-expire",
-        bar: "#F2874E",
+        bar: "#C2410C",
         tag: "Récup",
-        tagBg: "#F2874E",
+        tagBg: "#C2410C",
         title: `Récupération à poser (${recupBal.bookable.toFixed(1).replace(".", ",")} j)`,
         meta:
           daysLeft <= 0
@@ -315,9 +315,9 @@ export async function GET(request: NextRequest) {
   if (openTs && today.getDay() >= 4) {
     reminders.push({
       id: "ts-week",
-      bar: "#F0C24E",
+      bar: "#A16207",
       tag: "Temps",
-      tagBg: "#F0C24E",
+      tagBg: "#A16207",
       title: `Feuille S${info.isoWeek} non soumise`,
       meta: "Pense à la valider avant la fin de semaine",
       cta: "Saisir",
@@ -328,9 +328,9 @@ export async function GET(request: NextRequest) {
   if (drafts.length > 0) {
     reminders.push({
       id: "ndf-draft",
-      bar: "#F2874E",
+      bar: "#C2410C",
       tag: "Frais",
-      tagBg: "#F2874E",
+      tagBg: "#C2410C",
       title:
         drafts.length === 1
           ? "Une note de frais en brouillon"
@@ -355,9 +355,9 @@ export async function GET(request: NextRequest) {
 
   const refusedTodos = recentRefused.map((r) => ({
     id: `refused-${r.id}`,
-    bar: "#F2604E",
+    bar: "#DC2626",
     tag: "Refus",
-    tagBg: "#F2604E",
+    tagBg: "#DC2626",
     title: r.title,
     meta: r.reviewNote?.trim()
       ? `Motif : ${r.reviewNote.trim()}`
@@ -377,9 +377,9 @@ export async function GET(request: NextRequest) {
     ...reminders,
     ...pending.map((p) => ({
       id: p.id,
-      bar: p.status === "PAUSED" ? "#F2604E" : "#F0C24E",
+      bar: p.status === "PAUSED" ? "#DC2626" : "#A16207",
       tag: p.type,
-      tagBg: p.status === "PAUSED" ? "#F2604E" : "#F0C24E",
+      tagBg: p.status === "PAUSED" ? "#DC2626" : "#A16207",
       title: p.title,
       meta: p.comment || p.reference,
       cta: "Voir",
@@ -403,7 +403,7 @@ export async function GET(request: NextRequest) {
           .filter((b) => b.bookable > 0)
           .map((b) => `${b.bookable.toFixed(1)} ${b.accountCode}`)
           .join(" · ") || "Aucun",
-        tone: "#E5F2B5",
+        tone: "#0A0A0A",
       },
       {
         id: "cp",
@@ -414,7 +414,7 @@ export async function GET(request: NextRequest) {
           cpBookable > 0
             ? "Disponibles"
             : `Disponibles le ${unlock.toLocaleDateString("fr-FR")}`,
-        tone: "#46D6C0",
+        tone: "#0F766E",
         locked: cpBookable === 0,
       },
       {
@@ -423,7 +423,7 @@ export async function GET(request: NextRequest) {
         value: ((ot25 + ot50) / 60).toFixed(1).replace(".", ","),
         unit: "h",
         sub: `${minutesToLabel(ot25)} à 25 % · ${minutesToLabel(ot50)} à 50 %`,
-        tone: "#F0C24E",
+        tone: "#A16207",
       },
       {
         id: "frais",
@@ -431,7 +431,7 @@ export async function GET(request: NextRequest) {
         value: String(Math.round(fraisTotal)),
         unit: "€",
         sub: `${drafts.length} brouillon${drafts.length > 1 ? "s" : ""}`,
-        tone: "#F2874E",
+        tone: "#C2410C",
       },
     ],
     todos,

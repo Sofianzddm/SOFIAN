@@ -32,6 +32,11 @@ async function decide(
   const { id } = await ctx.params;
   const body = await request.json().catch(() => ({}));
   const note = typeof body.note === "string" ? body.note : undefined;
+  const managerReviewed = body.managerReviewed === true;
+  const managerReviewedWithId =
+    typeof body.managerReviewedWithId === "string"
+      ? body.managerReviewedWithId
+      : undefined;
 
   const req = await prisma.rhRequest.findUnique({ where: { id } });
   if (!req) return NextResponse.json({ error: "Introuvable" }, { status: 404 });
@@ -62,6 +67,8 @@ async function decide(
         reviewerId: session.employee.id,
         action: approve ? "approve" : "refuse",
         note,
+        managerReviewed: approve ? managerReviewed : undefined,
+        managerReviewedWithId: approve ? managerReviewedWithId : undefined,
       });
     } else if (req.type === "EXPENSE") {
       const reportId = (req.payload as { reportId?: string })?.reportId;

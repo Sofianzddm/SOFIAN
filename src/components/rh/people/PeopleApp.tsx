@@ -38,6 +38,7 @@ import {
 } from "@/components/rh/people/people-utils";
 import { PlanningGanttScreen } from "@/components/rh/people/screens/PlanningGanttScreen";
 import { ApprovalsInboxScreen } from "@/components/rh/people/screens/ApprovalsInboxScreen";
+import { timesheetDetailHasOt } from "@/components/rh/people/screens/ManagerOtReviewGate";
 import { TimesheetsAdminScreen } from "@/components/rh/people/screens/TimesheetsAdminScreen";
 import { PayrollScreen } from "@/components/rh/people/screens/PayrollScreen";
 import { ManageAdminScreen } from "@/components/rh/people/screens/ManageAdminScreen";
@@ -227,12 +228,19 @@ function PeopleAppInner() {
     setMsgTone(tone);
   }
 
-  async function handleApprove(id: string, who: string) {
+  async function handleApprove(
+    id: string,
+    who: string,
+    opts?: { managerReviewed?: boolean; managerReviewedWithId?: string }
+  ) {
     if (!window.confirm(`Approuver la demande de ${who} ?`)) return;
     setBusy(true);
     flash("");
     try {
-      await approve(id);
+      await approve(id, {
+        managerReviewed: opts?.managerReviewed === true,
+        managerReviewedWithId: opts?.managerReviewedWithId,
+      });
       flash("Demande approuvée");
       void loadSignatures();
     } catch (e) {
@@ -242,11 +250,34 @@ function PeopleAppInner() {
     }
   }
 
-  async function handleRefuse(id: string, who: string) {
+  const managerOptions = useMemo(
+    () =>
+      employees
+        .filter((e) => {
+          const role = String(e.rhRole || "");
+          return role === "MANAGER" || role === "HR";
+        })
+        .map((e) => ({
+          id: String(e.id),
+          name: String(e.name || "—"),
+          role: String(e.rhRole || ""),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, "fr")),
+    [employees]
+  );
+
+  async function handleRefuse(
+    id: string,
+    who: string,
+    opts?: { note?: string }
+  ) {
     if (!window.confirm(`Refuser la demande de ${who} ?`)) return;
-    const motif = window.prompt("Motif du refus (obligatoire) :");
-    if (motif == null) return;
-    const trimmed = motif.trim();
+    let trimmed = (opts?.note || "").trim();
+    if (!trimmed) {
+      const motif = window.prompt("Motif du refus (obligatoire) :");
+      if (motif == null) return;
+      trimmed = motif.trim();
+    }
     if (!trimmed) {
       flash("Indique un motif de refus — le collaborateur le verra sur son accueil", "err");
       return;
@@ -302,6 +333,18 @@ function PeopleAppInner() {
   async function handleApproveAll() {
     const n = inboxItems.length;
     if (!n) return;
+    const withOtTs = inboxItems.filter(
+      (i) =>
+        i.kind === "TIMESHEET" &&
+        timesheetDetailHasOt(i.detailRaw as Record<string, unknown>)
+    );
+    if (withOtTs.length > 0) {
+      flash(
+        `Impossible en masse : ${withOtTs.length} feuille${withOtTs.length > 1 ? "s" : ""} avec HS (vue manager requise — valide-les une par une)`,
+        "err"
+      );
+      return;
+    }
     if (!window.confirm(`Approuver ${n} demande${n > 1 ? "s" : ""} ?`)) return;
     setBusy(true);
     flash("");
@@ -516,7 +559,7 @@ function PeopleAppInner() {
     return (
       <div
         className="grid min-h-screen place-items-center text-[14px]"
-        style={{ background: "#08090C", color: "#8B95A5" }}
+        style={{ background: "var(--rh-bg)", color: "var(--rh-text-muted)" }}
       >
         Chargement de l’espace manager…
       </div>
@@ -529,7 +572,7 @@ function PeopleAppInner() {
   });
 
   return (
-    <div className="min-h-screen" style={{ background: "#08090C" }}>
+    <div className="min-h-screen" style={{ background: "var(--rh-bg)" }}>
       <RhTopBar
         badge="Console RH"
         searchPlaceholder="Aller à Absences, Planning…"
@@ -582,7 +625,7 @@ function PeopleAppInner() {
       {msg ? (
         <div
           className="px-[18px] pt-3 text-[12.5px]"
-          style={{ color: msgTone === "err" ? "#F2604E" : LIME }}
+          style={{ color: msgTone === "err" ? "#DC2626" : LIME }}
         >
           {msg}
         </div>
@@ -607,16 +650,16 @@ function PeopleAppInner() {
             <RhCard>
               <RhCardHead title="Absents aujourd'hui" />
               {(planning?.absentToday || []).length === 0 ? (
-                <div className="p-4 text-[12px]" style={{ color: "#8B95A5" }}>Personne</div>
+                <div className="p-4 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>Personne</div>
               ) : (
                 planning!.absentToday.map((p) => (
-                  <div key={p.id} className="flex items-center gap-2 px-4 py-[11px]" style={{ borderBottom: "1px solid #15191F" }}>
+                  <div key={p.id} className="flex items-center gap-2 px-4 py-[11px]" style={{ borderBottom: "1px solid var(--rh-divider-row)" }}>
                     <RhAvatar initials={p.initials} color={p.color} size={26} />
                     <div className="flex-1">
                       <div className="text-[12.5px] font-medium">{p.name}</div>
-                      <div className="rh-mono text-[9px]" style={{ color: "#5F6978" }}>{p.department}</div>
+                      <div className="rh-mono text-[9px]" style={{ color: "var(--rh-text-dim)" }}>{p.department}</div>
                     </div>
-                    <RhBadge bg="rgba(70,214,192,.13)" fg={CP}>{p.kind}</RhBadge>
+                    <RhBadge bg="rgba(15,118,110,.13)" fg={CP}>{p.kind}</RhBadge>
                   </div>
                 ))
               )}
@@ -628,11 +671,11 @@ function PeopleAppInner() {
                   <div key={c.dept}>
                     <div className="flex justify-between text-[12px] mb-1">
                       <span>{c.dept}</span>
-                      <span className="rh-mono" style={{ color: "#8B95A5" }}>{c.label}</span>
+                      <span className="rh-mono" style={{ color: "var(--rh-text-muted)" }}>{c.label}</span>
                     </div>
-                    <div className="h-1.5 rounded-full relative" style={{ background: "#1D2530" }}>
+                    <div className="h-1.5 rounded-full relative" style={{ background: "var(--rh-chip)" }}>
                       <div className="h-full rounded-full" style={{ width: `${c.pct}%`, background: c.color }} />
-                      <div className="absolute top-0 bottom-0 w-px" style={{ left: "60%", background: "rgba(242,96,78,.5)" }} />
+                      <div className="absolute top-0 bottom-0 w-px" style={{ left: "60%", background: "rgba(220,38,38,.5)" }} />
                     </div>
                   </div>
                 ))}
@@ -655,13 +698,13 @@ function PeopleAppInner() {
                 <RhCardHead
                   title="Qui est absent cette semaine ?"
                   badge={
-                    <RhBadge bg="#1D2530" fg="#8B95A5">
+                    <RhBadge bg="var(--rh-chip)" fg="var(--rh-text-muted)">
                       {thisWeekAbsences.length}
                     </RhBadge>
                   }
                 />
                 {thisWeekAbsences.length === 0 ? (
-                  <div className="p-4 text-[12px]" style={{ color: "#8B95A5" }}>
+                  <div className="p-4 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
                     Personne n&apos;est absent sur la semaine en cours.
                   </div>
                 ) : (
@@ -673,19 +716,19 @@ function PeopleAppInner() {
                       className="w-full text-left flex items-center gap-3 px-4 py-[11px] border-0 cursor-pointer"
                       style={{
                         background: "transparent",
-                        borderBottom: "1px solid #15191F",
+                        borderBottom: "1px solid var(--rh-divider-row)",
                       }}
                     >
                       <RhAvatar initials={a.initials} color={a.color} size={26} />
                       <div className="flex-1 min-w-0">
                         <div className="text-[12.5px] font-medium truncate">{a.name}</div>
-                        <div className="rh-mono text-[9.5px]" style={{ color: "#7E8998" }}>
+                        <div className="rh-mono text-[9.5px]" style={{ color: "var(--rh-text-muted)" }}>
                           {a.department} · {formatFr(a.from)}
                           {a.from !== a.to ? ` → ${formatFr(a.to)}` : ""} · {a.days} j
                         </div>
                       </div>
                       <RhBadge
-                        bg="rgba(70,214,192,.13)"
+                        bg="rgba(15,118,110,.13)"
                         fg={KIND_COLOR[a.kind] || CP}
                       >
                         {KIND_LABEL[a.kind] || a.kind}
@@ -699,13 +742,13 @@ function PeopleAppInner() {
                 <RhCardHead
                   title="À venir"
                   badge={
-                    <RhBadge bg="#1D2530" fg="#8B95A5">
+                    <RhBadge bg="var(--rh-chip)" fg="var(--rh-text-muted)">
                       {upcomingAbsences.length}
                     </RhBadge>
                   }
                 />
                 {upcomingAbsences.length === 0 ? (
-                  <div className="p-4 text-[12px]" style={{ color: "#8B95A5" }}>
+                  <div className="p-4 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
                     Aucune absence planifiée après cette semaine.
                   </div>
                 ) : (
@@ -717,19 +760,19 @@ function PeopleAppInner() {
                       className="w-full text-left flex items-center gap-3 px-4 py-[11px] border-0 cursor-pointer"
                       style={{
                         background: "transparent",
-                        borderBottom: "1px solid #15191F",
+                        borderBottom: "1px solid var(--rh-divider-row)",
                       }}
                     >
                       <RhAvatar initials={a.initials} color={a.color} size={26} />
                       <div className="flex-1 min-w-0">
                         <div className="text-[12.5px] font-medium truncate">{a.name}</div>
-                        <div className="rh-mono text-[9.5px]" style={{ color: "#7E8998" }}>
+                        <div className="rh-mono text-[9.5px]" style={{ color: "var(--rh-text-muted)" }}>
                           {formatFr(a.from)}
                           {a.from !== a.to ? ` → ${formatFr(a.to)}` : ""} · {a.days} j
                         </div>
                       </div>
                       <RhBadge
-                        bg="rgba(70,214,192,.13)"
+                        bg="rgba(15,118,110,.13)"
                         fg={KIND_COLOR[a.kind] || CP}
                       >
                         {KIND_LABEL[a.kind] || a.kind}
@@ -743,7 +786,7 @@ function PeopleAppInner() {
             <RhCard>
               <RhCardHead title="Soldes posables" />
               {employees.length === 0 ? (
-                <div className="p-4 text-[12px]" style={{ color: "#8B95A5" }}>
+                <div className="p-4 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
                   Aucun collaborateur
                 </div>
               ) : (
@@ -768,7 +811,7 @@ function PeopleAppInner() {
                       className="w-full text-left flex items-center gap-3 px-4 py-[11px] border-0 cursor-pointer"
                       style={{
                         background: "transparent",
-                        borderBottom: "1px solid #15191F",
+                        borderBottom: "1px solid var(--rh-divider-row)",
                       }}
                     >
                       <RhAvatar
@@ -781,7 +824,7 @@ function PeopleAppInner() {
                         <div className="text-[12.5px] font-medium truncate">
                           {String(e.name)}
                         </div>
-                        <div className="rh-mono text-[9px]" style={{ color: "#5F6978" }}>
+                        <div className="rh-mono text-[9px]" style={{ color: "var(--rh-text-dim)" }}>
                           {byCode.length
                             ? byCode
                                 .map((x) => `${x.code} ${x.sum.toFixed(1)}`)
@@ -822,16 +865,16 @@ function PeopleAppInner() {
               const travel = e.events.filter((x) => x.kind === "TRAVEL").length;
               const site = e.events.filter((x) => x.kind === "SITE").length;
               return (
-                <div key={e.id} className="flex items-center gap-3 px-4 py-[11px]" style={{ borderBottom: "1px solid #15191F" }}>
+                <div key={e.id} className="flex items-center gap-3 px-4 py-[11px]" style={{ borderBottom: "1px solid var(--rh-divider-row)" }}>
                   <RhAvatar initials={e.initials} color={e.color} size={26} />
                   <div className="flex-1">
                     <div className="text-[12.5px] font-medium">{e.name}</div>
-                    <div className="rh-mono text-[9px]" style={{ color: "#5F6978" }}>{e.department}</div>
+                    <div className="rh-mono text-[9px]" style={{ color: "var(--rh-text-dim)" }}>{e.department}</div>
                   </div>
-                  <span className="rh-mono text-[11px]" style={{ color: "#8B95A5" }}>{office} bureau</span>
+                  <span className="rh-mono text-[11px]" style={{ color: "var(--rh-text-muted)" }}>{office} bureau</span>
                   <span className="rh-mono text-[11px]" style={{ color: TT }}>{tt} TT</span>
-                  <span className="rh-mono text-[11px]" style={{ color: "#F2874E" }}>{travel} dépl.</span>
-                  <span className="rh-mono text-[11px]" style={{ color: "#F0C24E" }}>{site} site</span>
+                  <span className="rh-mono text-[11px]" style={{ color: "#C2410C" }}>{travel} dépl.</span>
+                  <span className="rh-mono text-[11px]" style={{ color: "#A16207" }}>{site} site</span>
                 </div>
               );
             })}
@@ -841,12 +884,32 @@ function PeopleAppInner() {
 
       {screen === "time" && (
         <TimesheetsAdminScreen
-          pendingItems={inboxItems.filter((i) => i.kind === "TIMESHEET")}
+          pendingItems={(() => {
+            const raw = inboxItems.filter(
+              (i) =>
+                i.kind === "TIMESHEET" &&
+                i.status !== "APPROVED" &&
+                i.status !== "REFUSED" &&
+                i.status !== "SIGNED" &&
+                i.status !== "CANCELLED" &&
+                String(i.detailRaw.timesheetStatus || "") !== "APPROVED" &&
+                String(i.detailRaw.timesheetStatus || "") !== "SIGNED"
+            );
+            const seen = new Set<string>();
+            return raw.filter((i) => {
+              const tid = String(i.detailRaw.timesheetId || i.id);
+              if (seen.has(tid)) return false;
+              seen.add(tid);
+              return true;
+            });
+          })()}
           sigItems={sigItems}
           signedItems={signedItems}
           sigLoading={sigLoading}
           busy={busy}
           isHr={me?.employee.rhRole === "HR"}
+          managers={managerOptions}
+          employees={employees}
           onApprove={handleApprove}
           onRefuse={handleRefuse}
           onCancel={handleCancelRequest}
@@ -864,6 +927,8 @@ function PeopleAppInner() {
           <ApprovalsInboxScreen
             inboxItems={inboxItems.filter((i) => i.kind === "EXPENSE")}
             busy={busy}
+            managers={managerOptions}
+            employees={employees}
             onApprove={handleApprove}
             onRefuse={handleRefuse}
             onCancel={handleCancelRequest}
@@ -901,7 +966,7 @@ function PeopleAppInner() {
                 style={{
                   gridTemplateColumns: "1.5fr 1.1fr 1fr 90px 70px",
                   background: "transparent",
-                  borderBottom: "1px solid #15191F",
+                  borderBottom: "1px solid var(--rh-divider-row)",
                   color: "inherit",
                 }}
               >
@@ -914,11 +979,11 @@ function PeopleAppInner() {
                   />
                   <div className="min-w-0">
                     <div className="text-[12.5px] font-medium truncate">{String(e.name)}</div>
-                    <div className="rh-mono text-[9px]" style={{ color: "#5F6978" }}>{String(e.matricule)}</div>
+                    <div className="rh-mono text-[9px]" style={{ color: "var(--rh-text-dim)" }}>{String(e.matricule)}</div>
                   </div>
                 </div>
-                <span className="text-[12px] truncate" style={{ color: "#B9C2CE" }}>{String(e.jobTitle)}</span>
-                <span className="text-[12px] truncate" style={{ color: "#8B95A5" }}>
+                <span className="text-[12px] truncate" style={{ color: "var(--rh-text-body)" }}>{String(e.jobTitle)}</span>
+                <span className="text-[12px] truncate" style={{ color: "var(--rh-text-muted)" }}>
                   {mgr ? String(mgr.name) : "—"}
                 </span>
                 <span className="rh-mono text-[10px]">{String(e.department).slice(0, 14)}</span>
@@ -934,6 +999,8 @@ function PeopleAppInner() {
         <ApprovalsInboxScreen
           inboxItems={inboxItems}
           busy={busy}
+          managers={managerOptions}
+          employees={employees}
           onApprove={handleApprove}
           onRefuse={handleRefuse}
           onCancel={handleCancelRequest}
@@ -968,8 +1035,8 @@ function PeopleAppInner() {
           <aside
             className="h-full w-full max-w-[420px] overflow-y-auto"
             style={{
-              background: "#0C0F14",
-              borderLeft: "1px solid #1B212A",
+              background: "var(--rh-bg-panel)",
+              borderLeft: "1px solid var(--rh-border-subtle)",
               boxShadow: "-12px 0 40px rgba(0,0,0,.4)",
             }}
             onClick={(e) => e.stopPropagation()}
@@ -979,11 +1046,11 @@ function PeopleAppInner() {
             <div
               className="sticky top-0 z-10 flex items-center justify-between gap-3 px-4 py-3"
               style={{
-                background: "#0C0F14",
-                borderBottom: "1px solid #1B212A",
+                background: "var(--rh-bg-panel)",
+                borderBottom: "1px solid var(--rh-border-subtle)",
               }}
             >
-              <div className="text-[11px] font-semibold tracking-wide" style={{ color: "#8B95A5" }}>
+              <div className="text-[11px] font-semibold tracking-wide" style={{ color: "var(--rh-text-muted)" }}>
                 FICHE COLLABORATEUR
               </div>
               <RhButton variant="ghost" onClick={closeFiche}>
@@ -992,7 +1059,7 @@ function PeopleAppInner() {
             </div>
 
             {ficheLoading || !fiche ? (
-              <div className="p-6 text-[12.5px]" style={{ color: "#8B95A5" }}>
+              <div className="p-6 text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
                 Chargement…
               </div>
             ) : (
@@ -1008,15 +1075,15 @@ function PeopleAppInner() {
                     <div className="text-[16px] font-semibold truncate">
                       {fiche.employee.name}
                     </div>
-                    <div className="text-[12.5px]" style={{ color: "#B9C2CE" }}>
+                    <div className="text-[12.5px]" style={{ color: "var(--rh-text-body)" }}>
                       {fiche.employee.jobTitle}
                     </div>
-                    <div className="rh-mono text-[10px]" style={{ color: "#5F6978" }}>
+                    <div className="rh-mono text-[10px]" style={{ color: "var(--rh-text-dim)" }}>
                       {fiche.employee.department} · {fiche.employee.matricule}
                     </div>
-                    <div className="text-[12px] mt-1" style={{ color: "#8B95A5" }}>
+                    <div className="text-[12px] mt-1" style={{ color: "var(--rh-text-muted)" }}>
                       Manager :{" "}
-                      <span style={{ color: "#E7ECF2" }}>
+                      <span style={{ color: "var(--rh-text)" }}>
                         {fiche.employee.managerName || "non assigné"}
                       </span>
                     </div>
@@ -1026,7 +1093,7 @@ function PeopleAppInner() {
                 <div>
                   <div
                     className="mb-2 text-[10px] font-semibold tracking-wide"
-                    style={{ color: "#8B95A5" }}
+                    style={{ color: "var(--rh-text-muted)" }}
                   >
                     SOLDES POSABLES
                   </div>
@@ -1040,9 +1107,9 @@ function PeopleAppInner() {
                         <div
                           key={code}
                           className="rounded-md px-3 py-2"
-                          style={{ background: "#15191F" }}
+                          style={{ background: "var(--rh-divider-row)" }}
                         >
-                          <div className="rh-mono text-[9px]" style={{ color: "#7E8998" }}>
+                          <div className="rh-mono text-[9px]" style={{ color: "var(--rh-text-muted)" }}>
                             {code}
                           </div>
                           <div
@@ -1053,7 +1120,7 @@ function PeopleAppInner() {
                           </div>
                           <div
                             className="rh-mono text-[10px]"
-                            style={{ color: "#7E8998" }}
+                            style={{ color: "var(--rh-text-muted)" }}
                           >
                             {sum.toFixed(2).replace(".", ",")} j
                           </div>
@@ -1066,24 +1133,24 @@ function PeopleAppInner() {
                 <div>
                   <div
                     className="mb-2 text-[10px] font-semibold tracking-wide"
-                    style={{ color: "#8B95A5" }}
+                    style={{ color: "var(--rh-text-muted)" }}
                   >
                     DEMANDES RÉCENTES
                   </div>
                   {fiche.requests.length === 0 ? (
-                    <div className="text-[12px]" style={{ color: "#8B95A5" }}>
+                    <div className="text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
                       Aucune demande
                     </div>
                   ) : (
                     <div
                       className="rounded-md overflow-hidden"
-                      style={{ border: "1px solid #1B212A" }}
+                      style={{ border: "1px solid var(--rh-border-subtle)" }}
                     >
                       {fiche.requests.slice(0, 8).map((r) => (
                         <div
                           key={r.id}
                           className="px-3 py-2"
-                          style={{ borderBottom: "1px solid #15191F" }}
+                          style={{ borderBottom: "1px solid var(--rh-divider-row)" }}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-[12px] font-medium truncate">
@@ -1091,14 +1158,14 @@ function PeopleAppInner() {
                             </span>
                             <span
                               className="rh-mono text-[9.5px] shrink-0"
-                              style={{ color: "#8B95A5" }}
+                              style={{ color: "var(--rh-text-muted)" }}
                             >
                               {r.status}
                             </span>
                           </div>
                           <div
                             className="rh-mono text-[9.5px]"
-                            style={{ color: "#5F6978" }}
+                            style={{ color: "var(--rh-text-dim)" }}
                           >
                             {r.type}
                             {r.days != null ? ` · ${r.days} j` : ""} ·{" "}
@@ -1113,16 +1180,16 @@ function PeopleAppInner() {
                 {rhRole === "HR" && selectedEmployeeId ? (
                   <div
                     className="rounded-md p-3 space-y-3"
-                    style={{ background: "#12161C", border: "1px solid #1B212A" }}
+                    style={{ background: "var(--rh-surface-control)", border: "1px solid var(--rh-border-subtle)" }}
                   >
                     <div
                       className="text-[12px] font-semibold"
-                      style={{ color: "#8B95A5" }}
+                      style={{ color: "var(--rh-text-muted)" }}
                     >
                       Contrat (par collab)
                     </div>
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px]" style={{ color: "#7E8998" }}>
+                      <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                         Heures / semaine
                       </span>
                       <input
@@ -1134,7 +1201,7 @@ function PeopleAppInner() {
                       />
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px]" style={{ color: "#7E8998" }}>
+                      <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                         Avenant TT
                       </span>
                       <select
@@ -1151,7 +1218,7 @@ function PeopleAppInner() {
                       </select>
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px]" style={{ color: "#7E8998" }}>
+                      <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                         Mutuelle
                       </span>
                       <select
@@ -1164,7 +1231,7 @@ function PeopleAppInner() {
                       </select>
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px]" style={{ color: "#7E8998" }}>
+                      <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                         Rôle RH
                       </span>
                       <select
@@ -1179,7 +1246,7 @@ function PeopleAppInner() {
                       </select>
                     </label>
                     <label className="flex flex-col gap-1 sm:col-span-2">
-                      <span className="text-[11px]" style={{ color: "#7E8998" }}>
+                      <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                         Manager N+1
                       </span>
                       <select
@@ -1213,7 +1280,7 @@ function PeopleAppInner() {
                       </select>
                       <span
                         className="text-[11px] leading-[1.4]"
-                        style={{ color: "#7E8998" }}
+                        style={{ color: "var(--rh-text-muted)" }}
                       >
                         Reçoit les validations (congés, temps, NDF, TT) de cette
                         personne. Passe d’abord le N+1 en rôle Manager si besoin.
@@ -1285,23 +1352,23 @@ function PeopleAppInner() {
                 {rhRole === "HR" && selectedEmployeeId ? (
                   <div
                     className="rounded-md p-3 space-y-3"
-                    style={{ background: "#12161C", border: "1px solid #1B212A" }}
+                    style={{ background: "var(--rh-surface-control)", border: "1px solid var(--rh-border-subtle)" }}
                   >
                     <div
                       className="text-[12px] font-semibold"
-                      style={{ color: "#8B95A5" }}
+                      style={{ color: "var(--rh-text-muted)" }}
                     >
                       Véhicule IK (admin)
                     </div>
                     <p
                       className="m-0 text-[11.5px] leading-[1.4]"
-                      style={{ color: "#7E8998" }}
+                      style={{ color: "var(--rh-text-muted)" }}
                     >
                       CV fiscaux + validité permis (renouvellement annuel).
                       Requis pour débloquer les indemnités kilométriques.
                     </p>
                     <label className="flex flex-col gap-1">
-                      <span className="text-[11px]" style={{ color: "#7E8998" }}>
+                      <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                         Libellé
                       </span>
                       <input
@@ -1313,7 +1380,7 @@ function PeopleAppInner() {
                     </label>
                     <div className="grid grid-cols-2 gap-2">
                       <label className="flex flex-col gap-1">
-                        <span className="text-[11px]" style={{ color: "#7E8998" }}>
+                        <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                           CV fiscaux
                         </span>
                         <input
@@ -1327,7 +1394,7 @@ function PeopleAppInner() {
                         />
                       </label>
                       <label className="flex flex-col gap-1">
-                        <span className="text-[11px]" style={{ color: "#7E8998" }}>
+                        <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                           Permis valide jusqu’au
                         </span>
                         <input
@@ -1341,7 +1408,7 @@ function PeopleAppInner() {
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <label className="flex flex-col gap-1">
-                        <span className="text-[11px]" style={{ color: "#7E8998" }}>
+                        <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                           Assurance jusqu’au
                         </span>
                         <input
@@ -1353,7 +1420,7 @@ function PeopleAppInner() {
                         />
                       </label>
                       <label className="flex flex-col gap-1">
-                        <span className="text-[11px]" style={{ color: "#7E8998" }}>
+                        <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                           Carte grise jusqu’au
                         </span>
                         <input
@@ -1470,7 +1537,7 @@ function PeopleAppInner() {
                     {fiche.vehicle?.yearKm != null ? (
                       <div
                         className="rh-mono text-[11px]"
-                        style={{ color: "#7E8998" }}
+                        style={{ color: "var(--rh-text-muted)" }}
                       >
                         Km année en cours : {fiche.vehicle.yearKm}
                       </div>
@@ -1481,11 +1548,11 @@ function PeopleAppInner() {
                 {rhRole === "HR" && selectedEmployeeId ? (
                   <div
                     className="rounded-md p-3 space-y-3"
-                    style={{ background: "#12161C", border: "1px solid #1B212A" }}
+                    style={{ background: "var(--rh-surface-control)", border: "1px solid var(--rh-border-subtle)" }}
                   >
                     <div
                       className="text-[12px] font-semibold"
-                      style={{ color: "#8B95A5" }}
+                      style={{ color: "var(--rh-text-muted)" }}
                     >
                       Déposer un document
                     </div>
@@ -1493,7 +1560,7 @@ function PeopleAppInner() {
                       type="file"
                       accept=".pdf,image/*"
                       className="text-[12px] w-full"
-                      style={{ color: "#B9C2CE" }}
+                      style={{ color: "var(--rh-text-body)" }}
                       disabled={busy}
                       onChange={(e) => {
                         const file = e.target.files?.[0];
@@ -1543,11 +1610,11 @@ function PeopleAppInner() {
                 {rhRole === "HR" ? (
                   <div
                     className="rounded-md p-3 space-y-3"
-                    style={{ background: "#12161C", border: "1px solid #1B212A" }}
+                    style={{ background: "var(--rh-surface-control)", border: "1px solid var(--rh-border-subtle)" }}
                   >
                     <div
                       className="text-[12px] font-semibold"
-                      style={{ color: "#8B95A5" }}
+                      style={{ color: "var(--rh-text-muted)" }}
                     >
                       Ajuster un solde
                     </div>
@@ -1584,7 +1651,7 @@ function PeopleAppInner() {
                         })
                       }
                     />
-                    <div className="text-[11px]" style={{ color: "#7E8998" }}>
+                    <div className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
                       Valeur absolue en heures (remplace le solde, pas un +/-)
                       {adjustForm.remainingHours !== "" &&
                       !Number.isNaN(Number(adjustForm.remainingHours))
@@ -1685,19 +1752,19 @@ function ExpensesToPayPanel({
       <RhCard>
         <div
           className="px-4 pt-4 pb-2 flex flex-col gap-0.5"
-          style={{ borderBottom: "1px solid #15191F" }}
+          style={{ borderBottom: "1px solid var(--rh-divider-row)" }}
         >
           <div className="text-[13.5px] font-semibold">À rembourser</div>
-          <div className="text-[12px]" style={{ color: "#8B95A5" }}>
+          <div className="text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
             Notes approuvées — marque-les payées après virement.
           </div>
         </div>
         {loading ? (
-          <div className="p-4 text-[12.5px]" style={{ color: "#8B95A5" }}>
+          <div className="p-4 text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
             Chargement…
           </div>
         ) : items.length === 0 ? (
-          <div className="p-4 text-[12.5px]" style={{ color: "#8B95A5" }}>
+          <div className="p-4 text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
             Aucune note approuvée en attente de paiement.
           </div>
         ) : (
@@ -1705,20 +1772,20 @@ function ExpensesToPayPanel({
             <div
               key={r.id}
               className="flex items-center gap-3 px-4 py-3"
-              style={{ borderTop: "1px solid #15191F" }}
+              style={{ borderTop: "1px solid var(--rh-divider-row)" }}
             >
               <div className="flex-1 min-w-0">
                 <button
                   type="button"
                   className="border-0 bg-transparent cursor-pointer p-0 text-left text-[12.5px] font-medium"
-                  style={{ color: "#E7ECF2" }}
+                  style={{ color: "var(--rh-text)" }}
                   onClick={() => onOpenFiche(r.employeeId)}
                 >
                   {r.employeeName}
                 </button>
                 <div
                   className="rh-mono text-[10px]"
-                  style={{ color: "#7E8998" }}
+                  style={{ color: "var(--rh-text-muted)" }}
                 >
                   N° {r.number} · {r.label} · {r.linesCount} ligne
                   {r.linesCount > 1 ? "s" : ""}

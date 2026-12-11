@@ -40,7 +40,7 @@ export function ManageAdminScreen({
         subtitle="Règles société (TT, HS, TR, CP…) et saisie forcée — réservé HR."
       />
       {rhRole !== "HR" ? (
-        <div className="text-[12.5px]" style={{ color: "#8B95A5" }}>
+        <div className="text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
           Réservé HR
         </div>
       ) : (
@@ -48,7 +48,7 @@ export function ManageAdminScreen({
           <div>
             <h2
               className="m-0 mb-3 text-[16px] font-semibold"
-              style={{ color: "#E7ECF2" }}
+              style={{ color: "var(--rh-text)" }}
             >
               Bulletins de salaire
             </h2>
@@ -57,7 +57,7 @@ export function ManageAdminScreen({
           <div>
             <h2
               className="m-0 mb-3 text-[16px] font-semibold"
-              style={{ color: "#E7ECF2" }}
+              style={{ color: "var(--rh-text)" }}
             >
               Paramètres plateforme
             </h2>
@@ -66,7 +66,7 @@ export function ManageAdminScreen({
           <div>
             <h2
               className="m-0 mb-3 text-[16px] font-semibold"
-              style={{ color: "#E7ECF2" }}
+              style={{ color: "var(--rh-text)" }}
             >
               Saisie forcée
             </h2>
@@ -155,7 +155,7 @@ export function ManageAdminScreen({
           <div>
             <h2
               className="m-0 mb-3 text-[16px] font-semibold"
-              style={{ color: "#E7ECF2" }}
+              style={{ color: "var(--rh-text)" }}
             >
               Journal d’audit
             </h2>

@@ -1,14 +1,16 @@
+import { RH_CHROME, RH_STATUS } from "@/components/rh/palette";
+
 export const RH = {
-  accent: "#E5F2B5",
-  success: "#46D6C0",
-  warning: "#F0C24E",
-  orange: "#F2874E",
-  danger: "#F2604E",
-  remote: "#7C8CF8",
-  remoteSoft: "#A5B0FA",
-  holiday: "#F2C24E",
-  chip: "#1D2530",
-  off: "#1D2530",
+  accent: RH_CHROME.accent,
+  success: RH_STATUS.success,
+  warning: RH_STATUS.warning,
+  orange: RH_STATUS.orange,
+  danger: RH_STATUS.danger,
+  remote: RH_STATUS.tt,
+  remoteSoft: RH_STATUS.ttSoft,
+  holiday: RH_STATUS.holiday,
+  chip: RH_CHROME.chip,
+  off: RH_CHROME.chip,
 } as const;
 
 /** Jours TT / semaine configurables par avenant (0 = aucun). */
@@ -55,16 +57,13 @@ export function splitOvertime(
 }
 
 /**
- * Majoration payée (heures « en plus ») + équivalent temps payé.
- * Ex. 8 h @ 25 % → majoration 2 h · équivalent 10 h.
+ * Majoration HS (heures « en plus »).
+ * Ex. 8 h @ 25 % → majoration 2 h.
  */
 export function overtimePremium(ot25Minutes: number, ot50Minutes = 0): {
   premium25: number;
   premium50: number;
   premiumTotal: number;
-  paidEquivalent25: number;
-  paidEquivalent50: number;
-  paidEquivalentTotal: number;
 } {
   const ot25 = Math.max(0, Math.round(ot25Minutes || 0));
   const ot50 = Math.max(0, Math.round(ot50Minutes || 0));
@@ -74,9 +73,6 @@ export function overtimePremium(ot25Minutes: number, ot50Minutes = 0): {
     premium25,
     premium50,
     premiumTotal: premium25 + premium50,
-    paidEquivalent25: ot25 + premium25,
-    paidEquivalent50: ot50 + premium50,
-    paidEquivalentTotal: ot25 + ot50 + premium25 + premium50,
   };
 }
 

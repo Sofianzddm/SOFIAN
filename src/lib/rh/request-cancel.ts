@@ -4,8 +4,10 @@ import {
   BALANCE_ACCOUNTS,
   bookableBalance,
 } from "@/lib/rh/calculations";
-import { getRhSettings } from "@/lib/rh/settings";
-import { syncTimesheetAbsencesForDates } from "@/lib/rh/timesheet";
+import {
+  applyTimesheetOtRecupDelta,
+  syncTimesheetAbsencesForDates,
+} from "@/lib/rh/timesheet";
 import { notifyRhRequestCancelled } from "@/lib/rh/notify";
 
 const CANCELABLE_TYPES = new Set<RhRequestType>([
@@ -155,31 +157,13 @@ export async function cancelRhRequest(params: {
         if (ts) {
           // Si déjà approuvée : retirer le crédit récup HS
           if (approved && ts.ot25Minutes + ts.ot50Minutes > 0) {
-            const settings = await getRhSettings();
-            const dayH = Math.max(1, settings.workdayMinutes / 60);
-            const otDays =
-              Math.round(
-                ((ts.ot25Minutes + ts.ot50Minutes) / 60 / dayH) * 10000
-              ) / 10000;
-            if (otDays > 0) {
-              const bal = await tx.rhLeaveBalance.findFirst({
-                where: { employeeId: ts.employeeId, accountCode: "RECUP" },
-                orderBy: { periodStart: "desc" },
-              });
-              if (bal) {
-                const takenBack = Math.min(bal.accrued, otDays);
-                const accrued = Math.max(0, bal.accrued - takenBack);
-                const remaining = Math.max(0, accrued - bal.taken);
-                await tx.rhLeaveBalance.update({
-                  where: { id: bal.id },
-                  data: {
-                    accrued,
-                    remaining,
-                    bookable: remaining,
-                  },
-                });
-              }
-            }
+            await applyTimesheetOtRecupDelta(
+              {
+                employeeId: ts.employeeId,
+                deltaOtMinutes: -(ts.ot25Minutes + ts.ot50Minutes),
+              },
+              tx
+            );
           }
           await tx.rhTimesheet.update({
             where: { id: ts.id },

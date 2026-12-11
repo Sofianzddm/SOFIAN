@@ -315,7 +315,7 @@ export function OnboardingWizard({
       {/* Overlay léger — l’UI derrière reste lisible */}
       <div
         className="fixed inset-0"
-        style={{ background: "rgba(8,9,12,.42)", zIndex: 90 }}
+        style={{ background: "rgba(10,10,10,.42)", zIndex: 90 }}
         onClick={(e) => e.stopPropagation()}
       />
 
@@ -328,7 +328,7 @@ export function OnboardingWizard({
               left: hole.left,
               width: hole.width,
               height: hole.height,
-              boxShadow: `0 0 0 9999px rgba(8,9,12,.38), 0 0 0 2.5px ${EMP_COLORS.accent}, 0 0 0 8px rgba(229,242,181,.35), 0 8px 32px rgba(0,0,0,.25)`,
+              boxShadow: `0 0 0 9999px rgba(10,10,10,.38), 0 0 0 2.5px ${EMP_COLORS.accent}, 0 0 0 8px rgba(10,10,10,0.18), 0 8px 32px rgba(0,0,0,.25)`,
               zIndex: 91,
               transition: "top 180ms ease, left 180ms ease, width 180ms ease, height 180ms ease",
             }}
@@ -374,7 +374,7 @@ export function OnboardingWizard({
               style={{
                 width: 40,
                 height: 40,
-                background: "rgba(229,242,181,.14)",
+                background: "rgba(10,10,10,0.097)",
                 color: EMP_COLORS.accent,
               }}
             >

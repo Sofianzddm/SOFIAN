@@ -26,8 +26,8 @@ function TaskDetailInner({
   }
 
   const light = variant === "embedded";
-  const shellBg = light ? "transparent" : "#08090C";
-  const shellFg = light ? "#6b7280" : "#8B95A5";
+  const shellBg = light ? "transparent" : "var(--rh-bg)";
+  const shellFg = light ? "#6b7280" : "var(--rh-text-muted)";
   const backHref = mode === "manage" ? "/hub" : "/rh/espace?tab=tasks";
 
   if (loading && !me) {
@@ -63,7 +63,7 @@ function TaskDetailInner({
             "var(--font-rh-mono), 'JetBrains Mono', ui-monospace, monospace",
           fontFamily: "var(--rh-font)",
           minHeight: light ? undefined : "100vh",
-          background: light ? "transparent" : "#08090C",
+          background: light ? "transparent" : "var(--rh-bg)",
         } as React.CSSProperties
       }
     >

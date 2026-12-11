@@ -1,4 +1,20 @@
-import { buildMonth, type MonthGrid, CP, TT, SICK } from "@/components/rh/mock/shared";
+import {
+  buildMonth,
+  type MonthGrid,
+  CP,
+  RECUP,
+  SICK,
+  TT,
+} from "@/components/rh/mock/shared";
+import {
+  AUTHORIZED,
+  HOL,
+  KIND_COLOR,
+  LEAVE_LEGEND,
+  RH_STATUS,
+  RTT,
+  SCHOOL,
+} from "@/components/rh/palette";
 import { frenchHolidaysInMonth } from "@/lib/rh/holidays";
 
 const ACCOUNT_MARK: Record<string, string> = {
@@ -7,8 +23,8 @@ const ACCOUNT_MARK: Record<string, string> = {
   RECUP: "recup",
   SS: "hol",
   UNPAID: "blocked",
-  SCHOOL: "rtt",
-  AUTHORIZED: "soft",
+  SCHOOL: "school",
+  AUTHORIZED: "authorized",
 };
 
 export function marksFromLeaveDays(
@@ -70,16 +86,7 @@ export function buildThreeMonths(
   return out;
 }
 
-export const LEAVE_LEGEND = [
-  { label: "CP", color: CP },
-  { label: "Récup", color: "#F2874E" },
-  { label: "Télétravail", color: TT },
-  { label: "Maladie", color: SICK },
-  { label: "En attente", color: "#F2874E" },
-  { label: "École", color: "#B48CF0" },
-  { label: "Autres", color: "#8ED98A" },
-  { label: "Férié", color: "#C4B5FD" },
-];
+export { LEAVE_LEGEND, KIND_COLOR, CP, RTT, RECUP, SICK, TT, HOL, SCHOOL, AUTHORIZED, RH_STATUS };
 
 export function isoDate(d: Date): string {
   return d.toISOString().slice(0, 10);

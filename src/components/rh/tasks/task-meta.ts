@@ -168,12 +168,12 @@ export function formatWhen(iso: string): string {
 }
 
 export function dueTone(task: RhTaskDto): string {
-  if (task.status === "DONE" || task.status === "CANCELLED") return "#8B95A5";
-  if (task.overdue) return "#F2604E";
-  if (!task.dueAt) return "#8B95A5";
+  if (task.status === "DONE" || task.status === "CANCELLED") return "var(--rh-text-muted)";
+  if (task.overdue) return "#DC2626";
+  if (!task.dueAt) return "var(--rh-text-muted)";
   const days =
     (new Date(task.dueAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24);
-  if (days <= 2) return "#F0C24E";
+  if (days <= 2) return "#A16207";
   return "#A8C0E0";
 }
 

@@ -45,32 +45,32 @@ const PLACE: Record<
   REMOTE: {
     label: "Télétravail",
     short: "TT",
-    bg: "rgba(124,140,248,.18)",
-    fg: "#A5B0FA",
-    border: "#7C8CF8",
+    bg: "rgba(29,78,216,.14)",
+    fg: "#1D4ED8",
+    border: "#1D4ED8",
   },
   TRAVEL: {
     label: "Déplacement",
     short: "Dépl.",
-    bg: "rgba(242,135,78,.16)",
-    fg: "#F2874E",
-    border: "#F2874E",
+    bg: "rgba(14,116,144,.14)",
+    fg: "#0E7490",
+    border: "#0E7490",
   },
   SITE: {
     label: "Site",
     short: "Site",
-    bg: "rgba(240,194,78,.16)",
-    fg: "#F0C24E",
-    border: "#F0C24E",
+    bg: "rgba(51,65,85,.14)",
+    fg: "#334155",
+    border: "#334155",
   },
 };
 
 const VERDICT: Record<string, { label: string; bg: string; fg: string }> = {
-  compliant: { label: "OK", bg: "rgba(70,214,192,.13)", fg: "#46D6C0" },
-  over: { label: "Trop de TT", bg: "rgba(242,96,78,.15)", fg: "#F2604E" },
-  none: { label: "Pas de droit", bg: "rgba(242,96,78,.15)", fg: "#F2604E" },
-  undeclared: { label: "À déclarer", bg: "#1D2530", fg: "#8B95A5" },
-  pending: { label: "En validation", bg: "rgba(124,140,248,.18)", fg: "#A5B0FA" },
+  compliant: { label: "OK", bg: "rgba(15,118,110,.13)", fg: "#0F766E" },
+  over: { label: "Trop de TT", bg: "rgba(220,38,38,.15)", fg: "#DC2626" },
+  none: { label: "Pas de droit", bg: "rgba(220,38,38,.15)", fg: "#DC2626" },
+  undeclared: { label: "À déclarer", bg: "var(--rh-chip)", fg: "var(--rh-text-muted)" },
+  pending: { label: "En validation", bg: "rgba(10,10,10,.06)", fg: "#0A0A0A" },
 };
 
 function weekdays(start: string, end: string): string[] {
@@ -532,9 +532,9 @@ export function RemoteScreen() {
             <div
               className="rounded-full px-3 py-1.5 text-[12px] font-medium"
               style={{
-                background: "rgba(229,242,181,.1)",
-                color: "#E5F2B5",
-                border: "1px solid rgba(229,242,181,.28)",
+                background: "rgba(10,10,10,0.075)",
+                color: "var(--rh-accent)",
+                border: "1px solid rgba(10,10,10,0.174)",
               }}
             >
               Envoi…
@@ -543,9 +543,9 @@ export function RemoteScreen() {
           <div
             className="rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold"
             style={{
-              background: "rgba(124,140,248,.14)",
-              color: "#A5B0FA",
-              border: "1px solid rgba(124,140,248,.35)",
+              background: "rgba(67,56,202,.14)",
+              color: "#6366F1",
+              border: "1px solid rgba(67,56,202,.35)",
             }}
           >
             Droit {agreement} j TT / semaine
@@ -566,8 +566,8 @@ export function RemoteScreen() {
           data-tour="remote-brush"
           className="sticky top-[122px] z-10 flex flex-wrap items-center gap-2 rounded-[14px] px-3 py-2.5"
           style={{
-            background: "rgba(16,20,26,.94)",
-            border: "1px solid #232932",
+            background: "rgba(247,247,245,.94)",
+            border: "1px solid var(--rh-border-control)",
             backdropFilter: "blur(10px)",
           }}
         >
@@ -592,7 +592,7 @@ export function RemoteScreen() {
                 style={{
                   background: on ? s.bg : "transparent",
                   color: on ? s.fg : EMP_COLORS.muted,
-                  outline: on ? `2px solid ${s.border}` : "1px solid #232932",
+                  outline: on ? `2px solid ${s.border}` : "1px solid var(--rh-border-control)",
                 }}
               >
                 {s.label}
@@ -606,7 +606,7 @@ export function RemoteScreen() {
             style={{
               background: "transparent",
               color: EMP_COLORS.dim,
-              outline: "1px dashed #232932",
+              outline: "1px dashed var(--rh-border-control)",
             }}
           >
             {showMorePlaces ? "Moins" : "Dépl. / Site…"}
@@ -634,13 +634,13 @@ export function RemoteScreen() {
                   style={{
                     background:
                       travelMeal === id
-                        ? "rgba(242,135,78,.2)"
+                        ? "rgba(194,65,12,.2)"
                         : "transparent",
-                    color: travelMeal === id ? "#F2874E" : EMP_COLORS.muted,
+                    color: travelMeal === id ? "#C2410C" : EMP_COLORS.muted,
                     outline:
                       travelMeal === id
-                        ? "1.5px solid #F2874E"
-                        : "1px solid #232932",
+                        ? "1.5px solid #C2410C"
+                        : "1px solid var(--rh-border-control)",
                   }}
                 >
                   {label}
@@ -667,14 +667,14 @@ export function RemoteScreen() {
                   style={{
                     background:
                       travelPortion === id
-                        ? "rgba(242,135,78,.2)"
+                        ? "rgba(194,65,12,.2)"
                         : "transparent",
                     color:
-                      travelPortion === id ? "#F2874E" : EMP_COLORS.muted,
+                      travelPortion === id ? "#C2410C" : EMP_COLORS.muted,
                     outline:
                       travelPortion === id
-                        ? "1.5px solid #F2874E"
-                        : "1px solid #232932",
+                        ? "1.5px solid #C2410C"
+                        : "1px solid var(--rh-border-control)",
                   }}
                 >
                   {label}
@@ -698,7 +698,7 @@ export function RemoteScreen() {
                   key={`${w.isoYear}-${w.isoWeek}`}
                   className={
                     w.verdict === "over"
-                      ? "border-[rgba(242,96,78,.35)]"
+                      ? "border-[rgba(220,38,38,.35)]"
                       : undefined
                   }
                 >
@@ -738,16 +738,16 @@ export function RemoteScreen() {
                       const style = holiday
                         ? {
                             label: "Férié",
-                            bg: "rgba(167,139,250,.18)",
-                            fg: "#C4B5FD",
-                            border: "#A78BFA",
+                            bg: "rgba(219,39,119,.12)",
+                            fg: "#DB2777",
+                            border: "#DB2777",
                           }
                         : isPending
                           ? {
                               label: "TT · attente",
-                              bg: "rgba(124,140,248,.12)",
-                              fg: "#A5B0FA",
-                              border: "#7C8CF8",
+                              bg: "rgba(10,10,10,.06)",
+                              fg: "#0A0A0A",
+                              border: "#0A0A0A",
                             }
                           : PLACE[place];
                       const d = new Date(date + "T12:00:00");

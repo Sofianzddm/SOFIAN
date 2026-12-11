@@ -84,6 +84,23 @@ export function RhAvatar({
       />
     );
   }
+  const hex = color.replace("#", "");
+  const full =
+    hex.length === 3
+      ? hex
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : hex;
+  const n = full.length === 6 ? parseInt(full, 16) : NaN;
+  const lum =
+    Number.isFinite(n)
+      ? (0.2126 * ((n >> 16) & 255) +
+          0.7152 * ((n >> 8) & 255) +
+          0.0722 * (n & 255)) /
+        255
+      : 0.5;
+
   return (
     <span
       className="rh-mono grid place-items-center font-bold shrink-0"
@@ -92,7 +109,7 @@ export function RhAvatar({
         height: size,
         borderRadius: r,
         background: color,
-        color: "#0A0C0F",
+        color: lum < 0.55 ? "#FFFFFF" : "#0A0A0A",
         fontSize: size <= 28 ? 10 : 11,
       }}
     >
@@ -116,7 +133,7 @@ export function RhCard({
     <div
       className={clsx("rh-card", className)}
       style={{
-        borderColor: strong ? "#2B333F" : undefined,
+        borderColor: strong ? "var(--rh-border-strong)" : undefined,
         ...style,
       }}
     >
@@ -177,7 +194,7 @@ export function RhSwitch({
         width: 32,
         height: 18,
         borderRadius: 20,
-        background: on ? "#E5F2B5" : "#232932",
+        background: on ? "#0A0A0A" : "#CFCFCA",
         padding: 0,
       }}
     >
@@ -187,7 +204,7 @@ export function RhSwitch({
           width: 14,
           height: 14,
           left: on ? 16 : 2,
-          background: on ? "#0A0C0F" : "#5F6978",
+          background: on ? "#FFFFFF" : "#73736C",
         }}
       />
     </button>
@@ -238,10 +255,10 @@ export function RhPageHero({
 
 export function RhRuleBanner({
   tag,
-  tagBg = "#F0C24E",
+  tagBg = "#A16207",
   children,
-  tint = "rgba(240,194,78,.05)",
-  border = "rgba(240,194,78,.28)",
+  tint = "rgba(161,98,7,.08)",
+  border = "rgba(161,98,7,.28)",
   action,
 }: {
   tag: string;
@@ -258,11 +275,14 @@ export function RhRuleBanner({
     >
       <span
         className="rh-badge shrink-0"
-        style={{ background: tagBg, color: "#0A0C0F" }}
+        style={{ background: tagBg, color: "#FFFFFF" }}
       >
         {tag}
       </span>
-      <div className="flex-1 text-[13.5px] leading-[1.5]" style={{ color: "#B9C2CE" }}>
+      <div
+        className="flex-1 text-[13.5px] leading-[1.5]"
+        style={{ color: "var(--rh-text-body)" }}
+      >
         {children}
       </div>
       {action}

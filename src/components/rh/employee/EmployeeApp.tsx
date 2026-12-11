@@ -167,7 +167,7 @@ function EmployeeAppInner() {
     return (
       <div
         className="min-h-screen px-6 py-10"
-        style={{ background: "#08090C" }}
+        style={{ background: "var(--rh-bg)" }}
       >
         <div className="mx-auto max-w-[720px] flex flex-col gap-4">
           <div className="rh-skeleton" style={{ height: 28, width: "40%" }} />
@@ -187,7 +187,7 @@ function EmployeeAppInner() {
     return (
       <div
         className="grid min-h-screen place-items-center text-[14px]"
-        style={{ background: "#08090C", color: "#8B95A5" }}
+        style={{ background: "var(--rh-bg)", color: "var(--rh-text-muted)" }}
       >
         {error || "Session RH requise"}
       </div>
@@ -195,7 +195,7 @@ function EmployeeAppInner() {
   }
 
   return (
-    <div style={{ minHeight: "100vh", background: "#08090C" }}>
+    <div style={{ minHeight: "100vh", background: "var(--rh-bg)" }}>
       <RhTopBar
         badge="Mon espace RH"
         searchPlaceholder="Rechercher une action…"
@@ -291,7 +291,7 @@ export function EmployeeApp() {
         fallback={
           <div
             className="grid min-h-screen place-items-center text-[14px]"
-            style={{ background: "#08090C", color: "#8B95A5" }}
+            style={{ background: "var(--rh-bg)", color: "var(--rh-text-muted)" }}
           >
             Chargement…
           </div>

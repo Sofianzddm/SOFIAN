@@ -203,7 +203,7 @@ export async function GET(request: NextRequest) {
       total: team.length,
       pct,
       label: `${present}/${team.length}`,
-      color: pct < 60 ? "#F2604E" : pct < 80 ? "#F0C24E" : "#46D6C0",
+      color: pct < 60 ? "#DC2626" : pct < 80 ? "#A16207" : "#0F766E",
     };
   });
 

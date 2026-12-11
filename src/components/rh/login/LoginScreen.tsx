@@ -207,15 +207,15 @@ export function LoginScreen() {
   return (
     <div
       className="min-h-screen flex flex-wrap"
-      style={{ background: "#08090C" }}
+      style={{ background: "var(--rh-bg)" }}
     >
       <div
         className="relative overflow-hidden flex flex-col justify-between"
         style={{
           flex: "1 1 460px",
           minWidth: 340,
-          background: "#0B0E12",
-          borderRight: "1px solid #1B212A",
+          background: "var(--rh-bg-panel)",
+          borderRight: "1px solid var(--rh-border-subtle)",
           padding: "38px 42px",
         }}
       >
@@ -228,14 +228,19 @@ export function LoginScreen() {
             height: 520,
             borderRadius: "50%",
             background:
-              "radial-gradient(circle,rgba(229,242,181,.07),transparent 68%)",
+              "radial-gradient(circle,rgba(10,10,10,0.059),transparent 68%)",
           }}
         />
         <img
           src="/rh/glowup-logo.svg"
           alt="Glow Up"
           className="relative"
-          style={{ height: 17, width: "auto", display: "block" }}
+          style={{
+            height: 17,
+            width: "auto",
+            display: "block",
+            filter: "brightness(0)",
+          }}
         />
 
         <div
@@ -245,19 +250,19 @@ export function LoginScreen() {
           <div
             className="inline-flex items-center gap-2 self-start"
             style={{
-              border: "1px solid #232932",
-              background: "#10141A",
+              border: "1px solid var(--rh-border-control)",
+              background: "var(--rh-surface)",
               borderRadius: 20,
               padding: "5px 11px",
             }}
           >
             <span
               className="rh-pulse block rounded-full"
-              style={{ width: 6, height: 6, background: "#E5F2B5" }}
+              style={{ width: 6, height: 6, background: "var(--rh-accent)" }}
             />
             <span
               className="rh-mono text-[9.5px] tracking-[0.12em]"
-              style={{ color: "#8B95A5" }}
+              style={{ color: "var(--rh-text-muted)" }}
             >
               NOUVEL ESPACE RH
             </span>
@@ -268,16 +273,16 @@ export function LoginScreen() {
               fontSize: 38,
               letterSpacing: "-0.025em",
               lineHeight: 1.12,
-              color: "#E7ECF2",
+              color: "var(--rh-text)",
             }}
           >
             Absences, temps et frais
             <br />
-            <span style={{ color: "#7E8998" }}>Au même endroit</span>
+            <span style={{ color: "var(--rh-text-muted)" }}>Au même endroit</span>
           </h1>
           <p
             className="m-0 text-[14px] leading-[1.6]"
-            style={{ color: "#8B95A5", maxWidth: "38ch" }}
+            style={{ color: "var(--rh-text-muted)", maxWidth: "38ch" }}
           >
             Même identifiant que la plateforme Glow Up.
           </p>
@@ -292,7 +297,7 @@ export function LoginScreen() {
           <a
             href="mailto:maud@glowupagence.fr"
             className="text-[12.5px] font-medium"
-            style={{ color: "#8B95A5" }}
+            style={{ color: "var(--rh-text-muted)" }}
           >
             Besoin d&apos;aide ?
           </a>
@@ -304,7 +309,7 @@ export function LoginScreen() {
               <div>
                 <div
                   className="rh-mono text-[10px] tracking-[0.14em]"
-                  style={{ color: "#5F6978" }}
+                  style={{ color: "var(--rh-text-dim)" }}
                 >
                   CONNEXION
                 </div>
@@ -316,9 +321,9 @@ export function LoginScreen() {
               <div
                 className="rounded-[10px] px-3.5 py-2.5 text-[12px] leading-[1.45]"
                 style={{
-                  background: "#12161C",
-                  border: "1px solid #1B212A",
-                  color: "#8B95A5",
+                  background: "var(--rh-surface-control)",
+                  border: "1px solid var(--rh-border-subtle)",
+                  color: "var(--rh-text-muted)",
                 }}
               >
                 Connexion Google Workspace — bientôt disponible. Utilise ton
@@ -328,7 +333,7 @@ export function LoginScreen() {
               <label className="flex flex-col gap-1.5">
                 <span
                   className="rh-mono text-[9.5px] tracking-[0.1em]"
-                  style={{ color: "#5F6978" }}
+                  style={{ color: "var(--rh-text-dim)" }}
                 >
                   ADRESSE PROFESSIONNELLE
                 </span>
@@ -346,7 +351,7 @@ export function LoginScreen() {
                 <div className="flex items-baseline justify-between gap-3">
                   <span
                     className="rh-mono text-[9.5px] tracking-[0.1em]"
-                    style={{ color: "#5F6978" }}
+                    style={{ color: "var(--rh-text-dim)" }}
                   >
                     MOT DE PASSE
                   </span>
@@ -354,7 +359,7 @@ export function LoginScreen() {
                     type="button"
                     onClick={() => router.push("/forgot-password")}
                     className="border-0 bg-transparent p-0 text-[11.5px] font-semibold cursor-pointer"
-                    style={{ color: "#E5F2B5" }}
+                    style={{ color: "var(--rh-accent)" }}
                   >
                     Oublié ?
                   </button>
@@ -362,8 +367,8 @@ export function LoginScreen() {
                 <div
                   className="flex items-center gap-[9px] px-[13px]"
                   style={{
-                    background: "#0E1116",
-                    border: "1px solid #232932",
+                    background: "var(--rh-surface-inset)",
+                    border: "1px solid var(--rh-border-control)",
                     borderRadius: 10,
                   }}
                 >
@@ -378,7 +383,7 @@ export function LoginScreen() {
                     type="button"
                     onClick={() => setShowPwd((v) => !v)}
                     className="rh-mono border-0 bg-transparent p-0 cursor-pointer text-[9.5px] font-bold shrink-0"
-                    style={{ color: "#5F6978" }}
+                    style={{ color: "var(--rh-text-dim)" }}
                   >
                     {showPwd ? <EyeOff size={14} /> : <Eye size={12} />}
                   </button>
@@ -396,23 +401,23 @@ export function LoginScreen() {
                     width: 16,
                     height: 16,
                     borderRadius: 5,
-                    background: stay ? "#E5F2B5" : "#12161C",
-                    border: stay ? 0 : "1px solid #3A4553",
-                    color: "#0A0C0F",
+                    background: stay ? "var(--rh-accent)" : "var(--rh-surface-control)",
+                    border: stay ? 0 : "1px solid var(--rh-border-stronger)",
+                    color: stay ? "var(--rh-accent-fg)" : "transparent",
                   }}
                 >
                   {stay ? "✓" : ""}
                 </span>
-                <span className="flex-1 text-[12.5px]" style={{ color: "#B9C2CE" }}>
+                <span className="flex-1 text-[12.5px]" style={{ color: "var(--rh-text-body)" }}>
                   Rester connectée sur cet appareil
                 </span>
-                <span className="rh-mono text-[9px]" style={{ color: "#5F6978" }}>
+                <span className="rh-mono text-[9px]" style={{ color: "var(--rh-text-dim)" }}>
                   {stay ? SESSION_REMEMBER_LABEL : SESSION_SHORT_LABEL}
                 </span>
               </button>
 
               {error && (
-                <p className="m-0 text-[12.5px]" style={{ color: "#F2604E" }}>
+                <p className="m-0 text-[12.5px]" style={{ color: "#DC2626" }}>
                   {error}
                 </p>
               )}
@@ -436,8 +441,8 @@ export function LoginScreen() {
                   style={{
                     width: 40,
                     height: 40,
-                    background: "rgba(229,242,181,.14)",
-                    color: "#E5F2B5",
+                    background: "rgba(10,10,10,0.097)",
+                    color: "var(--rh-accent)",
                   }}
                 >
                   <ShieldCheck size={18} />
@@ -445,7 +450,7 @@ export function LoginScreen() {
                 <div>
                   <div
                     className="rh-mono text-[10px] tracking-[0.14em]"
-                    style={{ color: "#5F6978" }}
+                    style={{ color: "var(--rh-text-dim)" }}
                   >
                     CONNEXION SÉCURISÉE
                   </div>
@@ -454,7 +459,7 @@ export function LoginScreen() {
                   </h2>
                   <p
                     className="m-0 mt-2 text-[13px] leading-[1.5]"
-                    style={{ color: "#8B95A5" }}
+                    style={{ color: "var(--rh-text-muted)" }}
                   >
                     Un code à 6 chiffres a été envoyé
                     {emailHint ? ` à ${emailHint}` : ""}. Valable 10 min.
@@ -464,7 +469,7 @@ export function LoginScreen() {
               <label className="flex flex-col gap-1.5">
                 <span
                   className="rh-mono text-[9.5px] tracking-[0.1em]"
-                  style={{ color: "#5F6978" }}
+                  style={{ color: "var(--rh-text-dim)" }}
                 >
                   CODE
                 </span>
@@ -481,12 +486,12 @@ export function LoginScreen() {
                 />
               </label>
               {devCode ? (
-                <p className="m-0 text-[12px]" style={{ color: "#F0C24E" }}>
+                <p className="m-0 text-[12px]" style={{ color: "#A16207" }}>
                   Dev : {devCode}
                 </p>
               ) : null}
               {error && (
-                <p className="m-0 text-[12.5px]" style={{ color: "#F2604E" }}>
+                <p className="m-0 text-[12.5px]" style={{ color: "#DC2626" }}>
                   {error}
                 </p>
               )}
@@ -500,7 +505,7 @@ export function LoginScreen() {
               <button
                 type="button"
                 className="border-0 bg-transparent cursor-pointer text-[12.5px]"
-                style={{ color: "#8B95A5" }}
+                style={{ color: "var(--rh-text-muted)" }}
                 disabled={loading}
                 onClick={() => void startMfa()}
               >
@@ -516,8 +521,8 @@ export function LoginScreen() {
                 style={{
                   width: 46,
                   height: 46,
-                  background: "#E5F2B5",
-                  color: "#0A0C0F",
+                  background: "var(--rh-accent)",
+                  color: "#0A0A0A",
                 }}
               >
                 <Check size={22} strokeWidth={2.5} />
@@ -525,7 +530,7 @@ export function LoginScreen() {
               <div>
                 <div
                   className="rh-mono text-[10px] tracking-[0.14em]"
-                  style={{ color: "#5F6978" }}
+                  style={{ color: "var(--rh-text-dim)" }}
                 >
                   SESSION OUVERTE
                 </div>
@@ -534,7 +539,7 @@ export function LoginScreen() {
                 </h2>
                 <p
                   className="m-0 mt-2 text-[13px]"
-                  style={{ color: "#8B95A5" }}
+                  style={{ color: "var(--rh-text-muted)" }}
                 >
                   {todoCount > 0
                     ? `${todoCount} demande(s) en cours`
@@ -566,7 +571,7 @@ export function LoginScreen() {
           {view === "no_profile" && (
             <div className="rh-rise flex flex-col gap-5">
               <h2 className="m-0 text-[24px] font-semibold">Accès RH non provisionné</h2>
-              <p className="m-0 text-[13px] leading-[1.6]" style={{ color: "#8B95A5" }}>
+              <p className="m-0 text-[13px] leading-[1.6]" style={{ color: "var(--rh-text-muted)" }}>
                 Ton compte plateforme est reconnu, mais aucun profil RH n&apos;est
                 associé. Contacte Maud pour être ajouté à l&apos;effectif.
               </p>
@@ -579,7 +584,7 @@ export function LoginScreen() {
 
         <p
           className="rh-mono text-center text-[9.5px] tracking-[0.08em] mt-8"
-          style={{ color: "#5F6978" }}
+          style={{ color: "var(--rh-text-dim)" }}
         >
           GLOW UP AGENCY · AIX-EN-PROVENCE
         </p>

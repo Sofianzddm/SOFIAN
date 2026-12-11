@@ -56,7 +56,7 @@ export function PayrollScreen({ rhRole, salaries }: Props) {
         }
       />
       {rhRole !== "HR" ? (
-        <div className="text-[12.5px]" style={{ color: "#8B95A5" }}>
+        <div className="text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
           Réservé au rôle HR
         </div>
       ) : (
@@ -66,7 +66,7 @@ export function PayrollScreen({ rhRole, salaries }: Props) {
             <div className="p-4 flex flex-col gap-3">
               <p
                 className="m-0 text-[12.5px] leading-[1.5]"
-                style={{ color: "#B9C2CE" }}
+                style={{ color: "var(--rh-text-body)" }}
               >
                 Classeur complet : synthèse collab, absences, heures, HS,
                 titres-resto, notes de frais, présence & TT. Une clé =
@@ -76,7 +76,7 @@ export function PayrollScreen({ rhRole, salaries }: Props) {
                 <label className="flex flex-col gap-1">
                   <span
                     className="text-[11px] font-medium"
-                    style={{ color: "#8B95A5" }}
+                    style={{ color: "var(--rh-text-muted)" }}
                   >
                     Mois
                   </span>
@@ -109,7 +109,7 @@ export function PayrollScreen({ rhRole, salaries }: Props) {
                 <label className="flex flex-col gap-1">
                   <span
                     className="text-[11px] font-medium"
-                    style={{ color: "#8B95A5" }}
+                    style={{ color: "var(--rh-text-muted)" }}
                   >
                     Année
                   </span>
@@ -150,7 +150,7 @@ export function PayrollScreen({ rhRole, salaries }: Props) {
                 className="grid items-center px-4 py-[10px]"
                 style={{
                   gridTemplateColumns: "1.4fr 90px 90px 80px 70px",
-                  borderBottom: "1px solid #15191F",
+                  borderBottom: "1px solid var(--rh-divider-row)",
                 }}
               >
                 <span className="text-[12px] font-medium truncate">

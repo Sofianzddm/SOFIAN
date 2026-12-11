@@ -296,9 +296,9 @@ export function PayslipScanPanel() {
             <div
               className="rounded-[12px] px-3 py-2.5 text-[12.5px] leading-[1.45] flex gap-2"
               style={{
-                background: "rgba(242,135,78,.12)",
-                border: "1px solid rgba(242,135,78,.35)",
-                color: "#F2874E",
+                background: "rgba(194,65,12,.12)",
+                border: "1px solid rgba(194,65,12,.35)",
+                color: "#C2410C",
               }}
             >
               <AlertTriangle size={16} className="shrink-0 mt-0.5" />
@@ -324,9 +324,9 @@ export function PayslipScanPanel() {
               type="button"
               className="border-0 cursor-pointer rounded-[8px] px-3 py-1.5 text-[12px] font-medium"
               style={{
-                background: mode === "single" ? "#1D2530" : "#12161C",
+                background: mode === "single" ? "var(--rh-chip)" : "var(--rh-surface-control)",
                 color: mode === "single" ? EMP_COLORS.accent : EMP_COLORS.muted,
-                border: `1px solid ${mode === "single" ? "#2B333F" : "#232932"}`,
+                border: `1px solid ${mode === "single" ? "var(--rh-border-strong)" : "var(--rh-border-control)"}`,
               }}
               onClick={() => setMode("single")}
             >
@@ -336,9 +336,9 @@ export function PayslipScanPanel() {
               type="button"
               className="border-0 cursor-pointer rounded-[8px] px-3 py-1.5 text-[12px] font-medium"
               style={{
-                background: mode === "batch" ? "#1D2530" : "#12161C",
+                background: mode === "batch" ? "var(--rh-chip)" : "var(--rh-surface-control)",
                 color: mode === "batch" ? EMP_COLORS.accent : EMP_COLORS.muted,
-                border: `1px solid ${mode === "batch" ? "#2B333F" : "#232932"}`,
+                border: `1px solid ${mode === "batch" ? "var(--rh-border-strong)" : "var(--rh-border-control)"}`,
               }}
               onClick={() => setMode("batch")}
             >
@@ -489,7 +489,7 @@ export function PayslipScanPanel() {
               <div
                 key={row.employeeId}
                 className="px-4 py-3"
-                style={{ borderBottom: "1px solid #15191F" }}
+                style={{ borderBottom: "1px solid var(--rh-divider-row)" }}
               >
                 <div className="flex flex-wrap items-start gap-3 justify-between">
                   <div className="min-w-0">
@@ -556,7 +556,7 @@ export function PayslipScanPanel() {
                       <div
                         className="rounded-[12px] p-3 flex flex-col gap-2 mt-1"
                         style={{
-                          background: "rgba(229,242,181,.06)",
+                          background: "rgba(10,10,10,0.053)",
                           border: `1px solid ${EMP_COLORS.accent}`,
                         }}
                       >
@@ -694,7 +694,7 @@ function StatusBadge({
     return (
       <span
         className="rh-badge"
-        style={{ background: "rgba(242,96,78,.15)", color: "#F2604E" }}
+        style={{ background: "rgba(220,38,38,.15)", color: "#DC2626" }}
       >
         Manquant
       </span>
@@ -704,7 +704,7 @@ function StatusBadge({
     return (
       <span
         className="rh-badge"
-        style={{ background: "rgba(70,214,192,.13)", color: "#46D6C0" }}
+        style={{ background: "rgba(15,118,110,.13)", color: "#0F766E" }}
       >
         Appliqué
       </span>
@@ -714,7 +714,7 @@ function StatusBadge({
     return (
       <span
         className="rh-badge"
-        style={{ background: "rgba(240,194,78,.15)", color: "#F0C24E" }}
+        style={{ background: "rgba(161,98,7,.15)", color: "#A16207" }}
       >
         À vérifier
       </span>
@@ -724,7 +724,7 @@ function StatusBadge({
     return (
       <span
         className="rh-badge"
-        style={{ background: "#1D2530", color: "#8B95A5" }}
+        style={{ background: "var(--rh-chip)", color: "var(--rh-text-muted)" }}
       >
         Rejeté
       </span>

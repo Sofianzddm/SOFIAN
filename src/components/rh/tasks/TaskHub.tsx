@@ -661,21 +661,21 @@ export function TaskHub({
               key: "open",
               label: "Ouvertes",
               value: kpis.open,
-              tone: "#E5F2B5",
+              tone: "var(--rh-accent)",
               filter: "open",
             },
             {
               key: "overdue",
               label: "En retard",
               value: kpis.overdue,
-              tone: "#F2604E",
+              tone: "#DC2626",
               filter: "overdue",
             },
             {
               key: "urgent",
               label: "Urgentes",
               value: kpis.urgent,
-              tone: "#F0C24E",
+              tone: "#A16207",
               filter: "URGENT",
               isPriority: true,
             },
@@ -683,7 +683,7 @@ export function TaskHub({
               key: "today",
               label: "Aujourd’hui",
               value: kpis.dueToday,
-              tone: "#7C8CF8",
+              tone: "#4338CA",
               filter: "open",
             },
             {
@@ -793,7 +793,7 @@ export function TaskHub({
                 <span
                   className="rh-mono text-[10px] tabular-nums"
                   style={{
-                    color: w.overdue > 0 ? "#F2604E" : "var(--rh-text-muted)",
+                    color: w.overdue > 0 ? "#DC2626" : "var(--rh-text-muted)",
                   }}
                 >
                   {w.open}
@@ -920,10 +920,10 @@ export function TaskHub({
                       {w.open} ouverte{w.open > 1 ? "s" : ""}
                     </span>
                     {w.overdue > 0 ? (
-                      <span style={{ color: "#F2604E" }}>{w.overdue} retard</span>
+                      <span style={{ color: "#DC2626" }}>{w.overdue} retard</span>
                     ) : null}
                     {w.urgent > 0 ? (
-                      <span style={{ color: "#F0C24E" }}>{w.urgent} urgent</span>
+                      <span style={{ color: "#A16207" }}>{w.urgent} urgent</span>
                     ) : null}
                   </div>
                   <RhButton
@@ -1795,9 +1795,9 @@ function TaskCard({
     borderColor: active
       ? "var(--rh-accent)"
       : task.overdue
-        ? "rgba(242,96,78,.35)"
+        ? "rgba(220,38,38,.35)"
         : "var(--rh-border-subtle)",
-    boxShadow: task.priority === "URGENT" ? "inset 3px 0 0 #F2604E" : undefined,
+    boxShadow: task.priority === "URGENT" ? "inset 3px 0 0 #DC2626" : undefined,
     color: "inherit",
   } as const;
   const dragProps = {

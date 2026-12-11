@@ -108,7 +108,7 @@ export function RhTopBar({
       className="sticky top-0 z-20 flex items-center gap-2 px-3 sm:gap-3 sm:px-5"
       style={{
         height: 56,
-        background: "rgba(12,14,18,.92)",
+        background: "rgba(247,247,245,.92)",
         backdropFilter: "blur(16px)",
         borderBottom: "1px solid var(--rh-border-subtle)",
       }}
@@ -118,7 +118,12 @@ export function RhTopBar({
           src="/rh/glowup-logo.svg"
           alt="Glow Up"
           className="shrink-0"
-          style={{ height: 16, width: "auto", display: "block" }}
+          style={{
+            height: 16,
+            width: "auto",
+            display: "block",
+            filter: "brightness(0)",
+          }}
         />
         <div className="hidden min-w-0 leading-tight sm:block">
           <div className="truncate text-[13px] font-semibold" style={{ color: "var(--rh-text)" }}>
@@ -259,7 +264,7 @@ export function RhTabBar({
       className="sticky top-[56px] z-[19] flex items-center gap-2 px-3 sm:gap-3 sm:px-5"
       style={{
         minHeight: 52,
-        background: "rgba(12,14,18,.92)",
+        background: "rgba(247,247,245,.92)",
         backdropFilter: "blur(16px)",
         borderBottom: "1px solid var(--rh-border-subtle)",
       }}
@@ -292,8 +297,8 @@ export function RhTabBar({
               {t.label}
               {t.count != null && t.count > 0 ? (
                 <RhBadge
-                  bg={on ? "rgba(10,12,15,.18)" : "#F2874E"}
-                  fg={on ? "var(--rh-accent-fg)" : "#0A0C0F"}
+                  bg={on ? "rgba(255,255,255,.22)" : "#C2410C"}
+                  fg={on ? "var(--rh-accent-fg)" : "#FFFFFF"}
                 >
                   {t.count}
                 </RhBadge>

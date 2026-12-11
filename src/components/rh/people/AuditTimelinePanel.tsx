@@ -79,7 +79,7 @@ export function AuditTimelinePanel() {
       <RhCardHead
         title="Journal d’audit"
         badge={
-          <span className="text-[11px]" style={{ color: "#8B95A5" }}>
+          <span className="text-[11px]" style={{ color: "var(--rh-text-muted)" }}>
             Actions à impact · HR
           </span>
         }
@@ -105,8 +105,8 @@ export function AuditTimelinePanel() {
             onClick={() => setFilter(f)}
             className={`rounded-md px-2.5 py-1 text-xs ${
               filter === f
-                ? "bg-[#E5F2B5] text-[#0B0F14]"
-                : "bg-[#1D2530] text-[#8B95A5]"
+                ? "bg-[var(--rh-accent)] text-[#0B0F14]"
+                : "bg-[var(--rh-chip)] text-[var(--rh-text-muted)]"
             }`}
           >
             {f || "Tout"}
@@ -114,24 +114,24 @@ export function AuditTimelinePanel() {
         ))}
       </div>
       {error && (
-        <p className="px-4 pb-3 text-sm text-[#F2604E]">{error}</p>
+        <p className="px-4 pb-3 text-sm text-[#DC2626]">{error}</p>
       )}
       {loading ? (
-        <p className="px-4 pb-4 text-sm text-[#8B95A5]">Chargement…</p>
+        <p className="px-4 pb-4 text-sm text-[var(--rh-text-muted)]">Chargement…</p>
       ) : items.length === 0 ? (
-        <p className="px-4 pb-4 text-sm text-[#8B95A5]">Aucun événement.</p>
+        <p className="px-4 pb-4 text-sm text-[var(--rh-text-muted)]">Aucun événement.</p>
       ) : (
         <ul className="max-h-[420px] space-y-2 overflow-y-auto px-4 pb-4">
           {items.map((it) => (
             <li
               key={it.id}
-              className="rounded-lg border border-[#1D2530] bg-[#121820] px-3 py-2"
+              className="rounded-lg border border-[var(--rh-chip)] bg-[#121820] px-3 py-2"
             >
               <div className="flex flex-wrap items-center gap-2">
-                <RhBadge bg="#1D2530" fg="#8B95A5">
+                <RhBadge bg="var(--rh-chip)" fg="var(--rh-text-muted)">
                   {ACTION_LABEL[it.action] || it.action}
                 </RhBadge>
-                <span className="text-xs text-[#8B95A5]">
+                <span className="text-xs text-[var(--rh-text-muted)]">
                   {new Date(it.createdAt).toLocaleString("fr-FR")}
                 </span>
               </div>
@@ -140,7 +140,7 @@ export function AuditTimelinePanel() {
                 {it.target ? ` → ${it.target}` : ""}
               </p>
               {it.actorEmail && (
-                <p className="text-xs text-[#8B95A5]">{it.actorEmail}</p>
+                <p className="text-xs text-[var(--rh-text-muted)]">{it.actorEmail}</p>
               )}
             </li>
           ))}

@@ -591,10 +591,13 @@ export function ExpensesScreen() {
                 onClick={() => setActiveId(r.id)}
                 className="text-left border-0 cursor-pointer px-3 py-3"
                 style={{
-                  background: r.id === active?.id ? "#151C23" : "transparent",
-                  borderBottom: "1px solid #15191F",
+                  background:
+                    r.id === active?.id
+                      ? "var(--rh-surface-selected)"
+                      : "transparent",
+                  borderBottom: "1px solid var(--rh-divider-row)",
                   boxShadow:
-                    r.id === active?.id ? "inset 2px 0 0 #E5F2B5" : undefined,
+                    r.id === active?.id ? "inset 2px 0 0 var(--rh-accent)" : undefined,
                   color: EMP_COLORS.text,
                 }}
               >
@@ -630,7 +633,7 @@ export function ExpensesScreen() {
             <div className="flex flex-col">
               <div
                 className="flex items-start justify-between gap-4 px-5 pt-5 pb-4"
-                style={{ borderBottom: "1px solid #1B212A" }}
+                style={{ borderBottom: "1px solid var(--rh-border-subtle)" }}
               >
                 <div>
                   <div className="flex items-baseline gap-3 flex-wrap">
@@ -670,8 +673,8 @@ export function ExpensesScreen() {
                   className="grid gap-4 rounded-[10px] px-4 py-3"
                   style={{
                     gridTemplateColumns: "repeat(4, 1fr)",
-                    border: "1px solid rgba(70, 214, 192, 0.45)",
-                    background: "rgba(70, 214, 192, 0.06)",
+                    border: "1px solid rgba(15,118,110,0.45)",
+                    background: "rgba(15,118,110,0.06)",
                   }}
                 >
                   <SummaryCell
@@ -727,7 +730,7 @@ export function ExpensesScreen() {
                     <tr
                       style={{
                         color: EMP_COLORS.dim,
-                        borderBottom: "1px solid #1B212A",
+                        borderBottom: "1px solid var(--rh-border-subtle)",
                       }}
                     >
                       <th className="text-left font-medium py-2 pr-2 w-10">N°</th>
@@ -750,9 +753,9 @@ export function ExpensesScreen() {
                       <tr
                         key={l.id}
                         style={{
-                          borderBottom: "1px solid #15191F",
+                          borderBottom: "1px solid var(--rh-divider-row)",
                           boxShadow: l.warning
-                            ? "inset 3px 0 0 #F2874E"
+                            ? "inset 3px 0 0 #C2410C"
                             : undefined,
                         }}
                       >
@@ -769,7 +772,7 @@ export function ExpensesScreen() {
                             {l.warning ? (
                               <AlertTriangle
                                 size={14}
-                                style={{ color: "#F0C24E" }}
+                                style={{ color: "#A16207" }}
                               />
                             ) : null}
                           </div>
@@ -791,7 +794,7 @@ export function ExpensesScreen() {
                         <td
                           className="py-2.5 pr-2 text-right rh-mono font-semibold"
                           style={{
-                            color: l.warning ? "#F2874E" : EMP_COLORS.text,
+                            color: l.warning ? "#C2410C" : EMP_COLORS.text,
                           }}
                         >
                           {euro(l.reimbursed)}
@@ -825,7 +828,7 @@ export function ExpensesScreen() {
                               <MessageSquare size={14} />
                             </button>
                           ) : (
-                            <span style={{ color: "#2B333F" }}>
+                            <span style={{ color: "var(--rh-border-strong)" }}>
                               <MessageSquare size={14} />
                             </span>
                           )}
@@ -847,7 +850,7 @@ export function ExpensesScreen() {
                     ))}
                   </tbody>
                   <tfoot>
-                    <tr style={{ borderTop: "1px solid #2B333F" }}>
+                    <tr style={{ borderTop: "1px solid var(--rh-border-strong)" }}>
                       <td colSpan={3} className="py-3 font-semibold">
                         Totaux
                       </td>
@@ -900,7 +903,7 @@ export function ExpensesScreen() {
         <RhCardHead
           title="Titres-restaurant du mois"
           badge={
-            <RhBadge bg="#1D2530" fg="#8B95A5">
+            <RhBadge bg="var(--rh-chip)" fg="var(--rh-text-muted)">
               AUTO
             </RhBadge>
           }
@@ -1036,7 +1039,7 @@ export function ExpensesScreen() {
                       <div
                         className="rh-mono text-[11px] px-2 py-1 rounded-[8px]"
                         style={{
-                          background: "#1D2530",
+                          background: "var(--rh-chip)",
                           color: EMP_COLORS.body,
                         }}
                       >
@@ -1095,12 +1098,12 @@ export function ExpensesScreen() {
                     style={{
                       border: `1px solid ${
                         form.ocrVerified
-                          ? "rgba(70,214,192,.35)"
+                          ? "rgba(15,118,110,.35)"
                           : EMP_COLORS.accent
                       }`,
                       background: form.ocrVerified
-                        ? "rgba(70,214,192,.06)"
-                        : "rgba(229,242,181,.06)",
+                        ? "rgba(15,118,110,.06)"
+                        : "rgba(10,10,10,0.053)",
                     }}
                   >
                     <div className="flex items-center gap-2">
@@ -1329,7 +1332,7 @@ export function ExpensesScreen() {
                           type="button"
                           className="border-0 cursor-pointer rounded-[8px] px-2.5 py-1 text-[11.5px]"
                           style={{
-                            background: "rgba(229,242,181,.14)",
+                            background: "rgba(10,10,10,0.097)",
                             color: EMP_COLORS.accent,
                           }}
                           onClick={() =>
@@ -1367,10 +1370,10 @@ export function ExpensesScreen() {
                           className="text-left border-0 cursor-pointer px-3 py-2 text-[12.5px]"
                           style={{
                             background: on
-                              ? "rgba(229,242,181,.1)"
+                              ? "rgba(10,10,10,0.075)"
                               : "transparent",
                             color: EMP_COLORS.text,
-                            borderBottom: "1px solid #15191F",
+                            borderBottom: "1px solid var(--rh-divider-row)",
                           }}
                           onClick={() => toggleTalent(t)}
                         >
@@ -1528,7 +1531,7 @@ export function ExpensesScreen() {
                       key={name}
                       className="rounded-[8px] px-2.5 py-1 text-[11.5px]"
                       style={{
-                        background: "rgba(229,242,181,.12)",
+                        background: "rgba(10,10,10,0.086)",
                         color: EMP_COLORS.accent,
                       }}
                     >
@@ -1590,9 +1593,9 @@ function ToggleBtn({
       onClick={onClick}
       className="border-0 cursor-pointer rounded-[8px] px-3 py-1.5 text-[12px] font-medium"
       style={{
-        background: active ? "#1D2530" : "#12161C",
+        background: active ? "var(--rh-chip)" : "var(--rh-surface-control)",
         color: active ? EMP_COLORS.accent : EMP_COLORS.muted,
-        border: `1px solid ${active ? "#2B333F" : "#232932"}`,
+        border: `1px solid ${active ? "var(--rh-border-strong)" : "var(--rh-border-control)"}`,
       }}
     >
       {children}
@@ -1621,15 +1624,15 @@ function Modal({
         className="rounded-[14px] w-full flex flex-col"
         style={{
           maxWidth: wide ? 860 : 440,
-          background: "#10141A",
-          border: "1px solid #1F252E",
+          background: "var(--rh-surface)",
+          border: "1px solid var(--rh-border)",
           maxHeight: "90vh",
         }}
         onClick={(e) => e.stopPropagation()}
       >
         <div
           className="flex items-center justify-between px-4 py-3"
-          style={{ borderBottom: "1px solid #1B212A" }}
+          style={{ borderBottom: "1px solid var(--rh-border-subtle)" }}
         >
           <h3 className="m-0 text-[15px] font-semibold">{title}</h3>
           <button

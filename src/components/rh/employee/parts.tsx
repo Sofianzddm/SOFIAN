@@ -4,27 +4,29 @@ import type { ReactNode } from "react";
 import { Check, Clock3, TriangleAlert } from "lucide-react";
 import type { FlowStep } from "@/components/rh/mock/employee";
 
+import { RH_CHROME, RH_STATUS } from "@/components/rh/palette";
+
 export const EMP_COLORS = {
-  text: "#E7ECF2",
-  body: "#B9C2CE",
-  secondary: "#8B95A5",
-  muted: "#7E8998",
-  dim: "#5F6978",
-  faint: "#4C5563",
-  inset: "#0E1116",
-  surface: "#10141A",
-  control: "#12161C",
-  border: "#1F252E",
-  borderSubtle: "#1B212A",
-  borderControl: "#232932",
-  borderStrong: "#2B333F",
-  chip: "#1D2530",
-  accent: "#E5F2B5",
-  success: "#46D6C0",
-  warning: "#F0C24E",
-  orange: "#F2874E",
-  danger: "#F2604E",
-  remote: "#7C8CF8",
+  text: RH_CHROME.text,
+  body: RH_CHROME.body,
+  secondary: RH_CHROME.secondary,
+  muted: RH_CHROME.muted,
+  dim: RH_CHROME.dim,
+  faint: RH_CHROME.faint,
+  inset: RH_CHROME.inset,
+  surface: RH_CHROME.surface,
+  control: RH_CHROME.control,
+  border: RH_CHROME.border,
+  borderSubtle: RH_CHROME.borderSubtle,
+  borderControl: RH_CHROME.borderControl,
+  borderStrong: RH_CHROME.borderStrong,
+  chip: RH_CHROME.chip,
+  accent: RH_CHROME.accent,
+  success: RH_STATUS.success,
+  warning: RH_STATUS.warning,
+  orange: RH_STATUS.orange,
+  danger: RH_STATUS.danger,
+  remote: RH_STATUS.tt,
 } as const;
 
 /** Libellé de champ — lisible, pas en criant. */
@@ -99,7 +101,7 @@ export function EmpField({
         className="mt-[6px] flex items-center gap-2 rounded-[10px] px-[13px] py-[11px]"
         style={{
           background: EMP_COLORS.inset,
-          border: `1px solid ${warning ? "rgba(240,194,78,.45)" : EMP_COLORS.borderControl}`,
+          border: `1px solid ${warning ? "rgba(161,98,7,.45)" : EMP_COLORS.borderControl}`,
         }}
       >
         <span className="flex-1 text-[13px]" style={{ color: EMP_COLORS.text }}>
@@ -148,7 +150,7 @@ export function EmpFlow({ steps }: { steps: FlowStep[] }) {
                         ? "transparent"
                         : `${tone}22`,
                   border: step.state === "done" ? "none" : `1.4px solid ${tone}`,
-                  color: "#0A0C0F",
+                  color: "#0A0A0A",
                 }}
               >
                 {step.state === "done" ? (
@@ -239,7 +241,7 @@ export function EmpTd({
         textAlign: align,
         color: color ?? EMP_COLORS.body,
         fontWeight: bold ? 600 : 400,
-        borderBottom: `1px solid #15191F`,
+        borderBottom: `1px solid var(--rh-divider-row)`,
       }}
     >
       {children}
@@ -299,7 +301,7 @@ export function EmpAlert({
 export function EmpBar({
   ratio,
   tone,
-  track = "#1B212A",
+  track = "var(--rh-border-subtle)",
 }: {
   ratio: number;
   tone: string;

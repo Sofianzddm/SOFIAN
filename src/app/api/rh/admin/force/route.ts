@@ -13,16 +13,74 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Accès RH requis" }, { status: 403 });
   }
   const body = await request.json();
-  const targetId = body.employeeId as string;
-  const target = await prisma.rhEmployee.findUnique({ where: { id: targetId } });
-  if (!target) {
-    return NextResponse.json(
-      { error: "Collaborateur introuvable" },
-      { status: 404 }
-    );
-  }
 
   try {
+    /**
+     * Correction d’une feuille APPROVED (ex. pause hors plage → 0 HS).
+     * Recalcule les totaux et applique le delta HS sur le solde RECUP.
+     */
+    if (body.action === "correctTimesheet") {
+      const { updateTimesheetDays } = await import("@/lib/rh/timesheet");
+      const timesheetId = body.timesheetId as string;
+      if (!timesheetId) {
+        throw new Error("timesheetId requis");
+      }
+      const ts = await prisma.rhTimesheet.findUnique({
+        where: { id: timesheetId },
+        include: { employee: { select: { id: true, weeklyHours: true } } },
+      });
+      if (!ts) {
+        return NextResponse.json(
+          { error: "Feuille introuvable" },
+          { status: 404 }
+        );
+      }
+      if (
+        body.employeeId &&
+        body.employeeId !== ts.employeeId
+      ) {
+        throw new Error("employeeId ne correspond pas à la feuille");
+      }
+      const reason =
+        typeof body.reason === "string" ? body.reason.trim() : "";
+      if (!reason) throw new Error("Motif de correction requis");
+      if (!Array.isArray(body.days) || body.days.length === 0) {
+        throw new Error("days requis");
+      }
+
+      const timesheet = await updateTimesheetDays({
+        timesheetId: ts.id,
+        employeeId: ts.employeeId,
+        weeklyHours: ts.employee.weeklyHours,
+        days: body.days,
+        adminCorrect: {
+          actorId: session.employee.id,
+          reason,
+        },
+      });
+      return NextResponse.json({
+        ok: true,
+        timesheet: {
+          id: timesheet.id,
+          status: timesheet.status,
+          totalMinutes: timesheet.totalMinutes,
+          ot25Minutes: timesheet.ot25Minutes,
+          ot50Minutes: timesheet.ot50Minutes,
+        },
+      });
+    }
+
+    const targetId = body.employeeId as string;
+    const target = await prisma.rhEmployee.findUnique({
+      where: { id: targetId },
+    });
+    if (!target) {
+      return NextResponse.json(
+        { error: "Collaborateur introuvable" },
+        { status: 404 }
+      );
+    }
+
     if (body.action === "forceLeave") {
       const from = new Date(body.from);
       const to = new Date(body.to);

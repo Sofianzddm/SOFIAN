@@ -20,7 +20,7 @@ import {
 export const EMPLOYEE = {
   name: "Leyna Khaled",
   initials: "LK",
-  color: "#7C8CF8",
+  color: "#4338CA",
   matricule: "EMP-0042",
   role: "Account Manager",
   team: "Business Development",
@@ -83,7 +83,7 @@ export const kpis: EmployeeKpi[] = [
     value: "4,0",
     unit: "j",
     sub: "3,0 RTT · 1,0 récupération",
-    tone: "#E5F2B5",
+    tone: "var(--rh-accent)",
   },
   {
     id: "cp",
@@ -91,7 +91,7 @@ export const kpis: EmployeeKpi[] = [
     value: "8,33",
     unit: "j",
     sub: "Bloqués jusqu'au 02/12/2026",
-    tone: "#46D6C0",
+    tone: "#0F766E",
     locked: true,
   },
   {
@@ -100,7 +100,7 @@ export const kpis: EmployeeKpi[] = [
     value: "11,5",
     unit: "h",
     sub: "8,0 h à 25 % · 3,5 h à 50 %",
-    tone: "#F0C24E",
+    tone: "#A16207",
   },
   {
     id: "frais",
@@ -108,7 +108,7 @@ export const kpis: EmployeeKpi[] = [
     value: "253",
     unit: "€",
     sub: "6 lignes · 1 justificatif manquant",
-    tone: "#F2874E",
+    tone: "#C2410C",
   },
 ];
 
@@ -131,9 +131,9 @@ export type EmployeeTodo = {
 export const todos: EmployeeTodo[] = [
   {
     id: "todo-pause",
-    bar: "#F2604E",
+    bar: "#DC2626",
     tag: "URGENT",
-    tagBg: "#F2604E",
+    tagBg: "#DC2626",
     title: "Maud vous demande de confirmer votre pause déjeuner du jeudi 06/08",
     meta: "33 min enregistrées · minimum conventionnel 45 min · réponse avant le 08/08",
     cta: "Répondre",
@@ -142,9 +142,9 @@ export const todos: EmployeeTodo[] = [
   },
   {
     id: "todo-justif",
-    bar: "#F2874E",
+    bar: "#C2410C",
     tag: "FRAIS",
-    tagBg: "#F2874E",
+    tagBg: "#C2410C",
     title: "Justificatif manquant — Taxi G7 du 28/07 · 34,50 €",
     meta: "Sans justificatif au 10/08, la ligne sera retirée de la note de frais de juillet",
     cta: "Ajouter le reçu",
@@ -152,9 +152,9 @@ export const todos: EmployeeTodo[] = [
   },
   {
     id: "todo-mutuelle",
-    bar: "#F0C24E",
+    bar: "#A16207",
     tag: "DOSSIER",
-    tagBg: "#F0C24E",
+    tagBg: "#A16207",
     title: "Attestation mutuelle Alan à signer",
     meta: "Formule Confort · adhésion du 01/01/2026 · signature électronique",
     cta: "Signer",
@@ -162,9 +162,9 @@ export const todos: EmployeeTodo[] = [
   },
   {
     id: "todo-adresse",
-    bar: "#7C8CF8",
+    bar: "#4338CA",
     tag: "TÉLÉTRAVAIL",
-    tagBg: "#7C8CF8",
+    tagBg: "#4338CA",
     title: "Adresse de télétravail à mettre à jour",
     meta: "L'attestation d'assurance habitation date de 2025 — requise par l'article 1.6",
     cta: "Mettre à jour",
@@ -216,7 +216,7 @@ export const awayToday: AwayPerson[] = PEOPLE.filter(
   initials: p.i,
   color: p.c,
   reason: p.st === "ABSENT" ? "Congés payés" : "Télétravail",
-  tone: p.st === "ABSENT" ? "#46D6C0" : "#7C8CF8",
+  tone: p.st === "ABSENT" ? "#0F766E" : "#4338CA",
   until: p.st === "ABSENT" ? "Retour le 10/08" : "Sur site demain",
 }));
 
@@ -232,7 +232,7 @@ export type Suggestion = {
 export const suggestions: Suggestion[] = [
   {
     score: "A+",
-    scoreBg: "#E5F2B5",
+    scoreBg: "var(--rh-accent)",
     period: "S36 · 31/08 → 04/09",
     title: "Meilleure fenêtre du trimestre",
     reasons: [
@@ -244,7 +244,7 @@ export const suggestions: Suggestion[] = [
   },
   {
     score: "A",
-    scoreBg: "#46D6C0",
+    scoreBg: "#0F766E",
     period: "VEN 21/08",
     title: "Pont de fin de semaine",
     reasons: [
@@ -256,7 +256,7 @@ export const suggestions: Suggestion[] = [
   },
   {
     score: "B",
-    scoreBg: "#F0C24E",
+    scoreBg: "#A16207",
     period: "S39 · 21/09 → 25/09",
     title: "Possible mais tendu",
     reasons: [
@@ -339,10 +339,10 @@ export const leaveMonths: MonthGrid[] = [
 ];
 
 export const leaveLegend = [
-  { label: "Télétravail", color: "rgba(124,140,248,.35)", fg: "#A5B0FA" },
-  { label: "Demande en cours", color: "#F0C24E", fg: "#0A0C0F" },
-  { label: "Férié", color: "rgba(242,194,78,.28)", fg: "#F2C24E" },
-  { label: "Indisponible", color: "#0E1116", fg: "#3A4553" },
+  { label: "Télétravail", color: "rgba(67,56,202,.35)", fg: "#6366F1" },
+  { label: "Demande en cours", color: "#A16207", fg: "#FFFFFF" },
+  { label: "Férié", color: "rgba(242,194,78,.28)", fg: "#A16207" },
+  { label: "Indisponible", color: "var(--rh-surface-inset)", fg: "var(--rh-border-stronger)" },
 ];
 
 export type BalanceRow = {
@@ -362,7 +362,7 @@ export const balances: BalanceRow[] = [
   {
     code: "CP",
     label: "Congés payés",
-    color: "#46D6C0",
+    color: "#0F766E",
     acquired: "10,83",
     taken: "2,50",
     pending: "0,00",
@@ -374,7 +374,7 @@ export const balances: BalanceRow[] = [
   {
     code: "RTT",
     label: "RTT",
-    color: "#F0C24E",
+    color: "#A16207",
     acquired: "4,00",
     taken: "1,00",
     pending: "0,00",
@@ -385,7 +385,7 @@ export const balances: BalanceRow[] = [
   {
     code: "RECUP",
     label: "Récupération (HS)",
-    color: "#E5F2B5",
+    color: "var(--rh-accent)",
     acquired: "1,50",
     taken: "0,00",
     pending: "0,50",
@@ -396,7 +396,7 @@ export const balances: BalanceRow[] = [
   {
     code: "SS",
     label: "Congé sans solde",
-    color: "#7E8998",
+    color: "var(--rh-text-muted)",
     acquired: "—",
     taken: "0,00",
     pending: "0,00",
@@ -408,7 +408,7 @@ export const balances: BalanceRow[] = [
 
 export const leaveDraft = {
   type: "Récupération",
-  typeColor: "#E5F2B5",
+  typeColor: "var(--rh-accent)",
   date: "12/08/2026",
   dayLabel: "Mercredi 12 août 2026",
   halfDay: true,
@@ -430,10 +430,10 @@ export const teamCoverage = {
   headline: "Aucun conflit sur l'équipe",
   detail: "4 présents sur 5 le 12/08 — couverture 80 %",
   members: [
-    { initials: "AC", color: "#F2874E", state: "Présente" },
-    { initials: "MJ", color: "#46D6C0", state: "Présente" },
-    { initials: "IL", color: "#F0C24E", state: "Présente" },
-    { initials: "LK", color: "#7C8CF8", state: "Absente ½ j" },
+    { initials: "AC", color: "#C2410C", state: "Présente" },
+    { initials: "MJ", color: "#0F766E", state: "Présente" },
+    { initials: "IL", color: "#A16207", state: "Présente" },
+    { initials: "LK", color: "#4338CA", state: "Absente ½ j" },
   ],
 };
 
@@ -766,7 +766,7 @@ export const weekGrid = buildWeek();
 export const pauseRequest = {
   from: "Maud Arekonamand",
   initials: "MA",
-  color: "#8ED98A",
+  color: "#15803D",
   role: "Assistante de direction",
   sentAt: "Hier · 17:42",
   day: "Jeudi 06 août 2026",
@@ -803,7 +803,7 @@ export const hsRows: HsRow[] = weekGrid.columns
       base: "7 h 00",
       extra: c.overtimeLabel,
       split: splitLabel,
-      splitTone: c.id === "ven" ? "#F2874E" : "#F0C24E",
+      splitTone: c.id === "ven" ? "#C2410C" : "#A16207",
     };
   });
 
@@ -875,7 +875,7 @@ export const trRows: TrRow[] = [
   {
     label: "Congés et RTT",
     value: "−1",
-    tone: "#F2874E",
+    tone: "#C2410C",
     hint: "RTT du 24/08",
   },
   {
@@ -886,19 +886,19 @@ export const trRows: TrRow[] = [
   {
     label: "Demi-journées",
     value: "−1",
-    tone: "#F2874E",
+    tone: "#C2410C",
     hint: "Récupération ½ j du 12/08",
   },
   {
     label: "Repas pris en charge par l'agence",
     value: "−2",
-    tone: "#F2874E",
+    tone: "#C2410C",
     hint: "Déjeuners d'équipe des 06/08 et 20/08",
   },
   {
     label: "Repas remboursés en note de frais",
     value: "−3",
-    tone: "#F2874E",
+    tone: "#C2410C",
     hint: "Non cumulable avec un titre-restaurant",
   },
 ];
@@ -917,13 +917,13 @@ export const trFacial = {
 export type TrExclusion = { date: string; label: string; impact: string; tone: string };
 
 export const trExcl: TrExclusion[] = [
-  { date: "06/08", label: "Déjeuner d'équipe Glow Up", impact: "−1", tone: "#7C8CF8" },
-  { date: "11/08", label: "Repas client remboursé (Sephora)", impact: "−1", tone: "#F2874E" },
-  { date: "12/08", label: "Récupération — demi-journée", impact: "−1", tone: "#E5F2B5" },
-  { date: "18/08", label: "Repas client remboursé (Dior)", impact: "−1", tone: "#F2874E" },
-  { date: "20/08", label: "Déjeuner d'équipe Glow Up", impact: "−1", tone: "#7C8CF8" },
-  { date: "24/08", label: "RTT", impact: "−1", tone: "#F0C24E" },
-  { date: "26/08", label: "Repas remboursé (shooting Royza)", impact: "−1", tone: "#F2874E" },
+  { date: "06/08", label: "Déjeuner d'équipe Glow Up", impact: "−1", tone: "#4338CA" },
+  { date: "11/08", label: "Repas client remboursé (Sephora)", impact: "−1", tone: "#C2410C" },
+  { date: "12/08", label: "Récupération — demi-journée", impact: "−1", tone: "var(--rh-accent)" },
+  { date: "18/08", label: "Repas client remboursé (Dior)", impact: "−1", tone: "#C2410C" },
+  { date: "20/08", label: "Déjeuner d'équipe Glow Up", impact: "−1", tone: "#4338CA" },
+  { date: "24/08", label: "RTT", impact: "−1", tone: "#A16207" },
+  { date: "26/08", label: "Repas remboursé (shooting Royza)", impact: "−1", tone: "#C2410C" },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -1023,10 +1023,10 @@ export const expTotals = {
   missing: "34,50 €",
   payout: "Virement avec la paie du 25/08/2026",
   breakdown: [
-    { label: "Transport", value: "131,30 €", color: "#7C8CF8" },
-    { label: "Restauration", value: "68,40 €", color: "#46D6C0" },
-    { label: "Véhicule (IK)", value: "26,44 €", color: "#F0C24E" },
-    { label: "Achats", value: "27,04 €", color: "#F2874E" },
+    { label: "Transport", value: "131,30 €", color: "#4338CA" },
+    { label: "Restauration", value: "68,40 €", color: "#0F766E" },
+    { label: "Véhicule (IK)", value: "26,44 €", color: "#A16207" },
+    { label: "Achats", value: "27,04 €", color: "#C2410C" },
   ],
 };
 
@@ -1216,7 +1216,7 @@ export const REQS: EmployeeRequest[] = [
   {
     ref: "REQ-2026-0187",
     type: "Récupération",
-    typeColor: "#E5F2B5",
+    typeColor: "var(--rh-accent)",
     period: "12/08/2026",
     duration: "0,5 j",
     submittedAt: "03/08/2026 · 09:12",
@@ -1235,7 +1235,7 @@ export const REQS: EmployeeRequest[] = [
   {
     ref: "REQ-2026-0184",
     type: "Télétravail exceptionnel",
-    typeColor: "#7C8CF8",
+    typeColor: "#4338CA",
     period: "07/08/2026",
     duration: "1 j",
     submittedAt: "01/08/2026 · 16:40",
@@ -1254,7 +1254,7 @@ export const REQS: EmployeeRequest[] = [
   {
     ref: "REQ-2026-0179",
     type: "Note de frais",
-    typeColor: "#F2874E",
+    typeColor: "#C2410C",
     period: "Juillet 2026",
     duration: "253,18 €",
     submittedAt: "31/07/2026 · 19:05",
@@ -1273,7 +1273,7 @@ export const REQS: EmployeeRequest[] = [
   {
     ref: "REQ-2026-0175",
     type: "RTT",
-    typeColor: "#F0C24E",
+    typeColor: "#A16207",
     period: "24/08/2026",
     duration: "1,0 j",
     submittedAt: "24/07/2026 · 11:28",
@@ -1292,7 +1292,7 @@ export const REQS: EmployeeRequest[] = [
   {
     ref: "REQ-2026-0168",
     type: "Congé sans solde",
-    typeColor: "#7E8998",
+    typeColor: "var(--rh-text-muted)",
     period: "21/09 → 23/09/2026",
     duration: "3,0 j",
     submittedAt: "12/07/2026 · 14:51",
@@ -1311,7 +1311,7 @@ export const REQS: EmployeeRequest[] = [
   {
     ref: "REQ-2026-0161",
     type: "Correction de badgeage",
-    typeColor: "#46D6C0",
+    typeColor: "#0F766E",
     period: "30/07/2026",
     duration: "+22 min",
     submittedAt: "30/07/2026 · 18:58",
@@ -1330,7 +1330,7 @@ export const REQS: EmployeeRequest[] = [
   {
     ref: "REQ-2026-0157",
     type: "Télétravail S33",
-    typeColor: "#7C8CF8",
+    typeColor: "#4338CA",
     period: "11/08 et 13/08/2026",
     duration: "2 j",
     submittedAt: "10/07/2026 · 10:02",
@@ -1365,14 +1365,14 @@ export const mobileHome = {
   greeting: "Bonjour Leyna",
   date: "MAR. 04 AOÛT · S32",
   actions: [
-    { label: "Poser une absence", tone: "#E5F2B5" },
-    { label: "Ajouter un frais", tone: "#12161C" },
+    { label: "Poser une absence", tone: "var(--rh-accent)" },
+    { label: "Ajouter un frais", tone: "var(--rh-surface-control)" },
   ],
   tiles: [
-    { label: "POSABLES", value: "4,0 j", tone: "#E5F2B5" },
-    { label: "HS AOÛT", value: "11,5 h", tone: "#F0C24E" },
-    { label: "FRAIS", value: "253 €", tone: "#F2874E" },
-    { label: "TR AOÛT", value: "14", tone: "#46D6C0" },
+    { label: "POSABLES", value: "4,0 j", tone: "var(--rh-accent)" },
+    { label: "HS AOÛT", value: "11,5 h", tone: "#A16207" },
+    { label: "FRAIS", value: "253 €", tone: "#C2410C" },
+    { label: "TR AOÛT", value: "14", tone: "#0F766E" },
   ],
   alert: "1 action urgente — pause déjeuner du 06/08",
 };
@@ -1394,11 +1394,11 @@ export const mobileDay = {
 export const mobileTrack = {
   title: "Suivi",
   items: [
-    { ref: "REQ-2026-0187", label: "Récupération 12/08", status: "EN ATTENTE", tone: "#F0C24E" },
-    { ref: "REQ-2026-0184", label: "Télétravail 07/08", status: "VALIDÉE", tone: "#46D6C0" },
-    { ref: "REQ-2026-0179", label: "Note de frais juillet", status: "EN ATTENTE", tone: "#F0C24E" },
-    { ref: "REQ-2026-0157", label: "Télétravail S33", status: "À CORRIGER", tone: "#F2604E" },
-    { ref: "REQ-2026-0175", label: "RTT 24/08", status: "VALIDÉE", tone: "#46D6C0" },
+    { ref: "REQ-2026-0187", label: "Récupération 12/08", status: "EN ATTENTE", tone: "#A16207" },
+    { ref: "REQ-2026-0184", label: "Télétravail 07/08", status: "VALIDÉE", tone: "#0F766E" },
+    { ref: "REQ-2026-0179", label: "Note de frais juillet", status: "EN ATTENTE", tone: "#A16207" },
+    { ref: "REQ-2026-0157", label: "Télétravail S33", status: "À CORRIGER", tone: "#DC2626" },
+    { ref: "REQ-2026-0175", label: "RTT 24/08", status: "VALIDÉE", tone: "#0F766E" },
   ],
   footer: "3 demandes en attente · 1 à corriger",
 };

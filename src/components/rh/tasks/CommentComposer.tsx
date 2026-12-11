@@ -152,7 +152,7 @@ export function CommentComposer({
         <div
           className="absolute left-0 right-0 bottom-full mb-1 z-20 rounded-xl border overflow-hidden max-h-[220px] overflow-y-auto"
           style={{
-            background: "#12151A",
+            background: "var(--rh-surface-control)",
             borderColor: "var(--rh-border)",
             boxShadow: "0 8px 32px rgba(0,0,0,.45)",
           }}

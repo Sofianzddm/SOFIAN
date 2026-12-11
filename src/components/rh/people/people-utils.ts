@@ -1,4 +1,5 @@
 import { CP, LIME, RTT, SICK, TT } from "@/components/rh/mock/shared";
+import { KIND_COLOR as KIND_COLOR_MAP } from "@/components/rh/palette";
 
 export type PeopleScreen =
   | "home"
@@ -31,19 +32,7 @@ export const ROLE_META: Record<string, string> = {
   HR: "RH",
 };
 
-export const KIND_COLOR: Record<string, string> = {
-  CP,
-  RTT,
-  RECUP: RTT,
-  SS: SICK,
-  UNPAID: "#8B95A5",
-  SCHOOL: "#B48CF0",
-  AUTHORIZED: "#8ED98A",
-  TT,
-  OFFICE: "#8B95A5",
-  TRAVEL: "#F2874E",
-  SITE: "#F0C24E",
-};
+export const KIND_COLOR: Record<string, string> = { ...KIND_COLOR_MAP };
 
 export const ABSENCE_KINDS = new Set([
   "CP",

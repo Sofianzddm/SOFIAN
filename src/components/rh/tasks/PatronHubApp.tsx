@@ -29,8 +29,8 @@ function PatronHubInner({ variant }: { variant: "embedded" | "standalone" }) {
   }
 
   const light = variant === "embedded";
-  const shellBg = light ? "transparent" : "#08090C";
-  const shellFg = light ? "#6b7280" : "#8B95A5";
+  const shellBg = light ? "transparent" : "var(--rh-bg)";
+  const shellFg = light ? "#6b7280" : "var(--rh-text-muted)";
 
   if (loading && !me) {
     return (
@@ -65,7 +65,7 @@ function PatronHubInner({ variant }: { variant: "embedded" | "standalone" }) {
             "var(--font-rh-mono), 'JetBrains Mono', ui-monospace, monospace",
           fontFamily: "var(--rh-font)",
           minHeight: light ? undefined : "100vh",
-          background: light ? "transparent" : "#08090C",
+          background: light ? "transparent" : "var(--rh-bg)",
         } as React.CSSProperties
       }
     >

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   RhAvatar,
   RhButton,
@@ -9,6 +9,15 @@ import {
 } from "@/components/rh/ui/primitives";
 import { LIME, type InboxItem } from "@/components/rh/people/people-utils";
 import { ApprovalPlanningCompare } from "@/components/rh/people/screens/ApprovalPlanningCompare";
+import { TimesheetReviewDetail } from "@/components/rh/people/screens/TimesheetReviewDetail";
+import {
+  MANAGER_OT_REFUSE_NOTE,
+  ManagerOtReviewGate,
+  canApproveOtReview,
+  timesheetDetailHasOt,
+  type ManagerOption,
+  type ManagerReviewChoice,
+} from "@/components/rh/people/screens/ManagerOtReviewGate";
 
 const REQUEST_TYPE_LABEL: Record<string, string> = {
   LEAVE: "Congés",
@@ -22,22 +31,21 @@ const REQUEST_TYPE_LABEL: Record<string, string> = {
   PAUSE_AMEND: "Pause / avenant",
 };
 
-function isWeekendDate(date: string): boolean {
-  const dow = new Date(date + "T12:00:00").getDay();
-  return dow === 0 || dow === 6;
-}
-
-function weekdayShortFr(date: string): string {
-  return new Date(date + "T12:00:00").toLocaleDateString("fr-FR", {
-    weekday: "short",
-  });
-}
-
 type Props = {
   inboxItems: InboxItem[];
   busy: boolean;
-  onApprove: (id: string, who: string) => void;
-  onRefuse: (id: string, who: string) => void;
+  managers: ManagerOption[];
+  employees: Array<Record<string, unknown>>;
+  onApprove: (
+    id: string,
+    who: string,
+    opts?: { managerReviewed?: boolean; managerReviewedWithId?: string }
+  ) => void;
+  onRefuse: (
+    id: string,
+    who: string,
+    opts?: { note?: string }
+  ) => void;
   onCancel: (id: string, who: string) => void;
   onApproveAll: () => void;
   onOpenFiche: (employeeId: string) => void;
@@ -46,6 +54,8 @@ type Props = {
 export function ApprovalsInboxScreen({
   inboxItems,
   busy,
+  managers,
+  employees,
   onApprove,
   onRefuse,
   onCancel,
@@ -53,11 +63,54 @@ export function ApprovalsInboxScreen({
   onOpenFiche,
 }: Props) {
   const [sel, setSel] = useState(0);
+  const [managerReview, setManagerReview] =
+    useState<ManagerReviewChoice>(null);
+  const [reviewedManagerId, setReviewedManagerId] = useState<string | null>(
+    null
+  );
   const [pjPreview, setPjPreview] = useState<{
     url: string;
     label: string;
   } | null>(null);
   const selected = inboxItems[sel] ?? inboxItems[0];
+  const selectedHasOt =
+    !!selected &&
+    selected.kind === "TIMESHEET" &&
+    timesheetDetailHasOt(selected.detailRaw);
+  const selectedDefaultManagerId = useMemo(() => {
+    if (!selected?.employeeId) return null;
+    const emp = employees.find(
+      (e) => String(e.id) === String(selected.employeeId)
+    );
+    return emp?.managerId ? String(emp.managerId) : null;
+  }, [employees, selected?.employeeId]);
+
+  const managersForGate = useMemo(() => {
+    const list = [...managers];
+    if (
+      selectedDefaultManagerId &&
+      !list.some((m) => m.id === selectedDefaultManagerId)
+    ) {
+      const mgr = employees.find(
+        (e) => String(e.id) === selectedDefaultManagerId
+      );
+      if (mgr) {
+        list.unshift({
+          id: selectedDefaultManagerId,
+          name: String(mgr.name || "Manager N+1"),
+          role: String(mgr.rhRole || "MANAGER"),
+        });
+      }
+    }
+    return list;
+  }, [managers, employees, selectedDefaultManagerId]);
+
+  const otReady = canApproveOtReview(managerReview, reviewedManagerId);
+
+  useEffect(() => {
+    setManagerReview(null);
+    setReviewedManagerId(null);
+  }, [sel, selected?.id]);
 
   const leaveDaysForCompare = useMemo(() => {
     if (!selected) return [];
@@ -114,7 +167,7 @@ export function ApprovalsInboxScreen({
       <div className="rh-layout-inspect-wide">
         <RhCard>
           {inboxItems.length === 0 ? (
-            <div className="p-6 text-[12.5px]" style={{ color: "#8B95A5" }}>
+            <div className="p-6 text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
               File vide
             </div>
           ) : (
@@ -125,9 +178,15 @@ export function ApprovalsInboxScreen({
                 onClick={() => setSel(r.idx)}
                 className="w-full text-left flex items-center gap-3 px-4 py-[11px] border-0 cursor-pointer"
                 style={{
-                  background: r.idx === sel ? "#151C23" : "transparent",
-                  borderBottom: "1px solid #15191F",
-                  borderLeft: `2px solid ${r.idx === sel ? LIME : "transparent"}`,
+                  background:
+                    r.idx === sel
+                      ? "var(--rh-surface-selected)"
+                      : "transparent",
+                  borderBottom: "1px solid var(--rh-divider-row)",
+                  borderLeft: `2px solid ${
+                    r.idx === sel ? "var(--rh-accent)" : "transparent"
+                  }`,
+                  color: "var(--rh-text)",
                 }}
               >
                 <RhAvatar
@@ -142,14 +201,14 @@ export function ApprovalsInboxScreen({
                   </div>
                   <div
                     className="rh-mono text-[9.5px]"
-                    style={{ color: "#7E8998" }}
+                    style={{ color: "var(--rh-text-muted)" }}
                   >
                     {REQUEST_TYPE_LABEL[r.kind] || r.kind} · {r.meta}
                   </div>
                 </div>
                 <span
                   className="rh-mono text-[10px]"
-                  style={{ color: "#8B95A5" }}
+                  style={{ color: "var(--rh-text-muted)" }}
                 >
                   {r.status}
                 </span>
@@ -161,7 +220,7 @@ export function ApprovalsInboxScreen({
           <RhCard strong>
             <div
               className="flex flex-wrap items-center gap-3 px-4 py-3"
-              style={{ borderBottom: "1px solid #1B212A" }}
+              style={{ borderBottom: "1px solid var(--rh-border-subtle)" }}
             >
               <RhAvatar
                 initials={selected.initials}
@@ -173,7 +232,7 @@ export function ApprovalsInboxScreen({
                 <div className="text-[14px] font-semibold">{selected.who}</div>
                 <div
                   className="rh-mono text-[9.5px]"
-                  style={{ color: "#7E8998" }}
+                  style={{ color: "var(--rh-text-muted)" }}
                 >
                   {selected.meta}
                 </div>
@@ -192,18 +251,43 @@ export function ApprovalsInboxScreen({
               <RhButton
                 variant="danger"
                 disabled={busy}
-                onClick={() => void onRefuse(selected.id, selected.who)}
+                onClick={() =>
+                  void onRefuse(
+                    selected.id,
+                    selected.who,
+                    selectedHasOt && managerReview === "no"
+                      ? { note: MANAGER_OT_REFUSE_NOTE }
+                      : undefined
+                  )
+                }
               >
-                Refuser
+                {selectedHasOt && managerReview === "no"
+                  ? "Refuser (HS non vues)"
+                  : "Refuser"}
               </RhButton>
               <RhButton
-                disabled={busy || expenseMissingPj}
+                disabled={
+                  busy ||
+                  expenseMissingPj ||
+                  (selectedHasOt && !otReady)
+                }
                 title={
                   expenseMissingPj
                     ? "Justificatif manquant sur au moins une ligne"
-                    : undefined
+                    : selectedHasOt && managerReview === "no"
+                      ? "HS non vues → refuse la feuille"
+                      : selectedHasOt && !otReady
+                        ? "Atteste « Oui » et choisis le manager"
+                        : undefined
                 }
-                onClick={() => void onApprove(selected.id, selected.who)}
+                onClick={() =>
+                  void onApprove(selected.id, selected.who, {
+                    managerReviewed: selectedHasOt ? true : undefined,
+                    managerReviewedWithId: selectedHasOt
+                      ? reviewedManagerId || undefined
+                      : undefined,
+                  })
+                }
               >
                 Approuver
               </RhButton>
@@ -212,23 +296,43 @@ export function ApprovalsInboxScreen({
               <div
                 className="px-4 py-2 text-[12px]"
                 style={{
-                  color: "#F2604E",
-                  background: "rgba(242,96,78,.08)",
-                  borderBottom: "1px solid #1B212A",
+                  color: "#DC2626",
+                  background: "rgba(220,38,38,.08)",
+                  borderBottom: "1px solid var(--rh-border-subtle)",
                 }}
               >
                 Approbation bloquée : au moins une ligne sans pièce
                 justificative.
               </div>
             ) : null}
+            {selectedHasOt && !otReady ? (
+              <div
+                className="px-4 py-2 text-[12px]"
+                style={{
+                  color:
+                    managerReview === "no" ? "#DC2626" : "#B45309",
+                  background:
+                    managerReview === "no"
+                      ? "rgba(220,38,38,.08)"
+                      : "rgba(180,83,9,.08)",
+                  borderBottom: "1px solid var(--rh-border-subtle)",
+                }}
+              >
+                {managerReview === "no"
+                  ? "HS non vues — Approuver bloqué, utilise Refuser."
+                  : managerReview === "yes"
+                    ? "Choisis avec quel manager les HS ont été vues (obligatoire)."
+                    : "Feuille avec HS : attestation obligatoire plus bas (Oui + manager, ou Non → refus)."}
+              </div>
+            ) : null}
             <div
               className="p-4 flex flex-col gap-3 text-[13px]"
-              style={{ color: "#B9C2CE" }}
+              style={{ color: "var(--rh-text-body)" }}
             >
               <div>
                 <div
                   className="text-[14px] font-semibold"
-                  style={{ color: "#E7ECF2" }}
+                  style={{ color: "var(--rh-text)" }}
                 >
                   {selected.title}
                 </div>
@@ -241,11 +345,11 @@ export function ApprovalsInboxScreen({
               Array.isArray(selected.detailRaw.lines) ? (
                 <div
                   className="rounded-[12px] overflow-hidden"
-                  style={{ border: "1px solid #1B212A" }}
+                  style={{ border: "1px solid var(--rh-border-subtle)" }}
                 >
                   <div
                     className="px-3 py-2 text-[12px] font-semibold"
-                    style={{ background: "#0E1116" }}
+                    style={{ background: "var(--rh-surface-inset)" }}
                   >
                     Lignes ·{" "}
                     {selected.detailRaw.totalAmount != null
@@ -258,12 +362,12 @@ export function ApprovalsInboxScreen({
                     <div
                       key={i}
                       className="flex flex-col gap-1 px-3 py-2.5 text-[12.5px]"
-                      style={{ borderTop: "1px solid #15191F" }}
+                      style={{ borderTop: "1px solid var(--rh-divider-row)" }}
                     >
                       <div className="flex gap-2 items-start">
                         <span
                           className="w-[72px] shrink-0"
-                          style={{ color: "#7E8998" }}
+                          style={{ color: "var(--rh-text-muted)" }}
                         >
                           {String(l.date || "")}
                         </span>
@@ -288,7 +392,7 @@ export function ApprovalsInboxScreen({
                             type="button"
                             className="shrink-0 rounded-[8px] border-0 cursor-pointer px-2.5 py-1 text-[11.5px] font-semibold"
                             style={{
-                              background: "rgba(229,242,181,.14)",
+                              background: "rgba(10,10,10,0.097)",
                               color: LIME,
                             }}
                             onClick={() =>
@@ -303,7 +407,7 @@ export function ApprovalsInboxScreen({
                         ) : (
                           <span
                             className="shrink-0 text-[11px]"
-                            style={{ color: "#F2604E" }}
+                            style={{ color: "#DC2626" }}
                           >
                             Pas de PJ
                           </span>
@@ -312,7 +416,7 @@ export function ApprovalsInboxScreen({
                       {l.justification ? (
                         <p
                           className="m-0 text-[12px] leading-[1.4] pl-[80px]"
-                          style={{ color: "#B9C2CE" }}
+                          style={{ color: "var(--rh-text-body)" }}
                         >
                           {String(l.justification)}
                         </p>
@@ -321,14 +425,14 @@ export function ApprovalsInboxScreen({
                       (l.talentLabels as string[]).length > 0 ? (
                         <div
                           className="pl-[80px] flex flex-wrap gap-1"
-                          style={{ color: "#8B95A5" }}
+                          style={{ color: "var(--rh-text-muted)" }}
                         >
                           {(l.talentLabels as string[]).map((name) => (
                             <span
                               key={name}
                               className="rounded-[6px] px-2 py-0.5 text-[11px]"
                               style={{
-                                background: "rgba(229,242,181,.1)",
+                                background: "rgba(10,10,10,0.075)",
                                 color: LIME,
                               }}
                             >
@@ -343,194 +447,33 @@ export function ApprovalsInboxScreen({
               ) : null}
 
               {selected.kind === "TIMESHEET" ? (
-                <div
-                  className="rounded-[12px] p-3"
-                  style={{ background: "#0E1116", border: "1px solid #1B212A" }}
-                >
-                  <div className="font-semibold" style={{ color: "#E7ECF2" }}>
-                    Feuille · Semaine {String(selected.detailRaw.week || "—")} ·
-                    travaillé {String(selected.detailRaw.totalLabel || "—")}
-                  </div>
-                  <div
-                    className="mt-1 text-[12px]"
-                    style={{ color: "#8B95A5" }}
-                  >
-                    HS 25 % {String(selected.detailRaw.ot25Label || "0 h")}
-                    {selected.detailRaw.ot25PremiumLabel
-                      ? ` (+${String(selected.detailRaw.ot25PremiumLabel)} maj.)`
-                      : ""}
-                  </div>
-                  <div
-                    className="mt-0.5 text-[12px]"
-                    style={{ color: "#8B95A5" }}
-                  >
-                    HS 50 % {String(selected.detailRaw.ot50Label || "0 h")}
-                    {selected.detailRaw.ot50PremiumLabel
-                      ? ` (+${String(selected.detailRaw.ot50PremiumLabel)} maj.)`
-                      : ""}
-                  </div>
-                  {selected.detailRaw.paidEquivalentLabel ? (
-                    <div
-                      className="mt-2 text-[13px] font-semibold"
-                      style={{ color: "#E5F2B5" }}
-                    >
-                      Équivalent payé{" "}
-                      {String(selected.detailRaw.paidEquivalentLabel)}
-                      {selected.detailRaw.otPremiumTotalLabel
-                        ? ` · maj. ${String(selected.detailRaw.otPremiumTotalLabel)}`
-                        : ""}
-                    </div>
-                  ) : null}
-                  {Array.isArray(selected.detailRaw.days) &&
-                  (
-                    selected.detailRaw.days as Array<Record<string, unknown>>
-                  ).some((d) => d.exception) ? (
-                    <div
-                      className="mt-2 rounded-[8px] px-2.5 py-1.5 text-[12px]"
-                      style={{
-                        color: "#F2874E",
-                        background: "rgba(242,135,78,.1)",
-                      }}
-                    >
-                      Contient du week-end / férié → crédit récup à la
-                      validation (pas de paiement HS séparé).
-                    </div>
-                  ) : null}
-                  {Array.isArray(selected.detailRaw.days) ? (
-                    <div className="mt-3 flex flex-col gap-2">
-                      {(
-                        selected.detailRaw.days as Array<
-                          Record<string, unknown>
-                        >
-                      )
-                        .filter((d) => {
-                          const date = String(d.date || "");
-                          // Toujours afficher samedi / dimanche (même à 0 h)
-                          if (isWeekendDate(date)) return true;
-                          return (
-                            Number(d.totalMinutes || 0) > 0 || !!d.absenceKind
-                          );
-                        })
-                        .sort((a, b) =>
-                          String(a.date || "").localeCompare(String(b.date || ""))
-                        )
-                        .map((d, i) => {
-                          const date = String(d.date || "");
-                          const weekend = isWeekendDate(date);
-                          const worked =
-                            Number(d.totalMinutes || 0) > 0 ||
-                            (Array.isArray(d.slots) &&
-                              (d.slots as Array<{ from?: string; to?: string }>).some(
-                                (s) => s.from && s.to
-                              ));
-                          const slots = Array.isArray(d.slots)
-                            ? (d.slots as Array<{ from?: string; to?: string }>)
-                            : [];
-                          const slotsLabel =
-                            d.absenceKind === "FULL"
-                              ? ""
-                              : slots
-                                  .filter((s) => s.from && s.to)
-                                  .map((s) => `${s.from}→${s.to}`)
-                                  .join(" · ");
-                          const absenceText =
-                            d.absenceKind === "FULL"
-                              ? `${d.absenceLabel || "Absence"} · journée déduite`
-                              : d.absenceKind === "HALF_AM"
-                                ? `${d.absenceLabel || "Absence"} · matin déduit`
-                                : d.absenceKind === "HALF_PM"
-                                  ? `${d.absenceLabel || "Absence"} · après-midi déduit`
-                                  : d.absenceKind === "MINUTES"
-                                    ? `${d.absenceLabel || "Absence"} · horaire déduit`
-                                    : "";
-                          return (
-                            <div
-                              key={i}
-                              className="rounded-[10px] px-3 py-2.5"
-                              style={{
-                                background: weekend
-                                  ? worked
-                                    ? "rgba(242,135,78,.08)"
-                                    : "rgba(255,255,255,.02)"
-                                  : "rgba(255,255,255,.03)",
-                                border: weekend
-                                  ? worked
-                                    ? "1px solid rgba(242,135,78,.35)"
-                                    : "1px solid #1B212A"
-                                  : "1px solid #1B212A",
-                              }}
-                            >
-                              <div className="flex flex-wrap items-baseline justify-between gap-2 text-[12.5px]">
-                                <span className="font-medium" style={{ color: "#E7ECF2" }}>
-                                  {weekdayShortFr(date)} {date}
-                                  {d.exception ? " · exception" : ""}
-                                </span>
-                                <span className="rh-mono" style={{ color: LIME }}>
-                                  {String(d.totalLabel || "0 h 00")}
-                                </span>
-                              </div>
-                              {weekend ? (
-                                <div
-                                  className="mt-1 text-[11.5px] font-medium"
-                                  style={{
-                                    color: worked ? "#F2874E" : "#8B95A5",
-                                  }}
-                                >
-                                  {worked
-                                    ? "Week-end · travaillé (récup à la validation)"
-                                    : "Week-end · non travaillé"}
-                                </div>
-                              ) : null}
-                              {absenceText ? (
-                                <div
-                                  className="mt-1 text-[11.5px]"
-                                  style={{ color: "#F2604E" }}
-                                >
-                                  {absenceText}
-                                </div>
-                              ) : null}
-                              {slotsLabel ? (
-                                <div
-                                  className="rh-mono mt-1 text-[11px]"
-                                  style={{ color: "#8B95A5" }}
-                                >
-                                  {slotsLabel}
-                                </div>
-                              ) : null}
-                              {d.breakFrom && d.breakTo ? (
-                                <div
-                                  className="rh-mono mt-1 text-[11px]"
-                                  style={{ color: "#F2874E" }}
-                                >
-                                  Pause {String(d.breakFrom)} →{" "}
-                                  {String(d.breakTo)}
-                                  {d.breakMinutes
-                                    ? ` · ${Number(d.breakMinutes)} min`
-                                    : ""}
-                                </div>
-                              ) : d.breakMinutes ? (
-                                <div
-                                  className="rh-mono mt-1 text-[11px]"
-                                  style={{ color: "#F2874E" }}
-                                >
-                                  Pause {Number(d.breakMinutes)} min
-                                </div>
-                              ) : null}
-                              {d.note ? (
-                                <p
-                                  className="m-0 mt-2 text-[12.5px] leading-[1.4]"
-                                  style={{ color: "#B9C2CE" }}
-                                >
-                                  <span style={{ color: "#F0C24E" }}>Justif. : </span>
-                                  {String(d.note)}
-                                </p>
-                              ) : null}
-                            </div>
-                          );
-                        })}
-                    </div>
-                  ) : null}
-                </div>
+                <TimesheetReviewDetail detail={selected.detailRaw} />
+              ) : null}
+
+              {selected.kind === "TIMESHEET" && selectedHasOt ? (
+                <ManagerOtReviewGate
+                  value={managerReview}
+                  onChange={setManagerReview}
+                  managers={managersForGate}
+                  reviewedManagerId={reviewedManagerId}
+                  onReviewedManagerIdChange={setReviewedManagerId}
+                  defaultManagerId={selectedDefaultManagerId}
+                  ot25Label={
+                    typeof selected.detailRaw.ot25Label === "string"
+                      ? selected.detailRaw.ot25Label
+                      : null
+                  }
+                  ot50Label={
+                    typeof selected.detailRaw.ot50Label === "string"
+                      ? selected.detailRaw.ot50Label
+                      : null
+                  }
+                  onRefuseSuggested={() =>
+                    void onRefuse(selected.id, selected.who, {
+                      note: MANAGER_OT_REFUSE_NOTE,
+                    })
+                  }
+                />
               ) : null}
 
               {(selected.kind === "LEAVE" ||
@@ -544,7 +487,7 @@ export function ApprovalsInboxScreen({
                 <div
                   className="rounded-[10px] px-3 py-2 text-[12px]"
                   style={{
-                    color: "#F0C24E",
+                    color: "#A16207",
                     background: "rgba(242,194,78,.08)",
                     border: "1px solid rgba(242,194,78,.25)",
                   }}
@@ -558,13 +501,13 @@ export function ApprovalsInboxScreen({
                 selected.kind === "UNPAID_LEAVE") &&
               Array.isArray(selected.detailRaw.leaveDays) ? (
                 <div className="text-[12.5px]">
-                  <span style={{ color: "#8B95A5" }}>
+                  <span style={{ color: "var(--rh-text-muted)" }}>
                     {selected.detailRaw.minutes
                       ? "Durée : "
                       : "Jours : "}
                   </span>
                   {selected.detailRaw.minutes ? (
-                    <span style={{ color: "#E7ECF2" }}>
+                    <span style={{ color: "var(--rh-text)" }}>
                       {Number(selected.detailRaw.minutes) < 60
                         ? `${selected.detailRaw.minutes} min`
                         : Number(selected.detailRaw.minutes) % 60 === 0
@@ -588,9 +531,9 @@ export function ApprovalsInboxScreen({
                 selected.kind === "REMOTE_EXCEPTION") && (
                 <div
                   className="rounded-[12px] p-3"
-                  style={{ background: "#0E1116", border: "1px solid #1B212A" }}
+                  style={{ background: "var(--rh-surface-inset)", border: "1px solid var(--rh-border-subtle)" }}
                 >
-                  <div className="font-semibold" style={{ color: "#E7ECF2" }}>
+                  <div className="font-semibold" style={{ color: "var(--rh-text)" }}>
                     {REQUEST_TYPE_LABEL[selected.kind] || selected.kind}
                     {selected.detailRaw.week
                       ? ` · ${String(selected.detailRaw.week)}`
@@ -599,7 +542,7 @@ export function ApprovalsInboxScreen({
                   {Array.isArray(selected.detailRaw.dates) &&
                   (selected.detailRaw.dates as string[]).length > 0 ? (
                     <div className="mt-2 text-[12.5px]">
-                      <span style={{ color: "#8B95A5" }}>Jours TT : </span>
+                      <span style={{ color: "var(--rh-text-muted)" }}>Jours TT : </span>
                       {(selected.detailRaw.dates as string[])
                         .map((d) =>
                           new Date(d + "T12:00:00").toLocaleDateString(
@@ -611,18 +554,18 @@ export function ApprovalsInboxScreen({
                     </div>
                   ) : selected.detailRaw.date ? (
                     <div className="mt-2 text-[12.5px]">
-                      <span style={{ color: "#8B95A5" }}>Date : </span>
+                      <span style={{ color: "var(--rh-text-muted)" }}>Date : </span>
                       {String(selected.detailRaw.date)}
                     </div>
                   ) : null}
                   {selected.detailRaw.compensateNextWeek ? (
-                    <p className="m-0 mt-2 text-[12px]" style={{ color: "#F0C24E" }}>
+                    <p className="m-0 mt-2 text-[12px]" style={{ color: "#A16207" }}>
                       Compensation demandée la semaine suivante
                     </p>
                   ) : null}
                   <p
                     className="m-0 mt-2 text-[11.5px]"
-                    style={{ color: "#7E8998" }}
+                    style={{ color: "var(--rh-text-muted)" }}
                   >
                     Planning équipe ci-dessous — TT validés, en attente, bureau
                     / absents.
@@ -633,17 +576,17 @@ export function ApprovalsInboxScreen({
               {selected.kind === "PAUSE_AMEND" ? (
                 <div
                   className="rounded-[12px] p-3"
-                  style={{ background: "#0E1116", border: "1px solid #1B212A" }}
+                  style={{ background: "var(--rh-surface-inset)", border: "1px solid var(--rh-border-subtle)" }}
                 >
-                  <div className="font-semibold" style={{ color: "#E7ECF2" }}>
+                  <div className="font-semibold" style={{ color: "var(--rh-text)" }}>
                     Aménagement horaire
                   </div>
                   <div
                     className="mt-2 grid gap-2 text-[12.5px]"
-                    style={{ color: "#B9C2CE" }}
+                    style={{ color: "var(--rh-text-body)" }}
                   >
                     <div>
-                      <span style={{ color: "#8B95A5" }}>Date · </span>
+                      <span style={{ color: "var(--rh-text-muted)" }}>Date · </span>
                       {selected.detailRaw.date
                         ? new Date(
                             String(selected.detailRaw.date) + "T12:00:00"
@@ -655,7 +598,7 @@ export function ApprovalsInboxScreen({
                         : "—"}
                     </div>
                     <div>
-                      <span style={{ color: "#8B95A5" }}>Pause demandée · </span>
+                      <span style={{ color: "var(--rh-text-muted)" }}>Pause demandée · </span>
                       <span
                         className="rh-mono font-semibold"
                         style={{ color: LIME }}
@@ -666,7 +609,7 @@ export function ApprovalsInboxScreen({
                     </div>
                     {selected.detailRaw.motive || selected.comment ? (
                       <div>
-                        <span style={{ color: "#8B95A5" }}>Motif · </span>
+                        <span style={{ color: "var(--rh-text-muted)" }}>Motif · </span>
                         {String(
                           selected.detailRaw.motive || selected.comment || ""
                         )}
@@ -681,14 +624,14 @@ export function ApprovalsInboxScreen({
               selected.detailRaw.proposed ? (
                 <div
                   className="rounded-[12px] p-3 text-[12.5px]"
-                  style={{ background: "#0E1116", border: "1px solid #1B212A" }}
+                  style={{ background: "var(--rh-surface-inset)", border: "1px solid var(--rh-border-subtle)" }}
                 >
-                  <div className="font-semibold mb-1" style={{ color: "#E7ECF2" }}>
+                  <div className="font-semibold mb-1" style={{ color: "var(--rh-text)" }}>
                     {REQUEST_TYPE_LABEL[selected.kind]}
                   </div>
                   <pre
                     className="m-0 whitespace-pre-wrap font-sans text-[12px]"
-                    style={{ color: "#B9C2CE" }}
+                    style={{ color: "var(--rh-text-body)" }}
                   >
                     {JSON.stringify(selected.detailRaw.proposed, null, 2)}
                   </pre>
@@ -738,7 +681,7 @@ export function ApprovalsInboxScreen({
         >
           <div
             className="relative w-full max-w-[920px] max-h-[90vh] overflow-auto rounded-[14px] p-4"
-            style={{ background: "#0E1116", border: "1px solid #1B212A" }}
+            style={{ background: "var(--rh-surface-inset)", border: "1px solid var(--rh-border-subtle)" }}
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
@@ -747,7 +690,7 @@ export function ApprovalsInboxScreen({
             <div className="mb-3 flex items-center justify-between gap-3">
               <div
                 className="text-[13px] font-semibold truncate"
-                style={{ color: "#E7ECF2" }}
+                style={{ color: "var(--rh-text)" }}
               >
                 Justificatif · {pjPreview.label}
               </div>

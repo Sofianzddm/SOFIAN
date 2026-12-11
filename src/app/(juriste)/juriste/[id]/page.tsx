@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import {
   annotationsForClient,
-  commentairesForCurrentVersionOnly,
+  commentairesForClient,
   livrablesForClient,
 } from "@/lib/serializeContratMarqueReview";
 import { buildContratMarqueVersionsForClient } from "@/lib/contratMarqueVersions";
@@ -83,7 +83,7 @@ export default async function JuristeContratPage({
     versions.length > 0
       ? versions[versions.length - 1].annotations
       : annotationsForClient(collaboration.contratMarqueAnnotations);
-  const commentaires = commentairesForCurrentVersionOnly(collaboration);
+  const commentaires = commentairesForClient(collaboration.contratMarqueCommentaires);
   const livrables = livrablesForClient(collaboration.livrables);
   const clientContact = resolveContratMarqueClientContact({
     collaboration,

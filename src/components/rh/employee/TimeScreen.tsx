@@ -86,7 +86,7 @@ function TimeInput({
         }
       }}
       style={
-        invalid ? { borderColor: "rgba(242,96,78,.55)" } : undefined
+        invalid ? { borderColor: "rgba(220,38,38,.55)" } : undefined
       }
     />
   );
@@ -801,11 +801,11 @@ export function TimeScreen() {
         className="p-3.5"
         style={
           fullAbsent
-            ? { borderColor: "rgba(242,96,78,.4)" }
+            ? { borderColor: "rgba(220,38,38,.4)" }
             : overDay
-              ? { borderColor: "rgba(240,194,78,.45)" }
+              ? { borderColor: "rgba(161,98,7,.45)" }
               : special && exceptionOn
-                ? { borderColor: "rgba(240,194,78,.35)" }
+                ? { borderColor: "rgba(161,98,7,.35)" }
                 : undefined
         }
       >
@@ -834,7 +834,7 @@ export function TimeScreen() {
         {holiday ? (
           <div
             className="rh-mono mb-2 text-[11px]"
-            style={{ color: "#C4B5FD" }}
+            style={{ color: "#DB2777" }}
           >
             Férié · {holiday}
           </div>
@@ -852,8 +852,8 @@ export function TimeScreen() {
             className="mb-2.5 rounded-[10px] px-2.5 py-2 text-[12px] font-medium leading-[1.35]"
             style={{
               color: EMP_COLORS.danger,
-              background: "rgba(242,96,78,.08)",
-              border: "1px solid rgba(242,96,78,.28)",
+              background: "rgba(220,38,38,.08)",
+              border: "1px solid rgba(220,38,38,.28)",
             }}
           >
             {caption}
@@ -905,10 +905,10 @@ export function TimeScreen() {
                     style={{
                       color: on ? EMP_COLORS.danger : EMP_COLORS.body,
                       background: on
-                        ? "rgba(242,96,78,.12)"
+                        ? "rgba(220,38,38,.12)"
                         : "rgba(255,255,255,.03)",
                       border: `1px solid ${
-                        on ? "rgba(242,96,78,.4)" : "#1B212A"
+                        on ? "rgba(220,38,38,.4)" : "var(--rh-border-subtle)"
                       }`,
                     }}
                     onClick={() => {
@@ -951,10 +951,10 @@ export function TimeScreen() {
             style={{
               color: EMP_COLORS.body,
               background: exceptionOn
-                ? "rgba(240,194,78,.1)"
+                ? "rgba(161,98,7,.1)"
                 : "rgba(255,255,255,.03)",
               border: `1px solid ${
-                exceptionOn ? "rgba(240,194,78,.35)" : "#1B212A"
+                exceptionOn ? "rgba(161,98,7,.35)" : "var(--rh-border-subtle)"
               }`,
             }}
           >
@@ -964,19 +964,36 @@ export function TimeScreen() {
               checked={!!d.exception}
               onChange={(e) => {
                 const on = e.target.checked;
-                // Week-end : pas de pause déjeuner préremplie (sinon créneau
-                // court / soir → pause 12–13 h hors plage → 0 h net).
+                // OFF → tout vider. ON avec créneaux déjà saisis → les
+                // conserver (pause comprise) : sinon on effaçait la pause et
+                // l’enregistrement bloquait sur « pause légale » (Anna S46).
+                // ON à vide → créneau vide, sans pause 12–13 préremplie
+                // (hors plage possible sur event soir → 0 h net).
+                if (!on) {
+                  updateDay(d.date, {
+                    exception: false,
+                    slots: [],
+                    breakMinutes: 0,
+                    breakFrom: null,
+                    breakTo: null,
+                    totalMinutes: 0,
+                  });
+                  return;
+                }
+                const hasFilled = (d.slots || []).some((s) => s.from && s.to);
                 updateDay(d.date, {
-                  exception: on,
-                  slots: on
-                    ? d.slots.length
-                      ? d.slots
-                      : [{ from: "", to: "" }]
-                    : [],
-                  breakMinutes: 0,
-                  breakFrom: null,
-                  breakTo: null,
-                  totalMinutes: 0,
+                  exception: true,
+                  slots: hasFilled
+                    ? d.slots
+                    : [{ from: "", to: "" }],
+                  ...(hasFilled
+                    ? {}
+                    : {
+                        breakMinutes: 0,
+                        breakFrom: null,
+                        breakTo: null,
+                        totalMinutes: 0,
+                      }),
                 });
               }}
             />
@@ -1058,7 +1075,7 @@ export function TimeScreen() {
                 style={{
                   color: EMP_COLORS.dim,
                   background: "rgba(255,255,255,.03)",
-                  border: "1px solid #1B212A",
+                  border: "1px solid var(--rh-border-subtle)",
                 }}
               >
                 <span className="text-[11px]">Pause (auto)</span>
@@ -1135,7 +1152,7 @@ export function TimeScreen() {
                   placeholder="Motif (client, event, deadline…)"
                   style={
                     !d.note?.trim()
-                      ? { borderColor: "rgba(240,194,78,.55)" }
+                      ? { borderColor: "rgba(161,98,7,.55)" }
                       : undefined
                   }
                 />
@@ -1314,7 +1331,7 @@ export function TimeScreen() {
           <span
             className="rh-badge"
             style={{
-              background: "rgba(70,214,192,.13)",
+              background: "rgba(15,118,110,.13)",
               color: EMP_COLORS.success,
             }}
           >
@@ -1337,7 +1354,7 @@ export function TimeScreen() {
         <div
           className="rounded-[13px] px-4 py-3 text-[13px] leading-[1.45] flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
           style={{
-            background: "rgba(229,242,181,.1)",
+            background: "rgba(10,10,10,0.075)",
             border: `1px solid ${EMP_COLORS.accent}`,
             color: EMP_COLORS.text,
           }}
@@ -1366,8 +1383,8 @@ export function TimeScreen() {
         <div
           className="rounded-[13px] px-4 py-3 text-[12.5px] leading-[1.45] font-medium"
           style={{
-            background: "rgba(242,96,78,.08)",
-            border: "1px solid rgba(242,96,78,.4)",
+            background: "rgba(220,38,38,.08)",
+            border: "1px solid rgba(220,38,38,.4)",
             color: EMP_COLORS.danger,
           }}
         >
@@ -1382,8 +1399,8 @@ export function TimeScreen() {
         <div
           className="rounded-[13px] px-4 py-3 text-[12.5px] leading-[1.45]"
           style={{
-            background: "rgba(240,194,78,.08)",
-            border: "1px solid rgba(240,194,78,.35)",
+            background: "rgba(161,98,7,.08)",
+            border: "1px solid rgba(161,98,7,.35)",
             color: EMP_COLORS.body,
           }}
         >
@@ -1392,7 +1409,7 @@ export function TimeScreen() {
             ? ` (${live.overDates.size} jour${live.overDates.size > 1 ? "s" : ""})`
             : ""}
           {live.at25 + live.at50 > 0
-            ? ` · ${minutesToLabel(live.at25 + live.at50)} HS → équivalent payé ${minutesToLabel(live.totalMinutes + overtimePremium(live.at25, live.at50).premiumTotal)}`
+            ? ` · ${minutesToLabel(live.at25 + live.at50)} HS`
             : ""}
           . Justifie <strong>chaque</strong> jour concerné avant envoi
           {live.missingOtNotes.length
@@ -1405,7 +1422,7 @@ export function TimeScreen() {
       {ts?.pauseNote ? (
         <div
           className="rounded-[13px] p-4 text-[12.5px] flex flex-col gap-2"
-          style={{ background: "rgba(242,96,78,.06)", border: "1px solid rgba(242,96,78,.35)", color: EMP_COLORS.body }}
+          style={{ background: "rgba(220,38,38,.06)", border: "1px solid rgba(220,38,38,.35)", color: EMP_COLORS.body }}
         >
           <div>En pause RH : {ts.pauseNote}</div>
           {ts.status === "PAUSED" ? (
@@ -1484,11 +1501,9 @@ export function TimeScreen() {
             <RhCardHead title="Récapitulatif semaine" />
             {(() => {
               const prem = overtimePremium(live.at25, live.at50);
-              const paidWeek = live.totalMinutes + prem.premiumTotal;
               const row = (
                 label: string,
                 value: string,
-                hint?: string | null,
                 strong?: boolean
               ) => (
                 <div
@@ -1498,7 +1513,7 @@ export function TimeScreen() {
                       ? "none"
                       : `1px solid ${EMP_COLORS.borderSubtle}`,
                     background: strong
-                      ? "rgba(229,242,181,.12)"
+                      ? "rgba(10,10,10,0.086)"
                       : undefined,
                     borderRadius: strong ? 10 : 0,
                   }}
@@ -1520,14 +1535,6 @@ export function TimeScreen() {
                     >
                       {value}
                     </div>
-                    {hint ? (
-                      <div
-                        className="rh-mono mt-0.5 text-[11px]"
-                        style={{ color: EMP_COLORS.dim }}
-                      >
-                        {hint}
-                      </div>
-                    ) : null}
                   </div>
                 </div>
               );
@@ -1535,25 +1542,20 @@ export function TimeScreen() {
                 <div className="flex flex-col pt-1">
                   {row(
                     "Temps travaillé",
-                    minutesToLabel(live.totalMinutes)
+                    minutesToLabel(live.totalMinutes),
+                    true
                   )}
                   {row(
                     `HS 25 % · ${minutesToLabel(live.at25)}`,
                     live.at25 > 0
                       ? `+${minutesToLabel(prem.premium25)} maj.`
-                      : "—",
-                    live.at25 > 0
-                      ? `→ ${minutesToLabel(prem.paidEquivalent25)} payées`
-                      : null
+                      : "—"
                   )}
                   {row(
                     `HS 50 % · ${minutesToLabel(live.at50)}`,
                     live.at50 > 0
                       ? `+${minutesToLabel(prem.premium50)} maj.`
-                      : "—",
-                    live.at50 > 0
-                      ? `→ ${minutesToLabel(prem.paidEquivalent50)} payées`
-                      : null
+                      : "—"
                   )}
                   {prem.premiumTotal > 0
                     ? row(
@@ -1561,14 +1563,6 @@ export function TimeScreen() {
                         `+${minutesToLabel(prem.premiumTotal)}`
                       )
                     : null}
-                  {row(
-                    "Équivalent payé",
-                    minutesToLabel(paidWeek),
-                    prem.premiumTotal > 0
-                      ? "travaillé + majorations"
-                      : null,
-                    true
-                  )}
                   <p
                     className="m-0 px-4 pb-3 pt-2 text-[12px] leading-[1.45]"
                     style={{ color: EMP_COLORS.dim }}
@@ -1592,7 +1586,7 @@ export function TimeScreen() {
                   placeholder="Ex. rush client, event, deadline…"
                   style={
                     live.needsWeekOtNote
-                      ? { borderColor: "rgba(240,194,78,.55)" }
+                      ? { borderColor: "rgba(161,98,7,.55)" }
                       : undefined
                   }
                 />

@@ -335,8 +335,8 @@ export function RequestsScreen({
               onClick={() => setFilter(f.id)}
               className="flex cursor-pointer items-center gap-[7px] rounded-[8px] border-0 px-[12px] py-[7px] text-[12.5px] font-medium"
               style={{
-                background: on ? "rgba(229,242,181,.09)" : EMP_COLORS.control,
-                border: `1px solid ${on ? "rgba(229,242,181,.4)" : EMP_COLORS.borderControl}`,
+                background: on ? "rgba(10,10,10,0.07)" : EMP_COLORS.control,
+                border: `1px solid ${on ? "rgba(10,10,10,0.18)" : EMP_COLORS.borderControl}`,
                 color: on ? EMP_COLORS.accent : EMP_COLORS.muted,
               }}
             >
@@ -400,8 +400,12 @@ export function RequestsScreen({
                       onClick={() => onSelect(index)}
                       className="cursor-pointer"
                       style={{
-                        background: on ? "#151C23" : undefined,
-                        boxShadow: on ? "inset 2px 0 0 #E5F2B5" : undefined,
+                        background: on
+                          ? "var(--rh-surface-selected)"
+                          : undefined,
+                        boxShadow: on
+                          ? "inset 2px 0 0 var(--rh-accent)"
+                          : undefined,
                       }}
                     >
                       <EmpTd mono>{req.ref}</EmpTd>
@@ -452,8 +456,8 @@ export function RequestsScreen({
                   <div
                     className="rounded-[12px] px-3 py-2.5 text-[13px]"
                     style={{
-                      background: "rgba(242,96,78,.08)",
-                      border: "1px solid rgba(242,96,78,.28)",
+                      background: "rgba(220,38,38,.08)",
+                      border: "1px solid rgba(220,38,38,.28)",
                       color: EMP_COLORS.danger,
                     }}
                   >

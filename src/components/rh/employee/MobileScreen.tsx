@@ -14,9 +14,16 @@ export function MobileScreen() {
     <div className="rh-screen flex justify-center">
       <div
         className="w-[min(360px,100%)] rounded-[28px] p-3"
-        style={{ background: "#15191F", border: "1px solid #2B333F" }}
+        style={{ background: "var(--rh-divider-row)", border: "1px solid var(--rh-border-strong)" }}
       >
-        <div className="rounded-[22px] p-4 flex flex-col gap-3" style={{ background: "#0A0C0F", minHeight: 520 }}>
+        <div
+          className="rounded-[22px] p-4 flex flex-col gap-3"
+          style={{
+            background: "var(--rh-surface)",
+            border: "1px solid var(--rh-border)",
+            minHeight: 520,
+          }}
+        >
           <div className="flex items-center gap-2">
             <RhAvatar
               initials={me?.employee.initials || "??"}

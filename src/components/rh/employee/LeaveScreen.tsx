@@ -18,16 +18,20 @@ import { useRhData } from "@/components/rh/RhDataContext";
 import { buildThreeMonths, LEAVE_LEGEND } from "@/lib/rh/calendar-ui";
 import { TeamOfficialCalendar } from "@/components/rh/employee/TeamOfficialCalendar";
 import { leaveDaysToMinutes } from "@/lib/rh/calculations";
+import { KIND_COLOR } from "@/components/rh/palette";
 
-/** Affiche un solde récup en jours + heures (ex. « 0,1 j · 42 min »). */
+/** Affiche un solde récup : heures d’abord (évite « 0,4 j · 3 h » lu comme 4 j). */
 function formatRecupBalance(days: number): string {
   const mins = leaveDaysToMinutes(days);
-  const j = days.toFixed(1).replace(".", ",");
-  if (mins <= 0) return `${j} j · 0 min`;
-  if (mins < 60) return `${j} j · ${mins} min`;
+  if (mins <= 0) return "0 h";
+  if (mins < 60) return `${mins} min`;
   const h = Math.floor(mins / 60);
   const m = mins % 60;
-  return m ? `${j} j · ${h} h ${m}` : `${j} j · ${h} h`;
+  const hours = m ? `${h} h ${String(m).padStart(2, "0")}` : `${h} h`;
+  // Sous 1 j : heures seules. Au-delà : heures + jours pour le contexte.
+  if (days < 1) return hours;
+  const j = days.toFixed(2).replace(".", ",");
+  return `${hours} (${j} j)`;
 }
 
 type Balance = {
@@ -39,15 +43,7 @@ type Balance = {
   expiresOn?: string | null;
 };
 
-const ACCOUNT_COLOR: Record<string, string> = {
-  CP: "#46D6C0",
-  RTT: "#F0C24E",
-  RECUP: "#F2874E",
-  SS: "#F2C24E",
-  UNPAID: "#8B95A5",
-  SCHOOL: "#B48CF0",
-  AUTHORIZED: "#8ED98A",
-};
+const ACCOUNT_COLOR: Record<string, string> = KIND_COLOR;
 
 export function LeaveScreen() {
   const { me, refresh } = useRhData();
@@ -211,9 +207,9 @@ export function LeaveScreen() {
         <div
           className="rounded-full px-3.5 py-1.5 text-[12.5px] font-semibold"
           style={{
-            background: "rgba(70,214,192,.12)",
+            background: "rgba(15,118,110,.12)",
             color: EMP_COLORS.success,
-            border: "1px solid rgba(70,214,192,.35)",
+            border: "1px solid rgba(15,118,110,.35)",
           }}
         >
           {bookableTotal.toFixed(1).replace(".", ",")} j posables
@@ -315,7 +311,7 @@ export function LeaveScreen() {
                       className="border-0 cursor-pointer rounded-full px-3.5 py-2 text-[13px] font-semibold disabled:opacity-40 disabled:cursor-default"
                       style={{
                         background: on
-                          ? "rgba(229,242,181,.16)"
+                          ? "rgba(10,10,10,0.108)"
                           : EMP_COLORS.inset,
                         color: on ? EMP_COLORS.accent : EMP_COLORS.muted,
                         outline: on
@@ -363,7 +359,7 @@ export function LeaveScreen() {
                         className="border-0 cursor-pointer rounded-full px-3 py-1.5 text-[12.5px] font-medium"
                         style={{
                           background: on
-                            ? "rgba(229,242,181,.12)"
+                            ? "rgba(10,10,10,0.086)"
                             : EMP_COLORS.inset,
                           color: on ? EMP_COLORS.accent : EMP_COLORS.muted,
                           outline: on
@@ -412,7 +408,7 @@ export function LeaveScreen() {
                         className="border-0 cursor-pointer rounded-full px-3.5 py-2 text-[13px] font-semibold"
                         style={{
                           background: on
-                            ? "rgba(242,135,78,.18)"
+                            ? "rgba(194,65,12,.18)"
                             : EMP_COLORS.inset,
                           color: on ? EMP_COLORS.orange : EMP_COLORS.muted,
                           outline: on
@@ -445,11 +441,11 @@ export function LeaveScreen() {
                         className="border-0 cursor-pointer rounded-full px-3.5 py-2 text-[13px] font-semibold"
                         style={{
                           background: on
-                            ? "rgba(124,140,248,.18)"
+                            ? "rgba(67,56,202,.18)"
                             : EMP_COLORS.inset,
-                          color: on ? "#A5B0FA" : EMP_COLORS.muted,
+                          color: on ? EMP_COLORS.remote : EMP_COLORS.muted,
                           outline: on
-                            ? "2px solid #7C8CF8"
+                            ? "2px solid #4338CA"
                             : `1px solid ${EMP_COLORS.borderControl}`,
                         }}
                       >
@@ -528,7 +524,7 @@ export function LeaveScreen() {
                             className="border-0 cursor-pointer rounded-full px-2.5 py-1.5 text-[12px] font-semibold rh-mono"
                             style={{
                               background: on
-                                ? "rgba(242,135,78,.22)"
+                                ? "rgba(194,65,12,.22)"
                                 : EMP_COLORS.inset,
                               color: on
                                 ? EMP_COLORS.orange

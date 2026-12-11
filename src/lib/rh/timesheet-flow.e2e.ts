@@ -146,6 +146,8 @@ async function main() {
     timesheetId: timesheet.id,
     reviewerId: reviewer.id,
     action: "approve",
+    managerReviewed: true,
+    managerReviewedWithId: reviewer.id,
   });
   const approved = await prisma.rhTimesheet.findUniqueOrThrow({
     where: { id: timesheet.id },

@@ -29,6 +29,13 @@ import {
   type PlanningData,
   type PlanningEmp,
 } from "@/components/rh/people/people-utils";
+import {
+  HOL,
+  RECUP,
+  RH_STATUS,
+  UNPAID,
+  kindFg,
+} from "@/components/rh/palette";
 
 type Props = {
   onOpenFiche: (employeeId: string) => void;
@@ -259,7 +266,7 @@ export function PlanningGanttScreen({ onOpenFiche }: Props) {
               </RhButton>
               <span
                 className="rh-mono text-[12.5px] font-semibold whitespace-nowrap px-1 min-w-[140px] text-center"
-                style={{ color: "#E7ECF2" }}
+                style={{ color: "var(--rh-text)" }}
               >
                 {monthLabelFr(cursor.y, cursor.m)}
               </span>
@@ -290,7 +297,7 @@ export function PlanningGanttScreen({ onOpenFiche }: Props) {
 
           <div
             className="text-[12px]"
-            style={{ color: "#8B95A5" }}
+            style={{ color: "var(--rh-text-muted)" }}
           >
             {ganttDays[0]
               ? `${ganttDays[0].slice(8)}/${ganttDays[0].slice(5, 7)}`
@@ -372,7 +379,7 @@ export function PlanningGanttScreen({ onOpenFiche }: Props) {
 
           <div
             className="flex flex-wrap items-center justify-between gap-2 text-[12px]"
-            style={{ color: "#8B95A5" }}
+            style={{ color: "var(--rh-text-muted)" }}
           >
             <span>
               {ganttPeopleCount} collab.
@@ -409,13 +416,13 @@ export function PlanningGanttScreen({ onOpenFiche }: Props) {
               [
                 ["CP", "Congés payés", CP],
                 ["RTT", "RTT", RTT],
-                ["Réc", "Récup", RTT],
-                ["CNP", "Sans solde", "#8B95A5"],
+                ["Réc", "Récup", RECUP],
+                ["CNP", "Sans solde", UNPAID],
                 ["Mal", "Maladie", SICK],
                 ["TT", "Télétravail", TT],
-                ["Bur", "Bureau", "#8B95A5"],
-                ["Dép", "Déplacement", "#F2874E"],
-                ["Fér", "Férié", "#A78BFA"],
+                ["Bur", "Bureau", RH_STATUS.office],
+                ["Dép", "Déplacement", RH_STATUS.travel],
+                ["Fér", "Férié", HOL],
               ] as const
             ).map(([code, label, color]) => (
               <span key={code} className="rh-gantt-legend-item">
@@ -423,7 +430,7 @@ export function PlanningGanttScreen({ onOpenFiche }: Props) {
                   className="rh-gantt-legend-code"
                   style={{
                     background: color,
-                    color: "#0E1116",
+                    color: kindFg(code === "Bur" ? "OFFICE" : code),
                     borderColor: color,
                   }}
                 >
@@ -438,13 +445,13 @@ export function PlanningGanttScreen({ onOpenFiche }: Props) {
 
       {loading && !planning ? (
         <RhCard>
-          <div className="p-6 text-[13px]" style={{ color: "#8B95A5" }}>
+          <div className="p-6 text-[13px]" style={{ color: "var(--rh-text-muted)" }}>
             Chargement du mois…
           </div>
         </RhCard>
       ) : byDept.length === 0 ? (
         <RhCard>
-          <div className="p-6 text-[13px]" style={{ color: "#8B95A5" }}>
+          <div className="p-6 text-[13px]" style={{ color: "var(--rh-text-muted)" }}>
             {loadError
               ? loadError
               : "Aucun collaborateur pour ces filtres."}
@@ -456,7 +463,7 @@ export function PlanningGanttScreen({ onOpenFiche }: Props) {
             <RhCardHead
               title={dept}
               badge={
-                <RhBadge bg="#1D2530" fg="#8B95A5">
+                <RhBadge bg="var(--rh-chip)" fg="var(--rh-text-muted)">
                   {rows.length}
                 </RhBadge>
               }

@@ -297,7 +297,7 @@ export function ApprovalPlanningCompare({
             : "Planning équipe"
         }
         badge={
-          <RhBadge bg="#1D2530" fg="#8B95A5">
+          <RhBadge bg="var(--rh-chip)" fg="var(--rh-text-muted)">
             {variant === "remote"
               ? `${weekLabel || "Semaine"} · ${scopeLabel}`
               : `${scopeLabel} · comparer`}
@@ -387,7 +387,7 @@ export function ApprovalPlanningCompare({
                           width: s.total
                             ? `${Math.round((s.office / s.total) * 100)}%`
                             : "0%",
-                          background: "#8B95A5",
+                          background: "var(--rh-text-muted)",
                         }}
                       />
                       <i
@@ -395,7 +395,7 @@ export function ApprovalPlanningCompare({
                           width: s.total
                             ? `${Math.round((s.ttOk / s.total) * 100)}%`
                             : "0%",
-                          background: "#7C8CF8",
+                          background: "#4338CA",
                         }}
                       />
                       <i
@@ -403,7 +403,7 @@ export function ApprovalPlanningCompare({
                           width: s.total
                             ? `${Math.round((s.ttPending / s.total) * 100)}%`
                             : "0%",
-                          background: "#F2874E",
+                          background: "#C2410C",
                         }}
                       />
                     </div>
@@ -414,7 +414,7 @@ export function ApprovalPlanningCompare({
           ) : null}
         </>
       ) : (
-        <div className="px-4 pb-2 text-[12px]" style={{ color: "#8B95A5" }}>
+        <div className="px-4 pb-2 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
           Croix{" "}
           <span className="rh-mono" style={{ color: LIME }}>
             ×
@@ -426,14 +426,14 @@ export function ApprovalPlanningCompare({
       )}
 
       {variant === "remote" && (loading || error) ? (
-        <div className="px-4 pb-2 text-[12px]" style={{ color: "#8B95A5" }}>
+        <div className="px-4 pb-2 text-[12px]" style={{ color: "var(--rh-text-muted)" }}>
           {loading ? "Chargement du planning…" : null}
           {error ? error : null}
         </div>
       ) : null}
 
       {rows.length === 0 && !loading ? (
-        <div className="px-4 pb-4 text-[12.5px]" style={{ color: "#8B95A5" }}>
+        <div className="px-4 pb-4 text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
           Aucun collaborateur sur cette période.
         </div>
       ) : (

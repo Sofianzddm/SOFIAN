@@ -1,10 +1,29 @@
-export const CP = "#46D6C0";
-export const RTT = "#F0C24E";
-export const TT = "#7C8CF8";
-export const HOL = "#F2C24E";
-export const LIME = "#E5F2B5";
-export const SICK = "#F2874E";
-export const OFF = "#1D2530";
+export {
+  CP,
+  RTT,
+  RECUP,
+  TT,
+  HOL,
+  LIME,
+  SICK,
+  SCHOOL,
+  AUTHORIZED,
+  UNPAID,
+  OFF,
+  RH_STATUS,
+  RH_CHROME,
+} from "@/components/rh/palette";
+
+import {
+  AUTHORIZED,
+  CP,
+  HOL,
+  LIME,
+  RECUP,
+  RTT,
+  SCHOOL,
+  TT,
+} from "@/components/rh/palette";
 
 export type CalDay = {
   n: string;
@@ -35,57 +54,74 @@ export function buildMonth(
   }
   for (let d = 1; d <= total; d++) {
     const dow = (shift + d - 1) % 7;
-    let bg = "#0E1116";
-    let fg = "#B9C2CE";
+    let bg = "#FFFFFF";
+    let fg = "#1C1C1C";
     let fw = "400";
-    let ring = "none";
+    let ring = "inset 0 0 0 1px #E8E8E5";
     if (dow > 4) {
-      bg = "#12161C";
-      fg = "#4C5563";
+      bg = "#F0F0EE";
+      fg = "#6B6B66";
+      ring = "none";
     }
     const m = marks[d];
     if (m === "sel" || m === "rtt") {
       bg = RTT;
-      fg = "#0A0C0F";
+      fg = "#FFFFFF";
       fw = "700";
+      ring = "none";
     } else if (m === "recup") {
-      bg = "#F2874E";
-      fg = "#0A0C0F";
+      bg = RECUP;
+      fg = "#FFFFFF";
       fw = "700";
+      ring = "none";
+    } else if (m === "school") {
+      bg = SCHOOL;
+      fg = "#FFFFFF";
+      fw = "700";
+      ring = "none";
+    } else if (m === "authorized") {
+      bg = AUTHORIZED;
+      fg = "#FFFFFF";
+      fw = "700";
+      ring = "none";
     } else if (m === "tt") {
-      bg = "rgba(124,140,248,.18)";
-      fg = "#A5B0FA";
+      bg = "rgba(29,78,216,.12)";
+      fg = TT;
       fw = "500";
+      ring = "none";
     } else if (m === "hol") {
-      bg = "rgba(242,194,78,.2)";
+      // SS / maladie soft
+      bg = "rgba(220,38,38,.12)";
+      fg = "#DC2626";
+      fw = "700";
+      ring = "none";
+    } else if (m === "ferie") {
+      bg = "rgba(219,39,119,.12)";
       fg = HOL;
       fw = "700";
-    } else if (m === "ferie") {
-      bg = "rgba(167,139,250,.18)";
-      fg = "#C4B5FD";
-      fw = "700";
+      ring = "none";
     } else if (m === "soft") {
-      bg = "rgba(70,214,192,.16)";
+      bg = "rgba(15,118,110,.12)";
       fg = CP;
       fw = "500";
+      ring = "none";
     } else if (m === "pending") {
-      // En attente d’approbation — orange distinct des RTT / récup validés
-      bg = "rgba(242,135,78,.22)";
-      fg = "#F2874E";
+      bg = "rgba(10,10,10,.06)";
+      fg = LIME;
       fw = "700";
-      ring = "inset 0 0 0 1.5px #F2874E";
+      ring = "inset 0 0 0 1.5px #0A0A0A";
     } else if (m === "blocked") {
-      bg = "#0E1116";
-      fg = "#3A4553";
+      bg = "#F0F0EE";
+      fg = "#6B6B66";
       fw = "400";
-      ring = "inset 0 0 0 1px #1B212A";
+      ring = "inset 0 0 0 1px #D9D9D4";
     } else if (m === "todaytt") {
-      bg = "rgba(124,140,248,.18)";
-      fg = "#A5B0FA";
+      bg = "rgba(29,78,216,.12)";
+      fg = TT;
       fw = "700";
       ring = `inset 0 0 0 1.4px ${LIME}`;
     } else if (m === "today") {
-      bg = "#0E1116";
+      bg = "#FFFFFF";
       fg = LIME;
       fw = "700";
       ring = `inset 0 0 0 1.4px ${LIME}`;
@@ -99,18 +135,18 @@ export function buildMonth(
 }
 
 export const PEOPLE = [
-  { n: "Sofian Ayad-Zeddam", i: "SA", c: "#E5F2B5", r: "Fondateur", d: "Direction générale", ds: "DIRECTION", m: "EMP-0001", bal: "39,5", st: "OK", seen: "il y a 2 min" },
-  { n: "Ambre Claude", i: "AC", c: "#F2874E", r: "Account Manager", d: "Business Development", ds: "BUSINESS DEV", m: "EMP-0018", bal: "12,0", st: "OK", seen: "il y a 1 h" },
-  { n: "Manon Jullien", i: "MJ", c: "#46D6C0", r: "Partnerships & Casting Manager", d: "Business Development", ds: "BUSINESS DEV", m: "EMP-0021", bal: "8,5", st: "OK", seen: "il y a 3 h" },
-  { n: "Leyna Khaled", i: "LK", c: "#7C8CF8", r: "Account Manager", d: "Business Development", ds: "BUSINESS DEV", m: "EMP-0042", bal: "18,0", st: "TÉLÉ", seen: "il y a 12 min" },
-  { n: "Inès Lettinger", i: "IL", c: "#F0C24E", r: "Account Manager", d: "Business Development", ds: "BUSINESS DEV", m: "EMP-0030", bal: "4,5", st: "ABSENT", seen: "il y a 3 j" },
-  { n: "Janha Messaoudi", i: "JM", c: "#F2874E", r: "Social Media Manager", d: "Social Media", ds: "SOCIAL MEDIA", m: "EMP-0027", bal: "16,0", st: "ABSENT", seen: "il y a 3 j" },
-  { n: "Daphnée Bessal", i: "DB", c: "#B48CF0", r: "Talent Manager / Cheffe de projet", d: "Talent Management", ds: "TALENT MGMT", m: "EMP-0009", bal: "21,5", st: "TÉLÉ", seen: "il y a 5 min" },
-  { n: "Joey Farrugia", i: "JF", c: "#46D6C0", r: "Business Developer", d: "Business Development", ds: "BIZ DEV", m: "EMP-0012", bal: "14,0", st: "OK", seen: "il y a 25 min" },
-  { n: "Anna Jaume", i: "AJ", c: "#5FB8E8", r: "Talent Manager / Cheffe de projet", d: "Talent Management", ds: "TALENT MGMT", m: "EMP-0015", bal: "9,0", st: "OK", seen: "il y a 2 h" },
-  { n: "Coralie Loutre", i: "CL", c: "#F06FA8", r: "Talent Manager et Cheffe de projet", d: "Talent Management", ds: "TALENT MGMT", m: "EMP-0011", bal: "11,5", st: "OK", seen: "il y a 40 min" },
-  { n: "Alice Marinaro", i: "AM", c: "#B48CF0", r: "Talent Manager", d: "Talent Management", ds: "TALENT MGMT", m: "EMP-0024", bal: "16,5", st: "OK", seen: "il y a 1 h" },
-  { n: "Cinssia Soudani", i: "CS", c: "#F2C24E", r: "Talent Manager", d: "Talent Management", ds: "TALENT MGMT", m: "EMP-0019", bal: "3,0", st: "OK", seen: "il y a 4 h" },
-  { n: "Manon Teboul", i: "MT", c: "#46D6C0", r: "Talent Manager", d: "Talent Management", ds: "TALENT MGMT", m: "EMP-0007", bal: "7,5", st: "ABSENT", seen: "il y a 3 j" },
-  { n: "Maud Arekonamand", i: "MA", c: "#8ED98A", r: "Assistante de direction", d: "Direction générale", ds: "DIRECTION", m: "EMP-0004", bal: "22,0", st: "OK", seen: "il y a 8 min" },
+  { n: "Sofian Ayad-Zeddam", i: "SA", c: "#52524C", r: "Fondateur", d: "Direction générale", ds: "DIRECTION", m: "EMP-0001", bal: "39,5", st: "OK", seen: "il y a 2 min" },
+  { n: "Ambre Claude", i: "AC", c: "#C2410C", r: "Account Manager", d: "Business Development", ds: "BUSINESS DEV", m: "EMP-0018", bal: "12,0", st: "OK", seen: "il y a 1 h" },
+  { n: "Manon Jullien", i: "MJ", c: "#0F766E", r: "Partnerships & Casting Manager", d: "Business Development", ds: "BUSINESS DEV", m: "EMP-0021", bal: "8,5", st: "OK", seen: "il y a 3 h" },
+  { n: "Leyna Khaled", i: "LK", c: "#4338CA", r: "Account Manager", d: "Business Development", ds: "BUSINESS DEV", m: "EMP-0042", bal: "18,0", st: "TÉLÉ", seen: "il y a 12 min" },
+  { n: "Inès Lettinger", i: "IL", c: "#A16207", r: "Account Manager", d: "Business Development", ds: "BUSINESS DEV", m: "EMP-0030", bal: "4,5", st: "ABSENT", seen: "il y a 3 j" },
+  { n: "Janha Messaoudi", i: "JM", c: "#C2410C", r: "Social Media Manager", d: "Social Media", ds: "SOCIAL MEDIA", m: "EMP-0027", bal: "16,0", st: "ABSENT", seen: "il y a 3 j" },
+  { n: "Daphnée Bessal", i: "DB", c: "#7C3AED", r: "Talent Manager / Cheffe de projet", d: "Talent Management", ds: "TALENT MGMT", m: "EMP-0009", bal: "21,5", st: "TÉLÉ", seen: "il y a 5 min" },
+  { n: "Joey Farrugia", i: "JF", c: "#0F766E", r: "Business Developer", d: "Business Development", ds: "BIZ DEV", m: "EMP-0012", bal: "14,0", st: "OK", seen: "il y a 25 min" },
+  { n: "Anna Jaume", i: "AJ", c: "#0284C7", r: "Talent Manager / Cheffe de projet", d: "Talent Management", ds: "TALENT MGMT", m: "EMP-0015", bal: "9,0", st: "OK", seen: "il y a 2 h" },
+  { n: "Coralie Loutre", i: "CL", c: "#DB2777", r: "Talent Manager et Cheffe de projet", d: "Talent Management", ds: "TALENT MGMT", m: "EMP-0011", bal: "11,5", st: "OK", seen: "il y a 40 min" },
+  { n: "Alice Marinaro", i: "AM", c: "#7C3AED", r: "Talent Manager", d: "Talent Management", ds: "TALENT MGMT", m: "EMP-0024", bal: "16,5", st: "OK", seen: "il y a 1 h" },
+  { n: "Cinssia Soudani", i: "CS", c: "#A16207", r: "Talent Manager", d: "Talent Management", ds: "TALENT MGMT", m: "EMP-0019", bal: "3,0", st: "OK", seen: "il y a 4 h" },
+  { n: "Manon Teboul", i: "MT", c: "#0F766E", r: "Talent Manager", d: "Talent Management", ds: "TALENT MGMT", m: "EMP-0007", bal: "7,5", st: "ABSENT", seen: "il y a 3 j" },
+  { n: "Maud Arekonamand", i: "MA", c: "#15803D", r: "Assistante de direction", d: "Direction générale", ds: "DIRECTION", m: "EMP-0004", bal: "22,0", st: "OK", seen: "il y a 8 min" },
 ] as const;

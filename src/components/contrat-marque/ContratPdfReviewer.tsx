@@ -35,6 +35,7 @@ import {
   type ContratMarqueClientContact,
 } from "@/lib/contratMarqueClientContact";
 import { canUploadContratMarque } from "@/lib/contratMarqueAccess";
+import { commentairesForVersion } from "@/lib/serializeContratMarqueReview";
 import { FixedPdfLoader } from "@/components/contrat-marque/FixedPdfLoader";
 import ContratMarqueUploadModal from "@/components/contrat-marque/ContratMarqueUploadModal";
 import ContratMarqueSignatureContactModal, {
@@ -74,6 +75,7 @@ type CommentRow = {
   auteurRole: string;
   contenu: string;
   createdAt: string;
+  versionId?: string | null;
 };
 
 type LivrableRow = {
@@ -384,6 +386,10 @@ export default function ContratPdfReviewer({
 
   useEffect(() => {
     if (!selectedVersion?.id) return;
+    // Affichage immédiat depuis les versions déjà sérialisées (ex. V1 archivée).
+    const embedded = versions.find((v) => v.id === selectedVersion.id)?.annotations;
+    if (embedded) setAnnotations(embedded);
+
     let cancelled = false;
     (async () => {
       const res = await fetch(
@@ -396,7 +402,7 @@ export default function ContratPdfReviewer({
     return () => {
       cancelled = true;
     };
-  }, [collaborationId, selectedVersion?.id]);
+  }, [collaborationId, selectedVersion?.id, versions]);
 
   useEffect(() => {
     setCommentaires(initialCommentaires);
@@ -467,6 +473,17 @@ export default function ContratPdfReviewer({
   const effectiveCanAnnotate = canAnnotate && !readOnly && !isArchivedVersion;
   /** Décisions juriste / admin uniquement sur la version courante (ou mode sans versioning). */
   const canActOnCurrentVersion = !isArchivedVersion;
+
+  /** Discussion alignée sur la version affichée (legacy sans versionId → V1). */
+  const displayedCommentaires = useMemo(
+    () =>
+      commentairesForVersion(
+        commentaires.map((c) => ({ ...c, versionId: c.versionId ?? null })),
+        selectedVersion,
+        versions.length > 0
+      ),
+    [commentaires, selectedVersion, versions.length]
+  );
 
   /** Aligné sur `canUploadContratMarque` côté API upload (TM assigné ou relai). */
   const canShowUploadButton = canUploadContratMarque(
@@ -837,7 +854,15 @@ export default function ContratPdfReviewer({
         return;
       }
       const c = (await res.json()) as CommentRow;
-      setCommentaires((prev) => [...prev, c]);
+      setCommentaires((prev) => [
+        ...prev,
+        {
+          ...c,
+          versionId: c.versionId ?? selectedVersion?.id ?? null,
+          createdAt:
+            typeof c.createdAt === "string" ? c.createdAt : new Date(c.createdAt).toISOString(),
+        },
+      ]);
       setCommentText("");
       router.refresh();
     } finally {
@@ -1128,6 +1153,23 @@ export default function ContratPdfReviewer({
                   }}
                 >
                   V{v.numero}
+                  {v.annotations.length > 0 ? (
+                    <span
+                      title={`${v.annotations.length} annotation(s)`}
+                      style={{
+                        fontSize: "9px",
+                        fontWeight: 600,
+                        background: selectedVersion?.id === v.id ? "rgba(255,255,255,0.2)" : "#F3F0EB",
+                        color: selectedVersion?.id === v.id ? "white" : "#6b7280",
+                        padding: "0 4px",
+                        borderRadius: "4px",
+                        minWidth: "14px",
+                        textAlign: "center",
+                      }}
+                    >
+                      {v.annotations.length}
+                    </span>
+                  ) : null}
                   {v.statut === "APPROUVE" ? (
                     <span
                       style={{
@@ -1749,12 +1791,17 @@ export default function ContratPdfReviewer({
               <h2 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-[#1A1110]">
                 <MessageSquare className="h-4 w-4" />
                 Discussion
+                {selectedVersion && versions.length > 1 ? (
+                  <span className="text-[11px] font-normal text-gray-500">
+                    · V{selectedVersion.numero}
+                  </span>
+                ) : null}
               </h2>
               <div className="max-h-40 space-y-2 overflow-y-auto mb-2">
-                {commentaires.length === 0 ? (
+                {displayedCommentaires.length === 0 ? (
                   <p className="text-xs text-gray-500">Aucun message.</p>
                 ) : (
-                  commentaires.map((c) => (
+                  displayedCommentaires.map((c) => (
                     <div key={c.id} className="rounded-lg bg-gray-50 border border-gray-100 p-2 text-xs">
                       <p className="text-[10px] text-gray-500">
                         {c.auteurRole} · {c.auteur} · {formatDateTimeFr(c.createdAt)}

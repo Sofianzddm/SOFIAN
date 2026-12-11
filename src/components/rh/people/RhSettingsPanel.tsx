@@ -169,7 +169,7 @@ export function RhSettingsPanel() {
 
   if (loading || !draft) {
     return (
-      <div className="text-[13px]" style={{ color: "#8B95A5" }}>
+      <div className="text-[13px]" style={{ color: "var(--rh-text-muted)" }}>
         Chargement des paramètres…
       </div>
     );
@@ -196,7 +196,7 @@ export function RhSettingsPanel() {
         >
           Annuler
         </RhButton>
-        <span className="text-[12.5px]" style={{ color: "#8B95A5" }}>
+        <span className="text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
           Ces règles s’appliquent à toute la plateforme (TT, HS, TR, CP…).
         </span>
       </div>
@@ -205,7 +205,7 @@ export function RhSettingsPanel() {
         <RhCardHead title="Créneaux semaine type" />
         <div className="grid gap-3 p-1 [grid-template-columns:repeat(auto-fit,minmax(240px,1fr))]">
           <label className="flex flex-col gap-1.5">
-            <span className="text-[12.5px]" style={{ color: "#8B95A5" }}>
+            <span className="text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
               Lun–jeu (ex. 09:30-12:00 · 14:00-18:30)
             </span>
             <input
@@ -215,7 +215,7 @@ export function RhSettingsPanel() {
             />
           </label>
           <label className="flex flex-col gap-1.5">
-            <span className="text-[12.5px]" style={{ color: "#8B95A5" }}>
+            <span className="text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
               Vendredi (ex. 09:30-12:00 · 13:00-17:30)
             </span>
             <input
@@ -233,7 +233,7 @@ export function RhSettingsPanel() {
           <div className="grid gap-3 p-1 [grid-template-columns:repeat(auto-fit,minmax(200px,1fr))]">
             {FIELDS.filter((f) => f.group === group).map((f) => (
               <label key={f.key} className="flex flex-col gap-1.5">
-                <span className="text-[12.5px]" style={{ color: "#8B95A5" }}>
+                <span className="text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
                   {f.label}
                 </span>
                 <input
@@ -265,11 +265,11 @@ export function RhSettingsPanel() {
           }
         />
         {auditLoading && !audit.length ? (
-          <div className="text-[12.5px] p-2" style={{ color: "#8B95A5" }}>
+          <div className="text-[12.5px] p-2" style={{ color: "var(--rh-text-muted)" }}>
             Chargement…
           </div>
         ) : audit.length === 0 ? (
-          <div className="text-[12.5px] p-2" style={{ color: "#8B95A5" }}>
+          <div className="text-[12.5px] p-2" style={{ color: "var(--rh-text-muted)" }}>
             Aucun changement enregistré pour l’instant.
           </div>
         ) : (
@@ -278,9 +278,9 @@ export function RhSettingsPanel() {
               <div
                 key={item.id}
                 className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-1 py-2.5"
-                style={{ borderBottom: "1px solid #15191F" }}
+                style={{ borderBottom: "1px solid var(--rh-divider-row)" }}
               >
-                <span className="rh-mono text-[11px]" style={{ color: "#5F6978", minWidth: 120 }}>
+                <span className="rh-mono text-[11px]" style={{ color: "var(--rh-text-dim)", minWidth: 120 }}>
                   {new Date(item.createdAt).toLocaleString("fr-FR", {
                     day: "2-digit",
                     month: "short",
@@ -292,7 +292,7 @@ export function RhSettingsPanel() {
                 <span className="text-[12.5px] font-medium" style={{ color: "#E8ECF2" }}>
                   {item.actor}
                 </span>
-                <span className="text-[12.5px]" style={{ color: "#8B95A5" }}>
+                <span className="text-[12.5px]" style={{ color: "var(--rh-text-muted)" }}>
                   {auditSummary(item)}
                 </span>
               </div>

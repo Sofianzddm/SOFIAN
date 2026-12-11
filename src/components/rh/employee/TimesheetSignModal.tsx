@@ -145,7 +145,7 @@ export function TimesheetSignModal({
               rel="noreferrer"
               className="flex items-center gap-2 text-[13px] no-underline rounded-[12px] px-3 py-2.5"
               style={{
-                background: "rgba(229,242,181,.1)",
+                background: "rgba(10,10,10,0.075)",
                 color: EMP_COLORS.accent,
                 border: `1px solid ${EMP_COLORS.border}`,
               }}

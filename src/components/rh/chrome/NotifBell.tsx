@@ -62,7 +62,7 @@ export function NotifBell() {
         {unread > 0 ? (
           <span
             className="absolute top-1.5 right-1.5 rounded-full"
-            style={{ width: 7, height: 7, background: "#F2874E" }}
+            style={{ width: 7, height: 7, background: "#C2410C" }}
           />
         ) : null}
       </button>
@@ -117,7 +117,7 @@ export function NotifBell() {
                       borderBottom: "1px solid var(--rh-border-subtle)",
                       background: n.lu
                         ? "transparent"
-                        : "rgba(229,242,181,.04)",
+                        : "rgba(10,10,10,0.042)",
                     }}
                     onClick={() => setOpen(false)}
                   >

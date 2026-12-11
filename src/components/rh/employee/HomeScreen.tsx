@@ -266,14 +266,14 @@ export function HomeScreen({ onGo }: { onGo: (s: EmployeeScreenId) => void }) {
                 <div
                   key={t.id}
                   className="flex flex-wrap items-center gap-3 px-5 py-4"
-                  style={{ borderBottom: "1px solid #15191F" }}
+                  style={{ borderBottom: "1px solid var(--rh-divider-row)" }}
                 >
                   <span
                     className="grid place-items-center rounded-full text-[12px] font-semibold shrink-0"
                     style={{
                       width: 24,
                       height: 24,
-                      background: i === 0 ? "rgba(229,242,181,.18)" : EMP_COLORS.inset,
+                      background: i === 0 ? "rgba(10,10,10,0.119)" : EMP_COLORS.inset,
                       color: i === 0 ? EMP_COLORS.accent : EMP_COLORS.dim,
                     }}
                   >
@@ -344,7 +344,7 @@ export function HomeScreen({ onGo }: { onGo: (s: EmployeeScreenId) => void }) {
                     style={{
                       width: 28,
                       height: 28,
-                      background: "rgba(229,242,181,.12)",
+                      background: "rgba(10,10,10,0.086)",
                       color: EMP_COLORS.accent,
                     }}
                   >
@@ -387,12 +387,12 @@ export function HomeScreen({ onGo }: { onGo: (s: EmployeeScreenId) => void }) {
                   className="rounded-[14px] p-3 text-center"
                   style={{
                     background: d.tt
-                      ? "rgba(124,140,248,.16)"
+                      ? "rgba(67,56,202,.16)"
                       : EMP_COLORS.inset,
                     outline: d.isToday
                       ? `2px solid ${EMP_COLORS.accent}`
                       : d.pending
-                        ? `1.5px dashed #7C8CF8`
+                        ? `1.5px dashed #4338CA`
                         : undefined,
                     outlineOffset: 0,
                   }}
@@ -405,13 +405,13 @@ export function HomeScreen({ onGo }: { onGo: (s: EmployeeScreenId) => void }) {
                   </div>
                   <div
                     className="text-[20px] font-semibold my-1"
-                    style={{ color: d.tt ? "#A5B0FA" : EMP_COLORS.text }}
+                    style={{ color: d.tt ? "#1D4ED8" : EMP_COLORS.text }}
                   >
                     {d.n}
                   </div>
                   <div
                     className="text-[10.5px] leading-tight"
-                    style={{ color: d.tt ? "#A5B0FA" : EMP_COLORS.dim }}
+                    style={{ color: d.tt ? "#1D4ED8" : EMP_COLORS.dim }}
                   >
                     {d.mode}
                   </div>
@@ -437,7 +437,7 @@ export function HomeScreen({ onGo }: { onGo: (s: EmployeeScreenId) => void }) {
                 <div
                   key={`${p.name}-${i}`}
                   className="flex items-center gap-3 px-4 py-3"
-                  style={{ borderBottom: "1px solid #15191F" }}
+                  style={{ borderBottom: "1px solid var(--rh-divider-row)" }}
                 >
                   <RhAvatar initials={p.initials} color={p.color} size={30} />
                   <div className="flex-1 min-w-0">

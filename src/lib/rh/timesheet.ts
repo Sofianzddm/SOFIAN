@@ -13,7 +13,12 @@ import {
   splitOvertime,
   type LeaveAbsenceInput,
 } from "@/lib/rh/calculations";
-import { createRhRequest, isoWeekInfo, writeRhAudit } from "@/lib/rh/workflow";
+import {
+  createRhRequest,
+  isoWeekInfo,
+  utcNoonFromYmd,
+  writeRhAudit,
+} from "@/lib/rh/workflow";
 import {
   notifyRhRequestCreated,
   notifyRhDecision,
@@ -273,6 +278,85 @@ export async function syncTimesheetAbsencesForDates(
   }
 }
 
+/**
+ * Crédite (+) ou reprend (−) le solde RECUP selon un delta de minutes HS.
+ * Utilisé à l’approbation, à l’annulation, et à une correction admin post-validation.
+ */
+export async function applyTimesheetOtRecupDelta(
+  params: {
+    employeeId: string;
+    /** Positif = crédit HS, négatif = reprise du crédit */
+    deltaOtMinutes: number;
+  },
+  db: Prisma.TransactionClient | typeof prisma = prisma
+): Promise<{ otDays: number }> {
+  if (!params.deltaOtMinutes) return { otDays: 0 };
+  const settings = await getRhSettings();
+  const dayH = Math.max(1, settings.workdayMinutes / 60);
+  const otDays =
+    Math.round((params.deltaOtMinutes / 60 / dayH) * 10000) / 10000;
+  if (!otDays) return { otDays: 0 };
+
+  const bal = await db.rhLeaveBalance.findFirst({
+    where: { employeeId: params.employeeId, accountCode: "RECUP" },
+    orderBy: { periodStart: "desc" },
+  });
+
+  if (otDays > 0) {
+    const yearStart = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
+    const yearEnd = new Date(Date.UTC(new Date().getUTCFullYear(), 11, 31));
+    const expiresOn =
+      settings.recupExpiryDays > 0
+        ? new Date(
+            Date.now() + settings.recupExpiryDays * 24 * 60 * 60 * 1000
+          )
+        : null;
+    if (bal) {
+      await db.rhLeaveBalance.update({
+        where: { id: bal.id },
+        data: {
+          accrued: bal.accrued + otDays,
+          remaining: bal.remaining + otDays,
+          bookable: bal.bookable + otDays,
+          expiresOn: expiresOn ?? bal.expiresOn,
+        },
+      });
+    } else {
+      await db.rhLeaveBalance.create({
+        data: {
+          employeeId: params.employeeId,
+          accountCode: "RECUP",
+          label: "Récupération",
+          periodStart: yearStart,
+          periodEnd: yearEnd,
+          accrued: otDays,
+          taken: 0,
+          remaining: otDays,
+          bookable: otDays,
+          expiresOn,
+        },
+      });
+    }
+    return { otDays };
+  }
+
+  // Reprise : on diminue accrued (miroir du crédit à l’approbation)
+  const takeBack = Math.abs(otDays);
+  if (!bal) return { otDays: 0 };
+  const takenBack = Math.min(bal.accrued, takeBack);
+  const accrued = Math.max(0, bal.accrued - takenBack);
+  const remaining = Math.max(0, accrued - bal.taken);
+  await db.rhLeaveBalance.update({
+    where: { id: bal.id },
+    data: {
+      accrued,
+      remaining,
+      bookable: remaining,
+    },
+  });
+  return { otDays: -takenBack };
+}
+
 export async function updateTimesheetDays(params: {
   timesheetId: string;
   employeeId: string;
@@ -293,15 +377,34 @@ export async function updateTimesheetDays(params: {
     absenceLabel?: string | null;
     absenceSource?: string | null;
   }[];
+  /**
+   * RH : correction d’une feuille déjà APPROVED.
+   * Recalcule les HS et applique le delta sur le solde RECUP (cas S39 Anna).
+   */
+  adminCorrect?: {
+    actorId: string;
+    reason: string;
+  };
 }) {
   const ts = await prisma.rhTimesheet.findFirst({
     where: { id: params.timesheetId, employeeId: params.employeeId },
   });
   if (!ts) throw new Error("Feuille introuvable");
-  if (ts.status !== "DRAFT" && ts.status !== "PAUSED") {
+  const isAdminCorrect = !!params.adminCorrect;
+  if (isAdminCorrect) {
+    if (ts.status !== "APPROVED") {
+      throw new Error(
+        "Correction admin réservée aux feuilles validées (non signées)"
+      );
+    }
+    if (!params.adminCorrect!.reason?.trim()) {
+      throw new Error("Motif de correction requis");
+    }
+  } else if (ts.status !== "DRAFT" && ts.status !== "PAUSED") {
     throw new Error("Feuille non modifiable");
   }
 
+  const previousOt = ts.ot25Minutes + ts.ot50Minutes;
   const settings = await getRhSettings();
 
   for (const day of params.days) {
@@ -360,7 +463,9 @@ export async function updateTimesheetDays(params: {
         minBreak: LEGAL_BREAK_MIN_MINUTES,
       });
     }
-    const date = new Date(day.date);
+    // Midi UTC : évite les décalages de jour selon le fuseau du serveur
+    // (sinon upsert rate la ligne @db.Date et l’enregistrement « marche » sans maj).
+    const date = utcNoonFromYmd(iso);
     const gross = dayMinutes(slots, breakMinutes);
     const activeKind = isManual || isLeave ? day.absenceKind : null;
     const activeMinutes = isManual
@@ -470,12 +575,50 @@ export async function updateTimesheetDays(params: {
     data: totals,
   });
 
-  const synced = await reconcileTimesheetAbsences(ts.id);
-  if (synced) return synced;
-  return prisma.rhTimesheet.findUniqueOrThrow({
-    where: { id: ts.id },
-    include: { days: { orderBy: { date: "asc" } } },
-  });
+  // APPROVED : reconcile ne touche pas la feuille — on lit les totaux finaux ici
+  const synced = isAdminCorrect
+    ? null
+    : await reconcileTimesheetAbsences(ts.id);
+  const finalTs =
+    synced ??
+    (await prisma.rhTimesheet.findUniqueOrThrow({
+      where: { id: ts.id },
+      include: { days: { orderBy: { date: "asc" } } },
+    }));
+
+  if (isAdminCorrect && params.adminCorrect) {
+    const newOt = finalTs.ot25Minutes + finalTs.ot50Minutes;
+    const { otDays: recupDeltaDays } = await applyTimesheetOtRecupDelta({
+      employeeId: ts.employeeId,
+      deltaOtMinutes: newOt - previousOt,
+    });
+    await writeRhAudit({
+      actorId: params.adminCorrect.actorId,
+      targetId: ts.employeeId,
+      action: "timesheet.adminCorrect",
+      detail: {
+        timesheetId: ts.id,
+        isoYear: ts.isoYear,
+        isoWeek: ts.isoWeek,
+        reason: params.adminCorrect.reason.trim(),
+        before: {
+          ot25: ts.ot25Minutes,
+          ot50: ts.ot50Minutes,
+          satTotal: previousOt,
+          totalMinutes: ts.totalMinutes,
+        },
+        after: {
+          ot25: finalTs.ot25Minutes,
+          ot50: finalTs.ot50Minutes,
+          satTotal: newOt,
+          totalMinutes: finalTs.totalMinutes,
+        },
+        recupDeltaDays,
+      },
+    });
+  }
+
+  return finalTs;
 }
 
 export async function submitTimesheet(params: {
@@ -488,12 +631,21 @@ export async function submitTimesheet(params: {
     include: { days: true },
   });
   if (!ts) throw new Error("Feuille introuvable");
+  if (ts.status === "SUBMITTED") {
+    throw new Error("Cette feuille est déjà envoyée et en attente de validation");
+  }
+  if (ts.status === "APPROVED" || ts.status === "SIGNED") {
+    throw new Error("Cette feuille est déjà validée");
+  }
+  if (ts.status !== "DRAFT" && ts.status !== "PAUSED") {
+    throw new Error("Cette feuille ne peut pas être soumise");
+  }
   const settings = await getRhSettings();
   const overDays: Array<{ iso: string; note: string | null }> = [];
   for (const d of ts.days) {
     if (d.absenceKind === "FULL") continue;
     const slots = (Array.isArray(d.slots) ? d.slots : []) as Slot[];
-    const iso = d.date.toISOString().slice(0, 10);
+    const iso = isoFromDbDate(d.date);
     if (slots.length > 0 && isWeekendOrHolidayIso(iso) && !d.exception) {
       throw new Error(
         `Coche « Exception » pour le ${iso} (week-end / férié) avant envoi`
@@ -540,34 +692,83 @@ export async function submitTimesheet(params: {
   const microOt =
     otTotal > 0 && otTotal < settings.microOtMaxMinutes;
 
-  const request = await createRhRequest({
-    type: "TIMESHEET",
-    status: "PENDING",
-    employeeId: params.employeeId,
-    title: microOt
-      ? `HS < 30 min · S${ts.isoWeek}`
-      : `Feuille de temps S${ts.isoWeek}`,
-    comment: overtimeNote ?? undefined,
-    dateFrom: ts.weekStart,
-    dateTo: ts.weekEnd,
-    payload: {
-      timesheetId: ts.id,
-      totalMinutes: ts.totalMinutes,
-      ot25: ts.ot25Minutes,
-      ot50: ts.ot50Minutes,
-      microOt,
-      needsJustification,
-      dayNotes: overDays.map((d) => ({ date: d.iso, note: d.note })),
-    },
-    prefix: microOt ? "HS" : "TS",
-  });
+  const title = microOt
+    ? `HS < 30 min · S${ts.isoWeek}`
+    : `Feuille de temps S${ts.isoWeek}`;
+  const payload = {
+    timesheetId: ts.id,
+    totalMinutes: ts.totalMinutes,
+    ot25: ts.ot25Minutes,
+    ot50: ts.ot50Minutes,
+    microOt,
+    needsJustification,
+    dayNotes: overDays.map((d) => ({ date: d.iso, note: d.note })),
+  };
 
-  await notifyRhRequestCreated({
-    employeeId: params.employeeId,
-    title: request.title,
-    reference: request.reference,
-    type: "feuille de temps",
+  // Réutiliser la demande liée si pause → resoumission (évite les doublons inbox)
+  let request =
+    ts.requestId
+      ? await prisma.rhRequest.findUnique({ where: { id: ts.requestId } })
+      : null;
+
+  if (request && (request.status === "PENDING" || request.status === "PAUSED")) {
+    request = await prisma.rhRequest.update({
+      where: { id: request.id },
+      data: {
+        status: "PENDING",
+        title,
+        comment: overtimeNote ?? undefined,
+        dateFrom: ts.weekStart,
+        dateTo: ts.weekEnd,
+        payload,
+      },
+    });
+  } else {
+    request = await createRhRequest({
+      type: "TIMESHEET",
+      status: "PENDING",
+      employeeId: params.employeeId,
+      title,
+      comment: overtimeNote ?? undefined,
+      dateFrom: ts.weekStart,
+      dateTo: ts.weekEnd,
+      payload,
+      prefix: microOt ? "HS" : "TS",
+    });
+
+    await notifyRhRequestCreated({
+      employeeId: params.employeeId,
+      title: request.title,
+      reference: request.reference,
+      type: "feuille de temps",
+    });
+  }
+
+  // Annuler les orphelines PENDING/PAUSED qui pointent la même feuille
+  const siblings = await prisma.rhRequest.findMany({
+    where: {
+      type: "TIMESHEET",
+      status: { in: ["PENDING", "PAUSED"] },
+      employeeId: params.employeeId,
+      id: { not: request.id },
+    },
+    select: { id: true, payload: true },
   });
+  const orphanIds = siblings
+    .filter((s) => {
+      const pid = (s.payload as { timesheetId?: string } | null)?.timesheetId;
+      return pid === ts.id;
+    })
+    .map((s) => s.id);
+  if (orphanIds.length > 0) {
+    await prisma.rhRequest.updateMany({
+      where: { id: { in: orphanIds } },
+      data: {
+        status: "CANCELLED",
+        reviewNote: "Doublon évité — remplacée par la soumission courante",
+      },
+    });
+  }
 
   await writeRhAudit({
     actorId: params.employeeId,
@@ -599,11 +800,51 @@ export async function decideTimesheet(params: {
   reviewerId: string;
   action: "approve" | "refuse" | "pause";
   note?: string;
+  /** Obligatoire à true si la feuille a des HS et qu’on approuve */
+  managerReviewed?: boolean;
+  /** Manager avec qui les HS ont été vues (obligatoire si HS + approve) */
+  managerReviewedWithId?: string;
 }) {
   const ts = await prisma.rhTimesheet.findUnique({
     where: { id: params.timesheetId },
   });
   if (!ts) throw new Error("Feuille introuvable");
+
+  const otMinutes = ts.ot25Minutes + ts.ot50Minutes;
+  let reviewedWith: { id: string; name: string } | null = null;
+  if (params.action === "approve" && otMinutes > 0) {
+    if (!params.managerReviewed) {
+      throw new Error(
+        "Heures sup : attestation « vues avec le manager » obligatoire pour valider — sinon refuse"
+      );
+    }
+    const withId = params.managerReviewedWithId?.trim();
+    if (!withId) {
+      throw new Error(
+        "Heures sup : indique avec quel manager les HS ont été vues"
+      );
+    }
+    const [mgr, collab] = await Promise.all([
+      prisma.rhEmployee.findUnique({
+        where: { id: withId },
+        include: {
+          user: { select: { prenom: true, nom: true, email: true } },
+        },
+      }),
+      prisma.rhEmployee.findUnique({
+        where: { id: ts.employeeId },
+        select: { managerId: true },
+      }),
+    ]);
+    const isRoleOk = mgr?.rhRole === "MANAGER" || mgr?.rhRole === "HR";
+    const isN1 = Boolean(collab?.managerId && collab.managerId === withId);
+    if (!mgr || (!isRoleOk && !isN1)) {
+      throw new Error(
+        "Manager indiqué invalide (Manager / RH, ou N+1 du collaborateur)"
+      );
+    }
+    reviewedWith = { id: mgr.id, name: displayName(mgr.user) };
+  }
 
   if (params.action === "pause") {
     await prisma.rhTimesheet.update({
@@ -641,58 +882,26 @@ export async function decideTimesheet(params: {
     });
   }
   if (approved && wasSubmitted) {
-    const settings = await getRhSettings();
-    const dayH = Math.max(1, settings.workdayMinutes / 60);
-    const otDays =
-      Math.round(
-        ((ts.ot25Minutes + ts.ot50Minutes) / 60 / dayH) * 10000
-      ) / 10000;
-    if (otDays > 0) {
-      const yearStart = new Date(Date.UTC(new Date().getUTCFullYear(), 0, 1));
-      const yearEnd = new Date(Date.UTC(new Date().getUTCFullYear(), 11, 31));
-      const expiresOn =
-        settings.recupExpiryDays > 0
-          ? new Date(
-              Date.now() + settings.recupExpiryDays * 24 * 60 * 60 * 1000
-            )
-          : null;
-      const bal = await prisma.rhLeaveBalance.findFirst({
-        where: { employeeId: ts.employeeId, accountCode: "RECUP" },
-        orderBy: { periodStart: "desc" },
-      });
-      if (bal) {
-        await prisma.rhLeaveBalance.update({
-          where: { id: bal.id },
-          data: {
-            accrued: bal.accrued + otDays,
-            remaining: bal.remaining + otDays,
-            bookable: bal.bookable + otDays,
-            expiresOn: expiresOn ?? bal.expiresOn,
-          },
-        });
-      } else {
-        await prisma.rhLeaveBalance.create({
-          data: {
-            employeeId: ts.employeeId,
-            accountCode: "RECUP",
-            label: "Récupération",
-            periodStart: yearStart,
-            periodEnd: yearEnd,
-            accrued: otDays,
-            taken: 0,
-            remaining: otDays,
-            bookable: otDays,
-            expiresOn,
-          },
-        });
-      }
-    }
+    await applyTimesheetOtRecupDelta({
+      employeeId: ts.employeeId,
+      deltaOtMinutes: ts.ot25Minutes + ts.ot50Minutes,
+    });
   }
   await writeRhAudit({
     actorId: params.reviewerId,
     targetId: ts.employeeId,
     action: `timesheet.${params.action}`,
-    detail: { timesheetId: ts.id },
+    detail: {
+      timesheetId: ts.id,
+      otMinutes,
+      ...(approved && otMinutes > 0 && reviewedWith
+        ? {
+            managerReviewed: true,
+            managerReviewedWithId: reviewedWith.id,
+            managerReviewedWithName: reviewedWith.name,
+          }
+        : {}),
+    },
   });
   if (ts.requestId) {
     const req = await prisma.rhRequest.findUnique({ where: { id: ts.requestId } });

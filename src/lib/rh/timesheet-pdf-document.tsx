@@ -473,13 +473,13 @@ export function TimesheetPdfDocument({ data }: { data: TimesheetPdfData }) {
         </Text>
         {(() => {
           const prem = overtimePremium(data.ot25Minutes, data.ot50Minutes);
-          const paidWeek = data.totalMinutes + prem.premiumTotal;
+          const showPremium = prem.premiumTotal > 0;
           return (
             <View style={styles.recapBox}>
               <View style={[styles.recapRow, styles.recapRowSoft]}>
-                <Text style={styles.recapLabel}>Temps travaillé</Text>
+                <Text style={styles.recapLabelStrong}>Temps travaillé</Text>
                 <View style={styles.recapValueCol}>
-                  <Text style={styles.recapValue}>
+                  <Text style={styles.recapValueStrong}>
                     {minsLabel(data.totalMinutes)}
                   </Text>
                 </View>
@@ -494,14 +494,13 @@ export function TimesheetPdfDocument({ data }: { data: TimesheetPdfData }) {
                       ? `+${minsLabel(prem.premium25)} maj.`
                       : "—"}
                   </Text>
-                  {data.ot25Minutes > 0 ? (
-                    <Text style={styles.recapHint}>
-                      → {minsLabel(prem.paidEquivalent25)} payées
-                    </Text>
-                  ) : null}
                 </View>
               </View>
-              <View style={styles.recapRow}>
+              <View
+                style={
+                  showPremium ? styles.recapRow : [styles.recapRow, styles.recapRowLast]
+                }
+              >
                 <Text style={styles.recapLabel}>
                   HS 50 % · {minsLabel(data.ot50Minutes)}
                 </Text>
@@ -511,15 +510,10 @@ export function TimesheetPdfDocument({ data }: { data: TimesheetPdfData }) {
                       ? `+${minsLabel(prem.premium50)} maj.`
                       : "—"}
                   </Text>
-                  {data.ot50Minutes > 0 ? (
-                    <Text style={styles.recapHint}>
-                      → {minsLabel(prem.paidEquivalent50)} payées
-                    </Text>
-                  ) : null}
                 </View>
               </View>
-              {prem.premiumTotal > 0 ? (
-                <View style={styles.recapRow}>
+              {showPremium ? (
+                <View style={[styles.recapRow, styles.recapRowLast]}>
                   <Text style={styles.recapLabel}>Majoration totale</Text>
                   <View style={styles.recapValueCol}>
                     <Text style={styles.recapValue}>
@@ -528,19 +522,6 @@ export function TimesheetPdfDocument({ data }: { data: TimesheetPdfData }) {
                   </View>
                 </View>
               ) : null}
-              <View style={[styles.recapRow, styles.recapRowLast]}>
-                <Text style={styles.recapLabelStrong}>Équivalent payé</Text>
-                <View style={styles.recapValueCol}>
-                  <Text style={styles.recapValueStrong}>
-                    {minsLabel(paidWeek)}
-                  </Text>
-                  {prem.premiumTotal > 0 ? (
-                    <Text style={styles.recapHint}>
-                      travaillé + majorations
-                    </Text>
-                  ) : null}
-                </View>
-              </View>
             </View>
           );
         })()}
