@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import type { RhLeaveAccount } from "@prisma/client";
 import prisma from "@/lib/prisma";
 import { requireRhHr } from "@/lib/rh/auth";
-import { adjustLeaveBalance, debitLeaveBalance } from "@/lib/rh/leave";
+import {
+  adjustLeaveBalance,
+  assertNoLeaveOverlap,
+  debitLeaveBalance,
+} from "@/lib/rh/leave";
 import { BALANCE_ACCOUNTS } from "@/lib/rh/calculations";
 import { writeRhAudit } from "@/lib/rh/workflow";
 
@@ -102,6 +106,12 @@ export async function POST(request: NextRequest) {
         });
         const days =
           Math.round((minutes / settings.workdayMinutes) * 10000) / 10000;
+        await assertNoLeaveOverlap({
+          employeeId: target.id,
+          dates: [from],
+          halfDay: false,
+          half: "FULL",
+        });
         const request = await prisma.$transaction(async () => {
           const req = await createRhRequest({
             type: accountCode === "UNPAID" ? "UNPAID_LEAVE" : "LEAVE",
@@ -167,6 +177,17 @@ export async function POST(request: NextRequest) {
             ? Math.max(0.5, weekdayDates.length - 0.5)
             : weekdayDates.length;
 
+      await assertNoLeaveOverlap({
+        employeeId: target.id,
+        dates: weekdayDates,
+        halfDay: !!body.halfDay,
+        half: body.halfDay
+          ? body.half === "PM"
+            ? "PM"
+            : "AM"
+          : "FULL",
+      });
+
       const request = await prisma.$transaction(async () => {
         const req = await createRhRequest({
           type: accountCode === "UNPAID" ? "UNPAID_LEAVE" : "LEAVE",
@@ -198,7 +219,7 @@ export async function POST(request: NextRequest) {
               date,
               accountCode,
               halfDay: isHalf,
-              half: isHalf ? "AM" : "FULL",
+              half: isHalf ? (body.half === "PM" ? "PM" : "AM") : "FULL",
               days: isHalf ? 0.5 : 1,
             };
           }),

@@ -386,8 +386,17 @@ function PeopleAppInner() {
     }
   }
 
-  async function handleRequestSignature(timesheetId: string, who: string) {
-    if (!window.confirm(`Envoyer la feuille de ${who} en signature électronique ?`))
+  async function handleRequestSignature(
+    timesheetId: string,
+    who: string,
+    opts?: { skipConfirm?: boolean }
+  ) {
+    if (
+      !opts?.skipConfirm &&
+      !window.confirm(
+        `Envoyer la feuille de ${who} en signature électronique ?`
+      )
+    )
       return;
     setBusy(true);
     flash("");

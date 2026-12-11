@@ -59,7 +59,11 @@ type Props = {
   ) => Promise<void> | void;
   onCancel?: (id: string, who: string) => Promise<void> | void;
   onApproveSelected: (ids: string[]) => Promise<void> | void;
-  onRequestSignature: (timesheetId: string, who: string) => Promise<void> | void;
+  onRequestSignature: (
+    timesheetId: string,
+    who: string,
+    opts?: { skipConfirm?: boolean }
+  ) => Promise<void> | void;
   onMonthlySignatures: () => Promise<void> | void;
   onRefreshSignatures: () => void;
   onOpenFiche: (employeeId: string) => void;
@@ -195,6 +199,7 @@ export function TimesheetsAdminScreen({
 }: Props) {
   const [filter, setFilter] = useState<TimeFilter>("pending");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [sigSelected, setSigSelected] = useState<Set<string>>(new Set());
   const [focusId, setFocusId] = useState<string | null>(null);
   const [managerReview, setManagerReview] =
     useState<ManagerReviewChoice>(null);
@@ -285,6 +290,10 @@ export function TimesheetsAdminScreen({
   }, [pendingItems]);
 
   useEffect(() => {
+    setSigSelected(new Set());
+  }, [sigItems]);
+
+  useEffect(() => {
     if (pendingItems.length === 0) {
       setFocusId(null);
       return;
@@ -331,6 +340,15 @@ export function TimesheetsAdminScreen({
   const allSelected =
     pendingItems.length > 0 && pendingItems.every((i) => selected.has(i.id));
 
+  const sigSendable = useMemo(
+    () => sigItems.filter((t) => !t.signatureRequestedAt),
+    [sigItems]
+  );
+
+  const allSigSelected =
+    sigSendable.length > 0 &&
+    sigSendable.every((t) => sigSelected.has(t.id));
+
   function toggleOne(id: string) {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -343,6 +361,20 @@ export function TimesheetsAdminScreen({
   function toggleAll() {
     if (allSelected) setSelected(new Set());
     else setSelected(new Set(pendingItems.map((i) => i.id)));
+  }
+
+  function toggleSigOne(id: string) {
+    setSigSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSigAll() {
+    if (allSigSelected) setSigSelected(new Set());
+    else setSigSelected(new Set(sigSendable.map((t) => t.id)));
   }
 
   function handleApproveSelected() {
@@ -358,6 +390,21 @@ export function TimesheetsAdminScreen({
       return;
     }
     void onApproveSelected(ids);
+  }
+
+  async function handleSendSelectedSignatures() {
+    const targets = sigSendable.filter((t) => sigSelected.has(t.id));
+    if (targets.length === 0) return;
+    if (
+      !window.confirm(
+        `Envoyer ${targets.length} feuille${targets.length > 1 ? "s" : ""} via DocuSeal ?`
+      )
+    )
+      return;
+    for (const t of targets) {
+      await onRequestSignature(t.id, t.name, { skipConfirm: true });
+    }
+    setSigSelected(new Set());
   }
 
   async function handleRemind(item: MissingItem) {
@@ -503,7 +550,7 @@ export function TimesheetsAdminScreen({
                       disabled={busy}
                       onClick={toggleAll}
                     >
-                      {allSelected ? "Aucun" : "Tous"}
+                      {allSelected ? "Tout désélectionner" : "Tout sélectionner"}
                     </RhButton>
                     <RhButton
                       disabled={busy || selected.size === 0}
@@ -902,13 +949,34 @@ export function TimesheetsAdminScreen({
           <RhCardHead
             title={`Signature électronique${sigItems.length ? ` · ${sigItems.length}` : ""}`}
             right={
-              <RhButton
-                variant="secondary"
-                disabled={sigLoading}
-                onClick={onRefreshSignatures}
-              >
-                Actualiser
-              </RhButton>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {sigSendable.length > 0 ? (
+                  <>
+                    <RhButton
+                      variant="secondary"
+                      disabled={busy || sigLoading}
+                      onClick={toggleSigAll}
+                    >
+                      {allSigSelected
+                        ? "Tout désélectionner"
+                        : "Tout sélectionner"}
+                    </RhButton>
+                    <RhButton
+                      disabled={busy || sigSelected.size === 0}
+                      onClick={() => void handleSendSelectedSignatures()}
+                    >
+                      Envoyer ({sigSelected.size})
+                    </RhButton>
+                  </>
+                ) : null}
+                <RhButton
+                  variant="secondary"
+                  disabled={sigLoading}
+                  onClick={onRefreshSignatures}
+                >
+                  Actualiser
+                </RhButton>
+              </div>
             }
           />
           {sigLoading && !sigItems.length ? (
@@ -920,51 +988,73 @@ export function TimesheetsAdminScreen({
               Aucune feuille validée en attente de signature
             </div>
           ) : (
-            sigItems.map((t) => (
-              <div
-                key={t.id}
-                className="flex flex-wrap items-center gap-3 px-4 py-3"
-                style={{ borderBottom: "1px solid var(--rh-divider-row)" }}
-              >
-                <div className="flex-1 min-w-[160px]">
-                  <div className="text-[12.5px] font-medium">{t.name}</div>
-                  <div
-                    className="rh-mono text-[10px]"
-                    style={{ color: "var(--rh-text-muted)" }}
-                  >
-                    S{t.isoWeek} {t.isoYear} ·{" "}
-                    {Math.round(t.totalMinutes / 60)} h
-                    {t.signatureRequestedAt ? " · envoyée" : ""}
+            sigItems.map((t) => {
+              const canSend = !t.signatureRequestedAt;
+              const checked = sigSelected.has(t.id);
+              return (
+                <div
+                  key={t.id}
+                  className="flex flex-wrap items-center gap-3 px-4 py-3"
+                  style={{
+                    borderBottom: "1px solid var(--rh-divider-row)",
+                    background: checked
+                      ? "var(--rh-surface-selected)"
+                      : "transparent",
+                  }}
+                >
+                  {canSend ? (
+                    <label className="flex items-center cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleSigOne(t.id)}
+                        aria-label={`Sélectionner ${t.name}`}
+                        className="cursor-pointer"
+                      />
+                    </label>
+                  ) : (
+                    <span className="w-4 shrink-0" aria-hidden />
+                  )}
+                  <div className="flex-1 min-w-[160px]">
+                    <div className="text-[12.5px] font-medium">{t.name}</div>
+                    <div
+                      className="rh-mono text-[10px]"
+                      style={{ color: "var(--rh-text-muted)" }}
+                    >
+                      S{t.isoWeek} {t.isoYear} ·{" "}
+                      {Math.round(t.totalMinutes / 60)} h
+                      {t.signatureRequestedAt ? " · envoyée" : ""}
+                    </div>
                   </div>
+                  {(t.pdfUrl || t.signedPdfUrl || t.employeeId) && (
+                    <RhButton
+                      variant="secondary"
+                      onClick={() => {
+                        const wLabel = weekLabel(t.isoYear, t.isoWeek);
+                        const href = t.employeeId
+                          ? `/api/rh/timesheets/${wLabel}/pdf?employeeId=${encodeURIComponent(t.employeeId)}`
+                          : t.signedPdfUrl || t.pdfUrl || "";
+                        if (href) window.open(href, "_blank", "noopener");
+                      }}
+                    >
+                      PDF
+                    </RhButton>
+                  )}
+                  {t.signatureRequestedAt ? (
+                    <RhBadge bg="rgba(15,118,110,.13)" fg="#0F766E">
+                      DocuSeal · en attente
+                    </RhBadge>
+                  ) : (
+                    <RhButton
+                      disabled={busy}
+                      onClick={() => void onRequestSignature(t.id, t.name)}
+                    >
+                      Envoyer via DocuSeal
+                    </RhButton>
+                  )}
                 </div>
-                {(t.pdfUrl || t.signedPdfUrl || t.employeeId) && (
-                  <RhButton
-                    variant="secondary"
-                    onClick={() => {
-                      const wLabel = weekLabel(t.isoYear, t.isoWeek);
-                      const href = t.employeeId
-                        ? `/api/rh/timesheets/${wLabel}/pdf?employeeId=${encodeURIComponent(t.employeeId)}`
-                        : t.signedPdfUrl || t.pdfUrl || "";
-                      if (href) window.open(href, "_blank", "noopener");
-                    }}
-                  >
-                    PDF
-                  </RhButton>
-                )}
-                {t.signatureRequestedAt ? (
-                  <RhBadge bg="rgba(15,118,110,.13)" fg="#0F766E">
-                    DocuSeal · en attente
-                  </RhBadge>
-                ) : (
-                  <RhButton
-                    disabled={busy}
-                    onClick={() => void onRequestSignature(t.id, t.name)}
-                  >
-                    Envoyer via DocuSeal
-                  </RhButton>
-                )}
-              </div>
-            ))
+              );
+            })
           )}
         </RhCard>
       ) : null}

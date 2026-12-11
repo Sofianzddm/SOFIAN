@@ -9,6 +9,8 @@ export {
   splitOvertime,
   overtimePremium,
   bookableBalance,
+  roundLeaveDays,
+  syncLeaveBalanceNumbers,
   mealVoucherCount,
   mileageAllowance,
   minutesToLabel,

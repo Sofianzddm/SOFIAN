@@ -8,6 +8,8 @@ import {
   LEAVE_LABELS,
   BALANCE_ACCOUNTS,
   assertRecupMinutes,
+  roundLeaveDays,
+  syncLeaveBalanceNumbers,
 } from "@/lib/rh/calculations";
 import {
   countWeekdays,
@@ -19,6 +21,54 @@ import {
 import { notifyRhRequestCreated, notifyRhDecision } from "@/lib/rh/notify";
 import { syncTimesheetAbsencesForDates } from "@/lib/rh/timesheet";
 import { getRhSettings } from "@/lib/rh/settings";
+
+export { syncLeaveBalanceNumbers };
+
+/** Répare tous les soldes d’un collab qui violent l’invariant. */
+export async function healEmployeeLeaveBalances(
+  employeeId: string,
+  hireDate: Date,
+  today = new Date()
+) {
+  const settings = await getRhSettings();
+  const bals = await prisma.rhLeaveBalance.findMany({
+    where: { employeeId },
+  });
+  let healed = 0;
+  for (const bal of bals) {
+    const synced = syncLeaveBalanceNumbers({
+      accrued: bal.accrued,
+      taken: bal.taken,
+      remaining: bal.remaining,
+    });
+    const drift =
+      Math.abs(synced.remaining - bal.remaining) > 0.001 ||
+      Math.abs(synced.taken - bal.taken) > 0.001 ||
+      bal.remaining > bal.accrued + 0.001;
+    if (!drift) continue;
+    const bookable =
+      bal.accountCode === "CP"
+        ? bookableBalance(
+            synced.remaining,
+            hireDate,
+            today,
+            "CP",
+            settings.cpSeniorityYears
+          )
+        : synced.remaining;
+    await prisma.rhLeaveBalance.update({
+      where: { id: bal.id },
+      data: {
+        accrued: synced.accrued,
+        taken: synced.taken,
+        remaining: synced.remaining,
+        bookable,
+      },
+    });
+    healed += 1;
+  }
+  return healed;
+}
 
 export async function ensureCpAccrual(
   employeeId: string,
@@ -69,6 +119,8 @@ export async function ensureCpAccrual(
       seniorityYears: settings.cpSeniorityYears,
     });
   }
+  // Toujours réaligner pris/reste après accrual (évite reste > acquis)
+  await healEmployeeLeaveBalances(employeeId, hireDate, today);
 }
 
 async function upsertCpPeriod(params: {
@@ -93,10 +145,19 @@ async function upsertCpPeriod(params: {
     },
   });
   if (!existing) {
-    const remaining = params.targetAccrued;
+    const synced = syncLeaveBalanceNumbers({
+      accrued: params.targetAccrued,
+      taken: 0,
+    });
     const bookable =
       params.forceBookable ??
-      bookableBalance(remaining, params.hireDate, params.today, "CP", years);
+      bookableBalance(
+        synced.remaining,
+        params.hireDate,
+        params.today,
+        "CP",
+        years
+      );
     await prisma.rhLeaveBalance.create({
       data: {
         employeeId: params.employeeId,
@@ -104,25 +165,36 @@ async function upsertCpPeriod(params: {
         label: params.label,
         periodStart: params.start,
         periodEnd: params.end,
-        accrued: params.targetAccrued,
-        taken: 0,
-        remaining,
+        accrued: synced.accrued,
+        taken: synced.taken,
+        remaining: synced.remaining,
         bookable,
       },
     });
     return;
   }
   if (existing.accrued + 0.001 >= params.targetAccrued) return;
-  const delta = Math.round((params.targetAccrued - existing.accrued) * 100) / 100;
-  const remaining = existing.remaining + delta;
+  // Nouveau crédit d’acquis → remaining = accrued − taken (jamais remaining + delta
+  // si le reste avait été forcé au-dessus des acquis).
+  const synced = syncLeaveBalanceNumbers({
+    accrued: params.targetAccrued,
+    taken: existing.taken,
+  });
   await prisma.rhLeaveBalance.update({
     where: { id: existing.id },
     data: {
-      accrued: params.targetAccrued,
-      remaining,
+      accrued: synced.accrued,
+      taken: synced.taken,
+      remaining: synced.remaining,
       bookable:
         params.forceBookable ??
-        bookableBalance(remaining, params.hireDate, params.today, "CP", years),
+        bookableBalance(
+          synced.remaining,
+          params.hireDate,
+          params.today,
+          "CP",
+          years
+        ),
     },
   });
 }
@@ -199,11 +271,11 @@ export async function computeTeamCoverage(params: {
 }
 
 /** Jours déjà posés (PENDING/APPROVED) qui chevauchent la plage. */
-async function assertNoLeaveOverlap(params: {
+export async function assertNoLeaveOverlap(params: {
   employeeId: string;
   dates: Date[];
   halfDay?: boolean;
-  half?: "AM" | "PM" | null;
+  half?: "AM" | "PM" | "FULL" | null;
 }) {
   if (params.dates.length === 0) return;
   const dayStarts = params.dates.map((d) => {
@@ -220,12 +292,16 @@ async function assertNoLeaveOverlap(params: {
         { request: { status: { in: ["PENDING", "APPROVED", "SIGNED", "PAUSED"] } } },
       ],
     },
-    select: { date: true, halfDay: true, half: true },
+    select: { date: true, halfDay: true, half: true, days: true },
   });
   for (const row of existing) {
-    const isFull = !row.halfDay || !row.half;
-    const wantHalf = !!params.halfDay;
-    const wantHalfSlot = params.half ?? "AM";
+    const isFull =
+      !row.halfDay ||
+      !row.half ||
+      row.half === "FULL" ||
+      (row.days ?? 0) >= 0.999;
+    const wantHalf = !!params.halfDay && params.half !== "FULL";
+    const wantHalfSlot = params.half === "PM" ? "PM" : "AM";
     if (isFull || !wantHalf) {
       throw new Error(
         `Tu as déjà une absence le ${row.date.toLocaleDateString("fr-FR")} — choisis une autre date.`
@@ -257,19 +333,30 @@ export async function debitLeaveBalance(params: {
   let left = params.days;
   for (const bal of bals) {
     if (left <= 0) break;
-    const take = Math.min(bal.remaining, left);
+    const available = syncLeaveBalanceNumbers({
+      accrued: bal.accrued,
+      taken: bal.taken,
+    }).remaining;
+    const take = Math.min(available, left);
     if (take <= 0) continue;
-    const taken = bal.taken + take;
-    const remaining = Math.max(0, bal.accrued - taken);
+    const synced = syncLeaveBalanceNumbers({
+      accrued: bal.accrued,
+      taken: bal.taken + take,
+    });
     await prisma.rhLeaveBalance.update({
       where: { id: bal.id },
       data: {
-        taken,
-        remaining,
+        taken: synced.taken,
+        remaining: synced.remaining,
         bookable:
           params.accountCode === "CP"
-            ? bookableBalance(remaining, params.hireDate, new Date(), "CP")
-            : remaining,
+            ? bookableBalance(
+                synced.remaining,
+                params.hireDate,
+                new Date(),
+                "CP"
+              )
+            : synced.remaining,
       },
     });
     left -= take;
@@ -314,7 +401,7 @@ async function findActiveLeaveBalance(
  * Fixe le solde restant d’un compte (période active) en valeur ABSOLUE.
  * - n’ajoute aucun crédit d’acquis (accrued inchangé sauf override explicite)
  * - ne débite pas un delta : remplace remaining/bookable par la valeur demandée
- * - taken est seulement réaligné : max(0, accrued − remaining)
+ * - invariant : 0 ≤ remaining ≤ accrued · taken = accrued − remaining
  */
 export async function adjustLeaveBalance(params: {
   employeeId: string;
@@ -355,50 +442,61 @@ export async function adjustLeaveBalance(params: {
     Number.isFinite(params.remainingDays)
   ) {
     if (params.remainingDays < 0) throw new Error("Solde restant invalide");
-    remaining = Math.round(params.remainingDays * 10000) / 10000;
+    remaining = roundLeaveDays(params.remainingDays);
   } else {
     throw new Error("Indique le solde cible (heures)");
   }
 
   // Accru : jamais auto-crédité. Override seulement si RH l’envoie explicitement.
-  const accrued =
+  const accruedInput =
     params.accrued != null && Number.isFinite(params.accrued)
-      ? Math.round(params.accrued * 10000) / 10000
+      ? roundLeaveDays(params.accrued)
       : bal.accrued;
 
-  // Pris = acquis − reste (plancher 0). Pas de delta supplémentaire.
-  const taken = Math.max(
-    0,
-    Math.round((accrued - remaining) * 10000) / 10000
-  );
+  if (remaining > accruedInput + 0.001) {
+    throw new Error(
+      `Le reste (${String(remaining).replace(".", ",")} j) ne peut pas dépasser les acquis (${String(accruedInput).replace(".", ",")} j). Augmente aussi les acquis si besoin.`
+    );
+  }
+
+  const synced = syncLeaveBalanceNumbers({
+    accrued: accruedInput,
+    taken: 0,
+    remaining,
+  });
 
   // bookable = exactement le reste posable (CP : 0 si ancienneté non atteinte)
   const bookable =
     params.accountCode === "CP"
       ? bookableBalance(
-          remaining,
+          synced.remaining,
           params.hireDate,
           today,
           "CP",
           settings.cpSeniorityYears
         )
-      : remaining;
+      : synced.remaining;
 
   const updated = await prisma.rhLeaveBalance.update({
     where: { id: bal.id },
-    data: { accrued, taken, remaining, bookable },
+    data: {
+      accrued: synced.accrued,
+      taken: synced.taken,
+      remaining: synced.remaining,
+      bookable,
+    },
   });
 
   return {
     balance: updated,
     previousRemaining: bal.remaining,
     previousBookable: bal.bookable,
-    remaining,
-    remainingHours: daysToHours(remaining),
+    remaining: synced.remaining,
+    remainingHours: daysToHours(synced.remaining),
     bookable,
     bookableHours: daysToHours(bookable),
-    taken,
-    accrued,
+    taken: synced.taken,
+    accrued: synced.accrued,
   };
 }
 
@@ -687,24 +785,30 @@ export async function decideLeaveRequest(params: {
         let left = request.days;
         for (const bal of bals) {
           if (left <= 0) break;
-          const take = Math.min(bal.remaining, left);
+          const available = syncLeaveBalanceNumbers({
+            accrued: bal.accrued,
+            taken: bal.taken,
+          }).remaining;
+          const take = Math.min(available, left);
           if (take <= 0) continue;
-          const taken = bal.taken + take;
-          const remaining = Math.max(0, bal.accrued - taken);
+          const synced = syncLeaveBalanceNumbers({
+            accrued: bal.accrued,
+            taken: bal.taken + take,
+          });
           await tx.rhLeaveBalance.update({
             where: { id: bal.id },
             data: {
-              taken,
-              remaining,
+              taken: synced.taken,
+              remaining: synced.remaining,
               bookable:
                 accountCode === "CP"
                   ? bookableBalance(
-                      remaining,
+                      synced.remaining,
                       request.employee.hireDate,
                       new Date(),
                       "CP"
                     )
-                  : remaining,
+                  : synced.remaining,
             },
           });
           left -= take;

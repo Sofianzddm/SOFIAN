@@ -1,5 +1,6 @@
 import {
   bookableBalance,
+  syncLeaveBalanceNumbers,
   coverageAfter,
   mealVoucherCount,
   mileageAllowance,
@@ -104,6 +105,18 @@ export function runRhCalculationTests(): string[] {
   assert(bookableBalance(8.33, hire, today, "CP") === 0, "CP blocked");
   assert(bookableBalance(1, hire, today, "RECUP") === 1, "RECUP ok");
   ok("bookableBalance");
+
+  const clamp = syncLeaveBalanceNumbers({
+    accrued: 10.4,
+    taken: 0,
+    remaining: 12.4014,
+  });
+  assert(clamp.remaining === 10.4 && clamp.taken === 0, "reste ≤ acquis");
+  assert(
+    syncLeaveBalanceNumbers({ accrued: 10.4, taken: 2 }).remaining === 8.4,
+    "reste = acquis − pris"
+  );
+  ok("syncLeaveBalanceNumbers");
 
   // TR
   const tr = mealVoucherCount({

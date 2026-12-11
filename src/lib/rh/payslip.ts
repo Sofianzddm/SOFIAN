@@ -75,11 +75,21 @@ async function upsertBalanceFromPayslip(params: {
     orderBy: { periodStart: "desc" },
   });
 
-  const accrued = params.acquis ?? bal?.accrued ?? 0;
-  const taken = params.pris ?? bal?.taken ?? 0;
-  const remaining =
+  const accruedRaw = params.acquis ?? bal?.accrued ?? 0;
+  const takenRaw = params.pris ?? bal?.taken ?? 0;
+  const remainingRaw =
     params.solde ??
-    Math.max(0, Math.round((accrued - taken) * 100) / 100);
+    Math.max(0, Math.round((accruedRaw - takenRaw) * 100) / 100);
+  // Invariant : reste ≤ acquis (évite les soldes bulletin incohérents)
+  const accrued = Math.max(0, Math.round(accruedRaw * 10000) / 10000);
+  const remaining = Math.min(
+    accrued,
+    Math.max(0, Math.round(remainingRaw * 10000) / 10000)
+  );
+  const taken = Math.max(
+    0,
+    Math.round((accrued - remaining) * 10000) / 10000
+  );
   const bookable =
     params.accountCode === "CP"
       ? bookableBalance(

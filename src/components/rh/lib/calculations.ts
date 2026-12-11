@@ -524,6 +524,34 @@ export function bookableBalance(
   return remaining;
 }
 
+/** Arrondi stable 4 décimales (jours Lucca / récup). */
+export function roundLeaveDays(n: number) {
+  return Math.round(Number(n || 0) * 10000) / 10000;
+}
+
+/**
+ * Invariant soldes : remaining = accrued − taken, avec 0 ≤ remaining ≤ accrued.
+ * Si `remaining` est fourni (ajustement RH), `taken` est dérivé.
+ */
+export function syncLeaveBalanceNumbers(params: {
+  accrued: number;
+  taken: number;
+  remaining?: number | null;
+}): { accrued: number; taken: number; remaining: number } {
+  const accrued = Math.max(0, roundLeaveDays(params.accrued));
+  if (params.remaining != null && Number.isFinite(params.remaining)) {
+    const remaining = Math.min(
+      accrued,
+      Math.max(0, roundLeaveDays(params.remaining))
+    );
+    const taken = Math.max(0, roundLeaveDays(accrued - remaining));
+    return { accrued, taken, remaining };
+  }
+  const taken = Math.min(accrued, Math.max(0, roundLeaveDays(params.taken)));
+  const remaining = Math.max(0, roundLeaveDays(accrued - taken));
+  return { accrued, taken, remaining };
+}
+
 export function mealVoucherCount(params: {
   workedOpenDays: number;
   leaveDays: number;
