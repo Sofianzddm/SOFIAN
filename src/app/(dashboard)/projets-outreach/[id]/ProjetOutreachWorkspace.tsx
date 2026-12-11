@@ -46,6 +46,7 @@ import {
   type CampaignStatus,
   type PrestataireCategorie,
 } from "@/lib/projets-outreach";
+import { buildProjectIntelPrompt } from "@/lib/project-intel-prompt";
 import { businessDaysAfter } from "@/lib/business-days";
 import { isJoeyPortfolioEmail } from "@/lib/marque-portfolio";
 import { MesPrestatairesPanel } from "../MesPrestatairesPanel";
@@ -148,6 +149,8 @@ type Mission = {
   relanceCancelledAt?: string | null;
   sendError: string | null;
   createdAt: string;
+  /** Snapshot SWA / CI (pipeline indiv + « Rédiger temporaire »). */
+  castingResearchSnapshot?: Record<string, unknown> | null;
 };
 
 function brandCooldownActive(m: Mission, now: Date = new Date()): boolean {
@@ -3055,6 +3058,16 @@ function RedactionTab({
   const [castingWizardBrands, setCastingWizardBrands] = useState<
     OutreachCastingBrand[]
   >([]);
+  /** Wizard Sales Writing (même UI que pipeline indiv) — temporaire. */
+  const [indivTempWizardOpen, setIndivTempWizardOpen] = useState(false);
+  const [indivTempWizardBrands, setIndivTempWizardBrands] = useState<
+    OutreachCastingBrand[]
+  >([]);
+  const [indivTempTalentId, setIndivTempTalentId] = useState<string | null>(
+    null
+  );
+  const [indivTempTalentName, setIndivTempTalentName] = useState("");
+  const [indivTempAttachPdf, setIndivTempAttachPdf] = useState(false);
   const batchAbortRef = useRef<AbortController | null>(null);
   const batchLeynaAbortRef = useRef<AbortController | null>(null);
   const batchDraftAbortRef = useRef<AbortController | null>(null);
@@ -4509,6 +4522,310 @@ function RedactionTab({
     setCastingWizardOpen(true);
   }
 
+  /**
+   * Même système que « Rédiger » pipeline indiv (Sales Writing Agent + IndivWizardWorkspace).
+   * N’enlève pas le parcours CastingComposer existant — bouton temporaire à côté.
+   */
+  async function openIndivTempWizard(m: Mission) {
+    if (waveBlocksCasting) {
+      setError(
+        campaign.wave?.status === "COLLECTING"
+          ? "Casting bloquée : Strategy n’a pas encore terminé la vague de collecte."
+          : "Casting bloquée : Strategy doit valider les condensations de la vague."
+      );
+      return;
+    }
+    if (m.sentAt || m.stage === "SENT") {
+      setError(
+        `« ${m.marqueNom || m.targetBrand} » a déjà été contactée (condensation).`
+      );
+      return;
+    }
+
+    const talentPool =
+      campaign.talents && campaign.talents.length > 0
+        ? campaign.talents
+        : [
+            {
+              id: campaign.talent.id,
+              name: campaign.talent.name,
+            },
+          ];
+    const selectedIds =
+      Array.isArray(m.selectedTalentIds) && m.selectedTalentIds.length > 0
+        ? m.selectedTalentIds
+        : [campaign.talent.id];
+    const locked =
+      talentPool.find((t) => t.id === selectedIds[0]) ||
+      talentPool.find((t) => t.id === campaign.talent.id) ||
+      talentPool[0];
+    const talentId = String(locked?.id || campaign.talent.id || "").trim();
+    const talentName = String(
+      locked?.name || campaign.talent.name || "Talent"
+    ).trim();
+    if (!talentId) {
+      setError("Aucun talent sur cette campagne.");
+      return;
+    }
+
+    setBusy(true);
+    setSuccess(
+      `Wizard Sales Writing · ${talentName} · ${m.marqueNom || m.targetBrand} · chargement contacts…`
+    );
+
+    const brand = (m.marqueNom || m.targetBrand || "").trim();
+    let contacts = effectiveMissionContacts(m);
+    if (brand.length >= 2) {
+      try {
+        const res = await fetch(
+          `/api/marques/contacts?brand=${encodeURIComponent(brand)}&includeBenelux=1&includeExcluded=1`,
+          { credentials: "include" }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && Array.isArray(data.contacts) && data.contacts.length > 0) {
+          contacts = (data.contacts as Array<{
+            id?: string;
+            firstname?: string;
+            lastname?: string;
+            email?: string;
+            role?: string;
+            linkedinUrl?: string;
+            language?: string;
+            market?: string;
+          }>)
+            .map((c) => {
+              const marketRaw = String(c.market || "").toUpperCase();
+              const market: "FR" | "BENELUX" =
+                marketRaw === "BENELUX" || marketRaw === "BOTH"
+                  ? "BENELUX"
+                  : "FR";
+              return {
+                id: String(c.id || "").trim(),
+                firstname: String(c.firstname || "").trim(),
+                lastname: String(c.lastname || "").trim(),
+                email: String(c.email || "").trim(),
+                role: String(c.role || "").trim(),
+                linkedinUrl: String(c.linkedinUrl || "").trim(),
+                language: (String(c.language || "").toLowerCase() === "en"
+                  ? "en"
+                  : "fr") as "fr" | "en",
+                market,
+              };
+            })
+            .filter((c) => c.email.includes("@"));
+        }
+      } catch {
+        /* garde snapshot mission */
+      }
+    }
+
+    // Prompt Contabo projets (adapté projet + talent + marque) — comme « Copier prompt » indiv.
+    const selectedTalents = talentPool.filter((t) =>
+      selectedIds.includes(t.id)
+    );
+    const talentLine =
+      (selectedTalents.length > 0 ? selectedTalents : [locked])
+        .filter(Boolean)
+        .map((t) => {
+          const name = String(t?.name || "").trim() || "Talent";
+          const ig =
+            t && "instagram" in t && t.instagram
+              ? String(t.instagram).replace(/^@/, "").trim()
+              : t?.id === campaign.talent.id
+                ? String(campaign.talent.instagram || "")
+                    .replace(/^@/, "")
+                    .trim()
+                : "";
+          return ig ? `${name} (@${ig})` : name;
+        })
+        .join(", ") || talentName;
+    try {
+      const prompt = buildProjectIntelPrompt({
+        projectTitle: campaign.title,
+        talentLine,
+        talentName:
+          selectedTalents.length > 1
+            ? selectedTalents.map((t) => t.name).join(", ")
+            : talentName,
+        brandName: brand || m.targetBrand || "",
+        period: campaign.timeline,
+        description: campaign.description,
+        objective: m.objective || campaign.objective,
+        deliverables: campaign.deliverables,
+        angles: campaign.angles,
+        dos: m.dos || campaign.dos,
+        donts: m.donts || campaign.donts,
+        budgetRange: campaign.budgetRange,
+        presentationFileName: campaign.presentationFileName,
+        presentationPdfUrl: campaign.presentationPdfUrl,
+        contacts: contacts.map((c) => ({
+          firstname: c.firstname,
+          lastname: c.lastname,
+          email: c.email,
+          role: c.role,
+          language: c.language,
+          market: c.market,
+        })),
+        fromEmail: missionFromEmail(m),
+        senderName: missionOwnerName(m),
+      });
+      await navigator.clipboard.writeText(prompt);
+    } catch {
+      setError("Impossible de copier le prompt projet dans le presse-papiers.");
+    }
+
+    const snap =
+      m.castingResearchSnapshot &&
+      typeof m.castingResearchSnapshot === "object"
+        ? m.castingResearchSnapshot
+        : null;
+    const snapPayload = snap
+      ? {
+          commercialIntelligence:
+            (snap.commercialIntelligence as Record<string, unknown>) || null,
+          leynaExchange:
+            (snap.leynaExchange as Record<string, unknown>) || null,
+          savedAt: snap.savedAt as string | undefined,
+          promptVersion: snap.promptVersion as string | undefined,
+          writingProvider: snap.writingProvider as string | undefined,
+          writingDecision: snap.writingDecision as string | undefined,
+          writingAngleUsed: snap.writingAngleUsed as string | undefined,
+          commercialOpportunityChosen:
+            snap.commercialOpportunityChosen as string | undefined,
+          commercialOpportunityReason:
+            snap.commercialOpportunityReason as string | undefined,
+          commercialOpportunityFacts: snap.commercialOpportunityFacts as
+            | unknown
+            | undefined,
+          writingQc: snap.writingQc as Record<string, unknown> | undefined,
+          writingMetrics: snap.writingMetrics as
+            | Record<string, unknown>
+            | undefined,
+          writingDebug: snap.writingDebug as
+            | Record<string, unknown>
+            | undefined,
+          needsManualReview: snap.needsManualReview as boolean | undefined,
+          recipientDrafts: snap.recipientDrafts as
+            | Array<Record<string, unknown>>
+            | undefined,
+          activeRecipientEmail: snap.activeRecipientEmail as
+            | string
+            | undefined,
+        }
+      : null;
+
+    const targets =
+      contacts.length > 0
+        ? contacts
+            .map((c, index) => {
+              const email = String(c.email || "").trim();
+              if (!email.includes("@")) return null;
+              const langRaw = String(c.language || "").toLowerCase();
+              const marketRaw = String(c.market || "").toUpperCase();
+              const market =
+                marketRaw === "BOTH" || marketRaw === "BENELUX"
+                  ? (marketRaw as "BOTH" | "BENELUX")
+                  : ("FR" as const);
+              return {
+                id: `${m.id}-${index}`,
+                contactMissionId: m.id,
+                marqueId: m.marqueId || null,
+                firstname: String(c.firstname || "").trim(),
+                lastname: String(c.lastname || "").trim(),
+                email,
+                language:
+                  langRaw === "en" || m.clientLanguage === "EN"
+                    ? ("en" as const)
+                    : ("fr" as const),
+                market,
+                pipeline:
+                  market === "BENELUX" || market === "BOTH"
+                    ? ("BENELUX" as const)
+                    : ("FR" as const),
+                draftSubject: m.draftEmailSubject || null,
+                draftBodyHtml: m.draftEmailBody || null,
+                fromEmail: missionFromEmail(m),
+                castingResearchSnapshot: snapPayload,
+              };
+            })
+            .filter(Boolean)
+        : [
+            {
+              id: m.id,
+              contactMissionId: m.id,
+              marqueId: m.marqueId || null,
+              firstname: "",
+              lastname: "",
+              email: "",
+              language:
+                m.clientLanguage === "EN" ? ("en" as const) : ("fr" as const),
+              draftSubject: m.draftEmailSubject || null,
+              draftBodyHtml: m.draftEmailBody || null,
+              fromEmail: missionFromEmail(m),
+              castingResearchSnapshot: snapPayload,
+            },
+          ];
+
+    setIndivTempTalentId(talentId);
+    setIndivTempTalentName(talentName);
+    setIndivTempAttachPdf(
+      Boolean(campaign.presentationPdfUrl) &&
+        campaign.includePresentationInEmails !== false
+    );
+    setIndivTempWizardBrands([
+      {
+        groupKey: m.id,
+        company: brand || "Marque",
+        emails: contacts
+          .map((c) => String(c.email || "").trim())
+          .filter((e) => e.includes("@")),
+        pipeline: "FR" as const,
+        strategyReason: m.strategyReason || null,
+        recommendedAngle: m.recommendedAngle || null,
+        objective: m.objective || campaign.objective || null,
+        dos: m.dos || campaign.dos || null,
+        donts: m.donts || campaign.donts || null,
+        creatorName: talentName,
+        targets: targets as OutreachCastingBrand["targets"],
+      },
+    ]);
+    setIndivTempWizardOpen(true);
+    setBusy(false);
+    const nContacts = contacts.filter((c) =>
+      String(c.email || "").includes("@")
+    ).length;
+    setSuccess(
+      `Prompt projet copié · wizard indiv · ${talentName} × ${brand || "marque"}${
+        nContacts > 0 ? ` · ${nContacts} contact${nContacts > 1 ? "s" : ""}` : ""
+      }${campaign.presentationPdfUrl ? " · PDF PJ dispo" : ""}`
+    );
+  }
+
+  async function syncIndivTempPdfAttach(next: boolean) {
+    setIndivTempAttachPdf(next);
+    if (!campaign.presentationPdfUrl || !canEdit) return;
+    // Aligne le flag campagne pour que casting-auto-send joigne vraiment le PDF.
+    if (Boolean(campaign.includePresentationInEmails) === next) return;
+    try {
+      const res = await fetch(`/api/projets-outreach/${campaign.id}`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ includePresentationInEmails: next }),
+      });
+      if (res.ok) {
+        setSuccess(
+          next
+            ? "PDF joint aux prochains envois."
+            : "PDF non joint aux envois."
+        );
+        void onChanged();
+      }
+    } catch {
+      /* non-bloquant */
+    }
+  }
+
   async function openComposer(m: Mission) {
     if (waveBlocksCasting) {
       setError(
@@ -5520,27 +5837,39 @@ function RedactionTab({
                   </button>
                 )}
                 {canEdit ? (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void openComposer(m)}
-                    className="po-btn po-btn-primary po-btn-cta-accent"
-                    style={{
-                      padding: "7px 12px",
-                      fontSize: 12,
-                    }}
-                    title={
-                      awaiting
-                        ? "Contacts en attente — rédaction OK, envoi plus tard"
-                        : onCooldown
-                          ? `${m.brandCooldownReason || `Cooldown jusqu’au ${brandCooldownLabel(m)}`} — rédaction OK, envoi gardé`
-                          : m.draftEmailSubject
-                            ? "Ouvrir / re-rédiger le mail"
-                            : "Rédiger le mail"
-                    }
-                  >
-                    {m.draftEmailSubject ? "Re-rédiger" : "Rédiger"}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void openComposer(m)}
+                      className="po-btn po-btn-primary po-btn-cta-accent"
+                      style={{
+                        padding: "7px 12px",
+                        fontSize: 12,
+                      }}
+                      title={
+                        awaiting
+                          ? "Contacts en attente — rédaction OK, envoi plus tard"
+                          : onCooldown
+                            ? `${m.brandCooldownReason || `Cooldown jusqu’au ${brandCooldownLabel(m)}`} — rédaction OK, envoi gardé`
+                            : m.draftEmailSubject
+                              ? "Ouvrir / re-rédiger le mail"
+                              : "Rédiger le mail"
+                      }
+                    >
+                      {m.draftEmailSubject ? "Re-rédiger" : "Rédiger"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void openIndivTempWizard(m)}
+                      className="po-btn po-btn-secondary"
+                      style={{ padding: "7px 10px", fontSize: 12 }}
+                      title="Même système que Pipeline indiv (Sales Writing) — option PJ doc projet"
+                    >
+                      Rédiger temporaire
+                    </button>
+                  </>
                 ) : (
                   <span style={{ fontSize: 11, color: "#956A15" }}>Casting</span>
                 )}
@@ -5700,6 +6029,394 @@ function RedactionTab({
             },
           ];
           await patchMission(groupKey, { clientContacts: next });
+          void onChanged();
+        }}
+      />
+
+      <OutreachCastingWizard
+        open={indivTempWizardOpen}
+        mode="indiv"
+        market="FR"
+        readBothMarkets
+        brands={indivTempWizardBrands}
+        lockedTalentId={indivTempTalentId}
+        commercialIntelAdminTest={isAdmin}
+        campaignId={campaign.id}
+        allowedTalents={(
+          campaign.talents && campaign.talents.length > 0
+            ? campaign.talents
+            : [
+                {
+                  id: campaign.talent.id,
+                  name: campaign.talent.name,
+                  photo: campaign.talent.photo,
+                  instagram: campaign.talent.instagram,
+                },
+              ]
+        ).map((t) => {
+          const parts = String(t.name || "").trim().split(/\s+/);
+          const prenom =
+            "prenom" in t && t.prenom
+              ? String(t.prenom)
+              : parts[0] || "";
+          const nom =
+            "nom" in t && t.nom
+              ? String(t.nom)
+              : parts.slice(1).join(" ") || "";
+          return {
+            id: t.id,
+            prenom,
+            nom,
+            photo: t.photo || null,
+            instagram: t.instagram || null,
+            niches: "niches" in t && Array.isArray(t.niches) ? t.niches : [],
+            igFollowers:
+              "igFollowers" in t ? Number(t.igFollowers || 0) || 0 : 0,
+            ttFollowers:
+              "ttFollowers" in t ? Number(t.ttFollowers || 0) || 0 : 0,
+          };
+        })}
+        presentationPdfUrl={campaign.presentationPdfUrl || null}
+        presentationFileName={campaign.presentationFileName || null}
+        attachPresentationPdf={indivTempAttachPdf}
+        onAttachPresentationPdfChange={(next) => {
+          void syncIndivTempPdfAttach(next);
+        }}
+        wizardTitle={
+          indivTempTalentName
+            ? `Rédiger temporaire · ${indivTempTalentName}`
+            : "Rédiger temporaire · INDIV"
+        }
+        onClose={() => {
+          setIndivTempWizardOpen(false);
+          setIndivTempWizardBrands([]);
+          setIndivTempTalentId(null);
+          setIndivTempTalentName("");
+          void onChanged();
+        }}
+        onFlash={(kind, message) => {
+          if (kind === "error") setError(message);
+          else setSuccess(message);
+        }}
+        onReviewBrand={(groupKey, draft) => {
+          const m = campaign.missions.find((x) => x.id === groupKey);
+          if (!m) {
+            setError("Mission introuvable — recharge la page.");
+            return;
+          }
+          const withDraft: Mission = {
+            ...m,
+            draftEmailSubject: draft?.subject || m.draftEmailSubject,
+            draftEmailBody: draft?.bodyHtml || m.draftEmailBody,
+          };
+          setIndivTempWizardOpen(false);
+          void openComposer(withDraft);
+        }}
+        onSaveDraft={async (brand, subject, bodyHtml, meta) => {
+          const nowIso = new Date().toISOString();
+          const m0 = campaign.missions.find((x) => x.id === brand.groupKey);
+          const prevSnap =
+            m0?.castingResearchSnapshot &&
+            typeof m0.castingResearchSnapshot === "object"
+              ? m0.castingResearchSnapshot
+              : {};
+          const nextSnap = {
+            ...prevSnap,
+            savedAt: nowIso,
+            pipeline: "indiv",
+            source: "project-temp-indiv",
+            ...(meta?.promptVersion
+              ? { promptVersion: meta.promptVersion }
+              : {}),
+            ...(meta?.senderVoice ? { senderVoice: meta.senderVoice } : {}),
+            ...(meta?.historyTier ? { historyTier: meta.historyTier } : {}),
+            ...(meta?.generatedBodyHash
+              ? { generatedBodyHash: meta.generatedBodyHash }
+              : {}),
+            ...(meta?.writingProvider
+              ? { writingProvider: meta.writingProvider }
+              : {}),
+            ...(meta?.writingDecision
+              ? { writingDecision: meta.writingDecision }
+              : {}),
+            ...(meta?.writingAngleUsed
+              ? { writingAngleUsed: meta.writingAngleUsed }
+              : {}),
+            ...(meta?.commercialOpportunityChosen !== undefined
+              ? {
+                  commercialOpportunityChosen:
+                    meta.commercialOpportunityChosen,
+                }
+              : {}),
+            ...(meta?.commercialOpportunityReason !== undefined
+              ? {
+                  commercialOpportunityReason:
+                    meta.commercialOpportunityReason,
+                }
+              : {}),
+            ...(meta?.commercialOpportunityFacts !== undefined
+              ? {
+                  commercialOpportunityFacts:
+                    meta.commercialOpportunityFacts,
+                }
+              : {}),
+            ...(meta?.writingQc ? { writingQc: meta.writingQc } : {}),
+            ...(meta?.writingMetrics
+              ? { writingMetrics: meta.writingMetrics }
+              : {}),
+            ...(meta?.writingDebug !== undefined
+              ? { writingDebug: meta.writingDebug }
+              : {}),
+            ...(meta?.recipientDrafts !== undefined
+              ? { recipientDrafts: meta.recipientDrafts }
+              : {}),
+            ...(meta?.activeRecipientEmail !== undefined
+              ? {
+                  activeRecipientEmail:
+                    meta.activeRecipientEmail || undefined,
+                }
+              : {}),
+            needsManualReview: Boolean(meta?.needsManualReview),
+            manualReviewAcknowledged: false,
+            presentationPdfAttached: indivTempAttachPdf,
+          };
+          await patchMission(brand.groupKey, {
+            stage: "DRAFTED_FOR_VALIDATION",
+            status: "EMAIL_DRAFTED",
+            draftEmailSubject: subject,
+            draftEmailBody: bodyHtml,
+            castingResearchSnapshot: nextSnap,
+          });
+          const activeEmail = String(meta?.activeRecipientEmail || "")
+            .trim()
+            .toLowerCase();
+          const drafts = Array.isArray(meta?.recipientDrafts)
+            ? meta.recipientDrafts
+            : [];
+          setIndivTempWizardBrands((prev) =>
+            prev.map((b) =>
+              b.groupKey === brand.groupKey
+                ? {
+                    ...b,
+                    targets: b.targets.map((t) => {
+                      const email = String(t.email || "")
+                        .trim()
+                        .toLowerCase();
+                      const per = drafts.find(
+                        (d) =>
+                          String(
+                            (d as { email?: string }).email || ""
+                          )
+                            .trim()
+                            .toLowerCase() === email
+                      ) as
+                        | { subject?: string; bodyHtml?: string }
+                        | undefined;
+                      if (per?.subject && per?.bodyHtml) {
+                        return {
+                          ...t,
+                          draftSubject: per.subject,
+                          draftBodyHtml: per.bodyHtml,
+                          castingResearchSnapshot: {
+                            ...(t.castingResearchSnapshot || {}),
+                            ...nextSnap,
+                          },
+                        };
+                      }
+                      if (activeEmail && email === activeEmail) {
+                        return {
+                          ...t,
+                          draftSubject: subject,
+                          draftBodyHtml: bodyHtml,
+                          castingResearchSnapshot: {
+                            ...(t.castingResearchSnapshot || {}),
+                            ...nextSnap,
+                          },
+                        };
+                      }
+                      return {
+                        ...t,
+                        castingResearchSnapshot: {
+                          ...(t.castingResearchSnapshot || {}),
+                          ...nextSnap,
+                        },
+                      };
+                    }),
+                  }
+                : b
+            )
+          );
+        }}
+        onSendBrand={async (groupKey, draft, opts) => {
+          const m = campaign.missions.find((x) => x.id === groupKey);
+          if (!m) throw new Error("Mission introuvable — recharge la page.");
+          const recipientEmail = String(opts?.recipientEmail || "")
+            .trim()
+            .toLowerCase();
+          if (!recipientEmail.includes("@")) {
+            throw new Error(
+              "Choisis un contact coché avant d’envoyer — pas d’envoi à toute la fiche."
+            );
+          }
+          const attached = effectiveMissionContacts(m);
+          const fromTargets =
+            indivTempWizardBrands
+              .find((b) => b.groupKey === groupKey)
+              ?.targets.find(
+                (t) =>
+                  String(t.email || "")
+                    .trim()
+                    .toLowerCase() === recipientEmail
+              ) || null;
+          const existing = attached.find(
+            (c) =>
+              String(c.email || "")
+                .trim()
+                .toLowerCase() === recipientEmail
+          );
+          const nextContact = {
+            firstname:
+              String(
+                existing?.firstname ||
+                  fromTargets?.firstname ||
+                  recipientEmail.split("@")[0] ||
+                  ""
+              ).trim() || recipientEmail.split("@")[0],
+            lastname: String(
+              existing?.lastname || fromTargets?.lastname || ""
+            ).trim(),
+            email: recipientEmail,
+            role: String(existing?.role || "").trim(),
+            language: existing?.language,
+            market: existing?.market,
+          };
+          const byEmail = new Map<
+            string,
+            {
+              firstname: string;
+              lastname: string;
+              email: string;
+              role?: string;
+              language?: "fr" | "en";
+              market?: "FR" | "BENELUX";
+            }
+          >();
+          for (const c of attached) {
+            const e = String(c.email || "")
+              .trim()
+              .toLowerCase();
+            if (e) {
+              byEmail.set(e, {
+                firstname: c.firstname,
+                lastname: c.lastname,
+                email: e,
+                role: c.role || "",
+                language: c.language,
+                market: c.market,
+              });
+            }
+          }
+          byEmail.set(recipientEmail, nextContact);
+          await patchMission(groupKey, {
+            clientContacts: Array.from(byEmail.values()),
+            stage: "DRAFTED_FOR_VALIDATION",
+            status: "EMAIL_DRAFTED",
+            draftEmailSubject: (draft.subject || "").trim(),
+            draftEmailBody: (draft.bodyHtml || "").trim(),
+          });
+          // PJ : sync flag campagne avant schedule-send.
+          if (
+            indivTempAttachPdf &&
+            campaign.presentationPdfUrl &&
+            campaign.includePresentationInEmails === false
+          ) {
+            await syncIndivTempPdfAttach(true);
+          }
+          const res = await fetch(
+            `/api/strategy/contact-missions/${groupKey}/schedule-send`,
+            {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                humanSendAck: true,
+                recipientEmail,
+              }),
+            }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(
+              typeof data.error === "string"
+                ? data.error
+                : "Planification d’envoi impossible."
+            );
+          }
+          setSuccess(
+            typeof data.message === "string"
+              ? data.message
+              : `Envoi planifié → ${recipientEmail}`
+          );
+          void onChanged();
+        }}
+        onAddContact={async (groupKey, contact) => {
+          const m = campaign.missions.find((x) => x.id === groupKey);
+          if (!m) throw new Error("Mission introuvable.");
+          const existing = effectiveMissionContacts(m);
+          const email = contact.email.trim().toLowerCase();
+          if (existing.some((c) => c.email.toLowerCase() === email)) return;
+          const next = [
+            ...existing.map((c) => ({
+              firstname: c.firstname,
+              lastname: c.lastname,
+              email: c.email,
+              role: c.role || "",
+              language: c.language,
+              market: c.market,
+            })),
+            {
+              firstname: contact.firstname,
+              lastname: contact.lastname,
+              email: contact.email,
+              role: contact.role || "",
+              market: contact.market,
+            },
+          ];
+          await patchMission(groupKey, { clientContacts: next });
+          setIndivTempWizardBrands((prev) =>
+            prev.map((b) =>
+              b.groupKey === groupKey
+                ? {
+                    ...b,
+                    emails: [...(b.emails || []), contact.email].filter(
+                      (e, i, arr) =>
+                        e.includes("@") &&
+                        arr.findIndex(
+                          (x) => x.toLowerCase() === e.toLowerCase()
+                        ) === i
+                    ),
+                    targets: [
+                      ...b.targets,
+                      {
+                        id: `${groupKey}-${contact.email}`,
+                        contactMissionId: groupKey,
+                        marqueId: m.marqueId || null,
+                        firstname: contact.firstname,
+                        lastname: contact.lastname,
+                        email: contact.email,
+                        language: "fr" as const,
+                        market: contact.market || ("FR" as const),
+                        pipeline:
+                          contact.market === "BENELUX"
+                            ? ("BENELUX" as const)
+                            : ("FR" as const),
+                        fromEmail: missionFromEmail(m),
+                      },
+                    ],
+                  }
+                : b
+            )
+          );
           void onChanged();
         }}
       />

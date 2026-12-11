@@ -299,6 +299,15 @@ type Props = {
    * (flag global peut rester off).
    */
   commercialIntelAdminTest?: boolean;
+  /**
+   * Mode indiv + doc projet (ex. « Rédiger temporaire » depuis projets-outreach).
+   * Si URL fournie : case PJ dans IndivWizardWorkspace ; si attach=true →
+   * presentationPdfAttached au generate-email + sync éventuelle via callback.
+   */
+  presentationPdfUrl?: string | null;
+  presentationFileName?: string | null;
+  attachPresentationPdf?: boolean;
+  onAttachPresentationPdfChange?: (next: boolean) => void;
 };
 
 type WizardContactDraft = {
@@ -447,10 +456,16 @@ export default function OutreachCastingWizard({
   allowedTalents,
   wizardTitle,
   commercialIntelAdminTest = false,
+  presentationPdfUrl = null,
+  presentationFileName = null,
+  attachPresentationPdf = false,
+  onAttachPresentationPdfChange,
 }: Props) {
   const isProjectMode = mode === "project";
   const isIndivMode =
     mode === "indiv" || (!mode && Boolean(lockedTalentId) && !isProjectMode);
+  const effectivePresentationPdfUrl =
+    presentationPdfUrl || campaignBrief?.presentationPdfUrl || null;
   const isOutreachMode =
     mode === "outreach" || (!mode && !isIndivMode && !isProjectMode);
   const viewCacheMarkets = useMemo(
@@ -673,15 +688,20 @@ export default function OutreachCastingWizard({
     localDraftsRef.current = localDrafts;
   }, [localDrafts]);
 
-  // Précharge l’extrait texte du PDF présentation (fallback rédaction navigateur).
+  // Précharge l’extrait texte du PDF présentation (projet + indiv temporaire).
   useEffect(() => {
-    if (!open || !isProjectMode) return;
+    if (!open) return;
+    const wantPdf =
+      isProjectMode ||
+      (isIndivMode && Boolean(effectivePresentationPdfUrl) && attachPresentationPdf);
+    if (!wantPdf) return;
     if (campaignBrief?.presentationExcerpt) {
       presentationExcerptRef.current = campaignBrief.presentationExcerpt;
       return;
     }
     const campaignKey = campaignId || campaignBrief?.id;
-    if (!campaignKey || !campaignBrief?.presentationPdfUrl) return;
+    const pdfUrl = effectivePresentationPdfUrl;
+    if (!campaignKey || !pdfUrl) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -705,10 +725,12 @@ export default function OutreachCastingWizard({
   }, [
     open,
     isProjectMode,
+    isIndivMode,
+    attachPresentationPdf,
     campaignId,
     campaignBrief?.id,
     campaignBrief?.presentationExcerpt,
-    campaignBrief?.presentationPdfUrl,
+    effectivePresentationPdfUrl,
   ]);
 
   /** Marché fit isolé en indiv pour ne pas collisionner avec Outreach FR. */
@@ -1915,6 +1937,20 @@ export default function OutreachCastingWizard({
     setTalentsError(null);
   }, [open, isProjectMode, allowedTalents]);
 
+  // Indiv temporaire (projet) : seed le talent campagne tout de suite.
+  useEffect(() => {
+    if (!open || !isIndivMode || isProjectMode) return;
+    if (!allowedTalents || allowedTalents.length === 0) return;
+    setTalents((prev) => {
+      const byId = new Map(prev.map((t) => [t.id, t]));
+      for (const t of allowedTalents) {
+        if (!byId.has(t.id)) byId.set(t.id, t);
+      }
+      return Array.from(byId.values());
+    });
+    setLoadingTalents(false);
+  }, [open, isIndivMode, isProjectMode, allowedTalents]);
+
   // Indiv : si le talent n’est pas dans le presskit marché, on le charge à part.
   useEffect(() => {
     if (!open || !lockedTalentId || isProjectMode) return;
@@ -2638,7 +2674,8 @@ export default function OutreachCastingWizard({
       if (talentIds.length === 0) {
         throw new Error("Aucun talent sélectionné");
       }
-      if (isIndivMode && lockedTalentId && !isProjectMode) {
+      // Indiv pipeline : fit obligatoire. Indiv depuis projet (campaignId) : talent figé, pas de fit.
+      if (isIndivMode && lockedTalentId && !isProjectMode && !campaignId) {
         const fit = fitByBrand[brand.groupKey]?.[lockedTalentId];
         if (!fit) {
           throw new Error(
@@ -2665,6 +2702,29 @@ export default function OutreachCastingWizard({
             brand.company,
             ...(brand.coveredBrands || [])
           ) as IndivCachedTalentResearchItem[] | null) || null;
+        // « Rédiger temporaire » projet : cache local po-talent-research.
+        if (!talentResearch && campaignId && typeof window !== "undefined") {
+          try {
+            const raw = sessionStorage.getItem(
+              `po-talent-research:${campaignId}`
+            );
+            if (raw) {
+              const parsed = JSON.parse(raw) as Record<
+                string,
+                OutreachCachedTalentResearchItem[]
+              >;
+              talentResearch =
+                lookupOutreachBrandCache(
+                  parsed,
+                  pitch,
+                  brand.company,
+                  ...(brand.coveredBrands || [])
+                ) || null;
+            }
+          } catch {
+            /* ignore */
+          }
+        }
       } else {
         talentResearch =
           lookupOutreachBrandCache(
@@ -2708,15 +2768,30 @@ export default function OutreachCastingWizard({
         }
       }
 
-      const brandResearch = lockedTalentId
-        ? (lookupIndivBrandCache(
+      const brandResearch = (() => {
+        if (lockedTalentId) {
+          const fromIndiv = lookupIndivBrandCache(
             loadIndivBrandResearchCache(lockedTalentId),
             pitch,
             brand.company,
             ...(brand.coveredBrands || [])
-          ) as OutreachCachedBrandResearch | null)
-        : isProjectMode && campaignId
-          ? lookupOutreachBrandCache(
+          ) as OutreachCachedBrandResearch | null;
+          if (fromIndiv) return fromIndiv;
+          if (campaignId) {
+            return (
+              lookupOutreachBrandCache(
+                loadProjectBrandResearchCache(campaignId),
+                pitch,
+                brand.company,
+                ...(brand.coveredBrands || [])
+              ) || null
+            );
+          }
+          return null;
+        }
+        if (isProjectMode && campaignId) {
+          return (
+            lookupOutreachBrandCache(
               loadProjectBrandResearchCache(campaignId),
               pitch,
               brand.company,
@@ -2728,15 +2803,18 @@ export default function OutreachCastingWizard({
               brand.company,
               ...(brand.coveredBrands || [])
             )
-          : lookupOutreachBrandCache(
-              brandCache,
-              pitch,
-              brand.company,
-              ...(brand.coveredBrands || [])
-            );
+          );
+        }
+        return lookupOutreachBrandCache(
+          brandCache,
+          pitch,
+          brand.company,
+          ...(brand.coveredBrands || [])
+        );
+      })();
       if (!brandResearch) {
         throw new Error(
-          isProjectMode
+          isProjectMode || (isIndivMode && campaignId)
             ? "Analyse marque manquante — lance « Marques » dans le projet, ou « Rédiger serveur » (analyse auto)."
             : isIndivMode
               ? "Analyse marque manquante — lance « Marques » dans la barre batch."
@@ -2757,12 +2835,21 @@ export default function OutreachCastingWizard({
         isIndivMode && isJoeySenderEarly
           ? null
           : lockedTalentId
-            ? (lookupIndivBrandCache(
+            ? ((lookupIndivBrandCache(
                 loadIndivLeynaExchangeCache(lockedTalentId),
                 pitch,
                 brand.company,
                 ...(brand.coveredBrands || [])
-              ) as IndivCachedLeynaExchange | null)
+              ) as IndivCachedLeynaExchange | null) ||
+                (campaignId
+                  ? ((lookupOutreachBrandCache(
+                      loadProjectLeynaExchangeCache(campaignId),
+                      pitch,
+                      brand.company,
+                      ...(brand.coveredBrands || [])
+                    ) as OutreachCachedLeynaExchange | null) ||
+                      null)
+                  : null))
             : isProjectMode && campaignId
               ? (lookupOutreachBrandCache(
                   loadProjectLeynaExchangeCache(campaignId),
@@ -2853,6 +2940,15 @@ export default function OutreachCastingWizard({
       const draftContext = String(
         draftContextByBrand[brand.groupKey] ?? brand.draftContext ?? ""
       ).trim();
+      const indivAttachPdf =
+        isIndivMode &&
+        attachPresentationPdf &&
+        Boolean(effectivePresentationPdfUrl);
+      const indivPdfExcerpt = indivAttachPdf
+        ? presentationExcerptRef.current ||
+          campaignBrief?.presentationExcerpt ||
+          null
+        : null;
       const projectBrief = isProjectMode
         ? undefined
         : isIndivMode
@@ -2872,12 +2968,18 @@ export default function OutreachCastingWizard({
               dos: brand.dos || null,
               donts: brand.donts || null,
               draftContext: draftContext || null,
+              ...(indivPdfExcerpt
+                ? { presentationExcerpt: indivPdfExcerpt }
+                : {}),
             }
           : draftContext
             ? { targetBrand: pitch, draftContext }
             : undefined;
 
       const projectPayload: Record<string, unknown> = {};
+      if (indivAttachPdf) {
+        projectPayload.presentationPdfAttached = true;
+      }
       if (isProjectMode && campaignBrief) {
         // Condensation : 1 PDF par projet frère — jamais le deck de la campagne
         // courante collé sur tous les talents.
@@ -3233,6 +3335,8 @@ export default function OutreachCastingWizard({
       isProjectMode,
       campaignId,
       campaignBrief,
+      attachPresentationPdf,
+      effectivePresentationPdfUrl,
     ]
   );
 
@@ -5417,6 +5521,10 @@ export default function OutreachCastingWizard({
             <IndivWizardWorkspace
               brandName={current.company}
               pitchName={currentPitch || current.company}
+              presentationPdfUrl={effectivePresentationPdfUrl}
+              presentationFileName={presentationFileName}
+              attachPresentationPdf={attachPresentationPdf}
+              onAttachPresentationPdfChange={onAttachPresentationPdfChange}
               talentName={
                 lockedTalentId
                   ? (() => {
@@ -6216,6 +6324,11 @@ export default function OutreachCastingWizard({
                           creatorName: current.creatorName || null,
                           targetBrand: currentPitch || current.company,
                         },
+                        ...(isIndivMode &&
+                        attachPresentationPdf &&
+                        effectivePresentationPdfUrl
+                          ? { presentationPdfAttached: true }
+                          : {}),
                       }),
                     });
                     const data = await res.json().catch(() => ({}));

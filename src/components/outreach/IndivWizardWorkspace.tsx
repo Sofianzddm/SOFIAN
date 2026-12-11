@@ -189,6 +189,14 @@ export function IndivWizardWorkspace(props: {
   }>;
   nowTick?: number;
   onCancelPendingSend?: () => void;
+  /**
+   * Option PJ (ex. doc projet outreach ouvert via « Rédiger temporaire »).
+   * Si `presentationPdfUrl` est fourni, affiche une case à cocher.
+   */
+  presentationPdfUrl?: string | null;
+  presentationFileName?: string | null;
+  attachPresentationPdf?: boolean;
+  onAttachPresentationPdfChange?: (next: boolean) => void;
 }) {
   const [previewOpen, setPreviewOpen] = useState(true);
   const [crmOpen, setCrmOpen] = useState(false);
@@ -576,6 +584,37 @@ export function IndivWizardWorkspace(props: {
             );
           })}
         </div>
+      ) : null}
+
+      {props.presentationPdfUrl ? (
+        <label
+          className="flex cursor-pointer items-start gap-2.5 rounded-2xl border px-3 py-2.5"
+          style={{ borderColor: LINE, background: CREAM }}
+          title="Le PDF partira en pièce jointe à l’envoi si la case est cochée"
+        >
+          <input
+            type="checkbox"
+            className="mt-0.5 h-3.5 w-3.5 rounded border-gray-300"
+            checked={Boolean(props.attachPresentationPdf)}
+            onChange={(e) =>
+              props.onAttachPresentationPdfChange?.(e.target.checked)
+            }
+          />
+          <span className="min-w-0 flex-1">
+            <span
+              className="block text-[12px] font-semibold"
+              style={{ color: LICORICE }}
+            >
+              Joindre le doc projet en PJ
+            </span>
+            <span className="mt-0.5 block truncate text-[11px] opacity-60">
+              {props.presentationFileName || "presentation.pdf"}
+              {props.attachPresentationPdf
+                ? " · mentionnée dans le mail + jointe à l’envoi"
+                : " · non jointe"}
+            </span>
+          </span>
+        </label>
       ) : null}
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_300px]">

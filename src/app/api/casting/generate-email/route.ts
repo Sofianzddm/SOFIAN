@@ -2699,6 +2699,15 @@ Réponds UNIQUEMENT avec un JSON valide et rien d’autre :
           : formatIndivCommercialHistoryForPrompt(commercialHistory, language)
         : formatIndivCommercialHistoryForPrompt(commercialHistory, language);
 
+      const draftContextWithPdf = (() => {
+        const base = String(projectBrief?.draftContext || "").trim();
+        if (!presentationPdfAttached) return base || null;
+        const pjNote =
+          language === "en"
+            ? "REAL PDF ATTACHMENT: the project presentation PDF will be attached to this email. Mention it in 1 natural sentence right before the CTA."
+            : "PJ RÉELLE : la présentation PDF du projet sera jointe à ce mail. Mentionne-la en 1 phrase naturelle juste avant le CTA.";
+        return base ? `${base}\n${pjNote}` : pjNote;
+      })();
       const selectedContextBrief = buildIndivSelectedContextBrief({
         brandName,
         talentName,
@@ -2706,7 +2715,7 @@ Réponds UNIQUEMENT avec un JSON valide et rien d’autre :
         recommendedAngle:
           commercialHistory?.synthesis.preferredAngle ||
           projectBrief?.recommendedAngle,
-        draftContext: projectBrief?.draftContext,
+        draftContext: draftContextWithPdf,
         talentResearch: tr0
           ? {
               name: tr0.name,
