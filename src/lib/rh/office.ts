@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import { remoteEntitlement } from "@/lib/rh/calculations";
 import { isFrenchHoliday } from "@/lib/rh/holidays";
 import { notifyRhRequestCreated } from "@/lib/rh/notify";
+import { absenceDaysForRemoteWeek } from "@/lib/rh/remote";
 import { getRhSettings } from "@/lib/rh/settings";
 import {
   createRhRequest,
@@ -143,13 +144,11 @@ export async function getOfficeWeek(params: {
       travelMeals[keyDate] = d.travelMeal;
       portions[keyDate] = d.portion;
     }
-    const absences = await prisma.rhLeaveDay.count({
-      where: {
-        employeeId: params.employeeId,
-        date: { gte: info.weekStart, lte: info.weekEnd },
-        request: { status: { in: ["PENDING", "APPROVED", "SIGNED"] } },
-      },
-    });
+    const absences = await absenceDaysForRemoteWeek(
+      params.employeeId,
+      info.weekStart,
+      info.weekEnd
+    );
     const remoteDays = Object.values(byDate).filter((p) => p === "REMOTE").length;
     const debt = await compensationDebt(
       params.employeeId,
@@ -251,13 +250,11 @@ export async function setWorkDay(params: {
       half: "FULL",
     },
   });
-  const absences = await prisma.rhLeaveDay.count({
-    where: {
-      employeeId: params.employeeId,
-      date: { gte: info.weekStart, lte: info.weekEnd },
-      request: { status: { in: ["PENDING", "APPROVED", "SIGNED"] } },
-    },
-  });
+  const absences = await absenceDaysForRemoteWeek(
+    params.employeeId,
+    info.weekStart,
+    info.weekEnd
+  );
   const debt = await compensationDebt(
     params.employeeId,
     info.isoYear,
@@ -378,13 +375,11 @@ export async function proposeRemotePlan(params: {
     ),
   ].sort();
 
-  const absences = await prisma.rhLeaveDay.count({
-    where: {
-      employeeId: params.employeeId,
-      date: { gte: info.weekStart, lte: info.weekEnd },
-      request: { status: { in: ["PENDING", "APPROVED", "SIGNED"] } },
-    },
-  });
+  const absences = await absenceDaysForRemoteWeek(
+    params.employeeId,
+    info.weekStart,
+    info.weekEnd
+  );
   const debt = await compensationDebt(
     params.employeeId,
     info.isoYear,

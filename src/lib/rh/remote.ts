@@ -1,8 +1,28 @@
 import prisma from "@/lib/prisma";
-import { remoteEntitlement } from "@/lib/rh/calculations";
+import { remoteEntitlement, roundLeaveDays } from "@/lib/rh/calculations";
 import { getRhSettings } from "@/lib/rh/settings";
 import { createRhRequest, isoWeekInfo, writeRhAudit } from "@/lib/rh/workflow";
 import { notifyRhRequestCreated } from "@/lib/rh/notify";
+
+/**
+ * Absences art. 1.6 : somme des `days` (récup 1 h ≈ 0,14 j), pas le nombre de lignes.
+ * Un count() faisait tomber le droit TT pour une micro-récup.
+ */
+export async function absenceDaysForRemoteWeek(
+  employeeId: string,
+  weekStart: Date,
+  weekEnd: Date
+): Promise<number> {
+  const agg = await prisma.rhLeaveDay.aggregate({
+    where: {
+      employeeId,
+      date: { gte: weekStart, lte: weekEnd },
+      request: { status: { in: ["PENDING", "APPROVED", "SIGNED"] } },
+    },
+    _sum: { days: true },
+  });
+  return roundLeaveDays(agg._sum.days ?? 0);
+}
 
 export async function getRemoteWeeksForEmployee(
   employeeId: string,
@@ -20,13 +40,11 @@ export async function getRemoteWeeksForEmployee(
     const start = new Date(fromWeekStart);
     start.setDate(start.getDate() + i * 7);
     const info = isoWeekInfo(start);
-    const absences = await prisma.rhLeaveDay.count({
-      where: {
-        employeeId,
-        date: { gte: info.weekStart, lte: info.weekEnd },
-        request: { status: { in: ["PENDING", "APPROVED", "SIGNED"] } },
-      },
-    });
+    const absences = await absenceDaysForRemoteWeek(
+      employeeId,
+      info.weekStart,
+      info.weekEnd
+    );
     const decl = await prisma.rhRemoteDeclaration.findUnique({
       where: {
         employeeId_isoYear_isoWeek: {
@@ -74,13 +92,11 @@ export async function upsertRemoteDeclaration(params: {
   note?: string;
 }) {
   const settings = await getRhSettings();
-  const absences = await prisma.rhLeaveDay.count({
-    where: {
-      employeeId: params.employeeId,
-      date: { gte: params.weekStart, lte: params.weekEnd },
-      request: { status: { in: ["PENDING", "APPROVED", "SIGNED"] } },
-    },
-  });
+  const absences = await absenceDaysForRemoteWeek(
+    params.employeeId,
+    params.weekStart,
+    params.weekEnd
+  );
   const entitlement = remoteEntitlement(params.agreementDays, absences, {
     forOneDay: settings.remoteAbsencesForOneDay,
     forZero: settings.remoteAbsencesForZero,

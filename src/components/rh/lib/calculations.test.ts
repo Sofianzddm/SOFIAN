@@ -66,6 +66,12 @@ export function runRhCalculationTests(): string[] {
   assert(remoteEntitlement(3, 1, { forOneDay: 2, forZero: 4 }) === 3, "remote custom thresholds");
   assert(remoteEntitlement(3, 2, { forOneDay: 2, forZero: 4 }) === 1, "remote custom 1j");
   assert(remoteEntitlement(3, 4, { forOneDay: 2, forZero: 4 }) === 0, "remote custom 0");
+  // Fractions (récup 1 h ≈ 0,14 j) : ne doivent pas tomber le droit TT
+  assert(remoteEntitlement(2, 0.1429) === 2, "remote récup 1h");
+  assert(remoteEntitlement(2, 0.5) === 2, "remote demi-journée");
+  assert(remoteEntitlement(2, 0.9999) === 2, "remote quasi 1j");
+  assert(remoteEntitlement(2, 1) === 1, "remote 1j exact");
+  assert(remoteEntitlement(2, 1.1429) === 1, "remote 1j + récup");
   ok("remoteEntitlement art.1.6");
 
   // HS 25 % / 50 %

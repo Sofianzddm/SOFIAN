@@ -722,7 +722,11 @@ export function RemoteScreen() {
                         {w.pendingRequestRef
                           ? ` · ${w.pendingRequestRef}`
                           : ""}{" "}
-                        · {w.absenceDays} abs.
+                        ·{" "}
+                        {Number(w.absenceDays).toLocaleString("fr-FR", {
+                          maximumFractionDigits: 2,
+                        })}{" "}
+                        abs.
                       </span>
                     }
                   />
