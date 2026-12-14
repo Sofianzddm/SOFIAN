@@ -105,15 +105,17 @@ export function isCartoPromptEcho(answer: string): boolean {
   const a = String(answer || "");
   if (a.length < 2000) return false;
   // Un vrai livrable commence rarement par le system prompt collé
-  const startsAsPrompt = /^Tu es un \*\*Head of Research Influence/i.test(
-    a.trim()
-  );
+  const startsAsPrompt =
+    /^Tu es un \*\*Head of Research Influence/i.test(a.trim()) ||
+    /^CANNES_CARTO\b/i.test(a.trim()) ||
+    /^Tu es un \*\*Head of Research Festival/i.test(a.trim());
   if (!startsAsPrompt) return false;
   const hits = [
     /RÈGLE ABSOLUE\s*[—-]\s*3 CIRCUITS OBLIGATOIRES/i,
     /À la TOUTE FIN de ta réponse/i,
     /Ce code est UNIQUE à cette recherche/i,
     /si tu oublies ce code, la cartographie est considérée INCOMPLÈTE/i,
+    /MARQUE À ANALYSER\s*\(CANNES\)/i,
   ].filter((re) => re.test(a)).length;
   // Prompt entier renvoyé tel quel (pas un scrap qui ré-affiche le user bubble)
   return hits >= 3;
@@ -121,11 +123,56 @@ export function isCartoPromptEcho(answer: string): boolean {
 
 /** Extrait la marque déclarée dans le prompt/réponse (« MARQUE À ANALYSER : X »). */
 export function extractDeclaredMarque(answer: string): string | null {
+  // Accepte aussi « MARQUE À ANALYSER (CANNES) : X »
   const m =
-    answer.match(/MARQUE\s*[ÀA]\s*ANALYSER\s*[:：]\s*([^\n*]+)/i) ||
-    answer.match(/\*\*\s*MARQUE\s*[ÀA]\s*ANALYSER\s*[:：]\s*([^*]+)\*\*/i);
+    answer.match(
+      /MARQUE\s*[ÀA]\s*ANALYSER(?:\s*\([^)]*\))?\s*[:：]\s*([^\n*]+)/i
+    ) ||
+    answer.match(
+      /\*\*\s*MARQUE\s*[ÀA]\s*ANALYSER(?:\s*\([^)]*\))?\s*[:：]\s*([^*]+)\*\*/i
+    );
   const raw = String(m?.[1] || "").replace(/\*+/g, "").trim();
   return raw || null;
+}
+
+/**
+ * Préfixes / suffixes corporate acceptés dans un titre élargi
+ * (« Nestlé Nespresso », « Nespresso Nestlé ») sans être une autre marque.
+ */
+const PARENT_OR_GEO_TOKENS = new Set([
+  "nestle",
+  "waters",
+  "group",
+  "groupe",
+  "holding",
+  "holdings",
+  "international",
+  "intl",
+  "france",
+  "paris",
+  "company",
+  "companies",
+  "maison", // « Maison Perrier » titré « Perrier »
+]);
+
+/**
+ * Sous-chaîne OK seulement si le reste est vide ou purement corporate.
+ * Bloque Maison Perrier ⊂ Maison Perrier-Jouët (reste « jouet »).
+ */
+function compactContainsAsSameBrand(shorter: string, longer: string): boolean {
+  if (shorter.length < 5 || !longer.includes(shorter)) return false;
+  const rest = longer.replace(shorter, " ").replace(/\s+/g, " ").trim();
+  if (!rest) return true;
+  const restTokens = rest
+    .split(/\s+/)
+    .flatMap((chunk) =>
+      // découpe camel / collé : nestlejouet → tentative token brute
+      chunk.match(/[a-z]{3,}/g) || [chunk]
+    )
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 4);
+  if (!restTokens.length) return true;
+  return restTokens.every((t) => PARENT_OR_GEO_TOKENS.has(t));
 }
 
 function brandsLooseMatch(a: string, b: string): boolean {
@@ -133,12 +180,26 @@ function brandsLooseMatch(a: string, b: string): boolean {
   const cb = compact(b);
   if (!ca || !cb) return false;
   if (ca === cb) return true;
-  if (ca.length >= 5 && cb.includes(ca)) return true;
-  if (cb.length >= 5 && ca.includes(cb)) return true;
+
+  // Sous-chaîne : autorise Nestlé+marque, refuse homonymes (Perrier-Jouët)
+  if (ca.length >= cb.length) {
+    if (compactContainsAsSameBrand(cb, ca)) return true;
+  } else if (compactContainsAsSameBrand(ca, cb)) {
+    return true;
+  }
+
   const ta = companyTokens(a);
-  const tb = new Set(companyTokens(b));
-  if (ta.length && ta.every((t) => tb.has(t))) return true;
-  return false;
+  const tb = companyTokens(b);
+  if (!ta.length || !tb.length) return false;
+  const tbSet = new Set(tb);
+  if (!ta.every((t) => tbSet.has(t))) return false;
+  // Tous les tokens de A sont dans B — B ne doit pas ajouter une autre marque
+  // (ex. titre « Maison Perrier-Jouët » vs demandé « Maison Perrier »)
+  const taSet = new Set(ta);
+  const extra = tb.filter(
+    (t) => !taSet.has(t) && !PARENT_OR_GEO_TOKENS.has(t)
+  );
+  return extra.length === 0;
 }
 
 /**

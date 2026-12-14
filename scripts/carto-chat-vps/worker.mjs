@@ -226,7 +226,10 @@ function extractCompanyHint(prompt) {
     if (m2) return `BRAND_SIM · ${m2[1].trim()}`.slice(0, 80);
     return "BRAND_SIM";
   }
-  const m = raw.match(/MARQUE À ANALYSER\s*:\s*(.+?)(?:\n|$)/i);
+  // Accepte « MARQUE À ANALYSER : X » et « MARQUE À ANALYSER (CANNES) : X »
+  const m = raw.match(
+    /MARQUE À ANALYSER(?:\s*\([^)]*\))?\s*:\s*(.+?)(?:\n|$)/i
+  );
   return m ? m[1].trim().slice(0, 80) : "";
 }
 
