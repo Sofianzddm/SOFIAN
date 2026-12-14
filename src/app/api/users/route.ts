@@ -22,6 +22,11 @@ export async function GET(request: NextRequest) {
       if (role !== "TM") {
         return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
       }
+    } else if (session.user.role === "BUSINESS_DEVELOPER") {
+      // BD : uniquement les CM (assignation Account Manager sur une collab)
+      if (role !== "CM") {
+        return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
+      }
     } else if (!["ADMIN", "HEAD_OF", "HEAD_OF_INFLUENCE", "HEAD_OF_SALES"].includes(session.user.role)) {
       // Seuls ADMIN et HEAD_OF peuvent voir la liste complète
       return NextResponse.json({ error: "Permissions insuffisantes" }, { status: 403 });
