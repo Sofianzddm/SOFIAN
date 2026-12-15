@@ -29,6 +29,7 @@ const SELECT_STATS = {
   igAge35_44: true,
   igAge45Plus: true,
   igLocFrance: true,
+  igLocBelgium: true,
   igLocAutre: true,
   ttFollowers: true,
   ttFollowersEvol: true,
@@ -42,6 +43,7 @@ const SELECT_STATS = {
   ttAge35_44: true,
   ttAge45Plus: true,
   ttLocFrance: true,
+  ttLocBelgium: true,
   ttLocAutre: true,
   ytAbonnes: true,
   ytAbonnesEvol: true,
@@ -159,6 +161,7 @@ export async function GET(
           age35_44: toNum(s.igAge35_44),
           age45Plus: toNum(s.igAge45Plus),
           locFrance: toNum(s.igLocFrance),
+          locBelgium: toNum(s.igLocBelgium),
           locAutre: s.igLocAutre,
         }
       : null,
@@ -176,6 +179,7 @@ export async function GET(
           age35_44: toNum(s.ttAge35_44),
           age45Plus: toNum(s.ttAge45Plus),
           locFrance: toNum(s.ttLocFrance),
+          locBelgium: toNum(s.ttLocBelgium),
           locAutre: s.ttLocAutre,
         }
       : null,

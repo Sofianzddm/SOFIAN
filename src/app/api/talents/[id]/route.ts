@@ -232,6 +232,7 @@ export async function PUT(
     if (data.igAge35_44 !== undefined) rawStatsData.igAge35_44 = data.igAge35_44;
     if (data.igAge45Plus !== undefined) rawStatsData.igAge45Plus = data.igAge45Plus;
     if (data.igLocFrance !== undefined) rawStatsData.igLocFrance = data.igLocFrance;
+    if (data.igLocBelgium !== undefined) rawStatsData.igLocBelgium = data.igLocBelgium;
     if (data.igLocAutre !== undefined) rawStatsData.igLocAutre = data.igLocAutre;
     
     // TikTok
@@ -247,6 +248,7 @@ export async function PUT(
     if (data.ttAge35_44 !== undefined) rawStatsData.ttAge35_44 = data.ttAge35_44;
     if (data.ttAge45Plus !== undefined) rawStatsData.ttAge45Plus = data.ttAge45Plus;
     if (data.ttLocFrance !== undefined) rawStatsData.ttLocFrance = data.ttLocFrance;
+    if (data.ttLocBelgium !== undefined) rawStatsData.ttLocBelgium = data.ttLocBelgium;
     if (data.ttLocAutre !== undefined) rawStatsData.ttLocAutre = data.ttLocAutre;
     
     // YouTube
@@ -298,11 +300,11 @@ export async function PUT(
       'igFollowersEvol', 'igEngagement', 'igEngagementEvol',
       'igGenreFemme', 'igGenreHomme',
       'igAge13_17', 'igAge18_24', 'igAge25_34', 'igAge35_44', 'igAge45Plus',
-      'igLocFrance',
+      'igLocFrance', 'igLocBelgium',
       'ttFollowersEvol', 'ttEngagement', 'ttEngagementEvol',
       'ttGenreFemme', 'ttGenreHomme',
       'ttAge13_17', 'ttAge18_24', 'ttAge25_34', 'ttAge35_44', 'ttAge45Plus',
-      'ttLocFrance',
+      'ttLocFrance', 'ttLocBelgium',
       'ytAbonnesEvol'
     ];
     decimalFields.forEach(field => {

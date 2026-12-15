@@ -18,6 +18,7 @@ import {
   Globe,
 } from "lucide-react";
 import { isTmAssigneOuRelai } from "@/lib/contratMarqueAccess";
+import { isBelgianPays } from "@/lib/pays";
 
 const numToString = (value: unknown) =>
   value === null || value === undefined ? "" : String(value);
@@ -35,6 +36,7 @@ interface TalentStats {
   igAge35_44: number | null;
   igAge45Plus: number | null;
   igLocFrance: number | null;
+  igLocBelgium: number | null;
   ttFollowers: number | null;
   ttFollowersEvol: number | null;
   ttEngagement: number | null;
@@ -47,6 +49,7 @@ interface TalentStats {
   ttAge35_44: number | null;
   ttAge45Plus: number | null;
   ttLocFrance: number | null;
+  ttLocBelgium: number | null;
   ytAbonnes: number | null;
   ytAbonnesEvol: number | null;
   lastUpdate: string | null;
@@ -57,6 +60,7 @@ interface TalentDetail {
   prenom: string;
   nom: string;
   photo: string | null;
+  pays: string | null;
   managerId: string;
   delegations?: { tmRelaiId?: string | null; actif?: boolean }[] | null;
   instagram: string | null;
@@ -78,6 +82,7 @@ const EMPTY_FORM = {
   igAge35_44: "",
   igAge45Plus: "",
   igLocFrance: "",
+  igLocBelgium: "",
   ttFollowers: "",
   ttFollowersEvol: "",
   ttEngagement: "",
@@ -90,6 +95,7 @@ const EMPTY_FORM = {
   ttAge35_44: "",
   ttAge45Plus: "",
   ttLocFrance: "",
+  ttLocBelgium: "",
   ytAbonnes: "",
   ytAbonnesEvol: "",
 };
@@ -142,6 +148,7 @@ export default function TalentStatsEditPage() {
           igAge35_44: numToString(stats.igAge35_44),
           igAge45Plus: numToString(stats.igAge45Plus),
           igLocFrance: numToString(stats.igLocFrance),
+          igLocBelgium: numToString(stats.igLocBelgium),
           ttFollowers: numToString(stats.ttFollowers),
           ttFollowersEvol: numToString(stats.ttFollowersEvol),
           ttEngagement: numToString(stats.ttEngagement),
@@ -154,6 +161,7 @@ export default function TalentStatsEditPage() {
           ttAge35_44: numToString(stats.ttAge35_44),
           ttAge45Plus: numToString(stats.ttAge45Plus),
           ttLocFrance: numToString(stats.ttLocFrance),
+          ttLocBelgium: numToString(stats.ttLocBelgium),
           ytAbonnes: numToString(stats.ytAbonnes),
           ytAbonnesEvol: numToString(stats.ytAbonnesEvol),
         });
@@ -239,6 +247,7 @@ export default function TalentStatsEditPage() {
         year: "numeric",
       })
     : null;
+  const talentIsBelgian = isBelgianPays(talent.pays);
 
   return (
     <div className="min-h-screen bg-gray-50/50">
@@ -373,7 +382,11 @@ export default function TalentStatsEditPage() {
             </div>
 
             {/* Démographie */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+            <div
+              className={`grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6 ${
+                talentIsBelgian ? "lg:grid-cols-4" : "lg:grid-cols-3"
+              }`}
+            >
               <PercentInput
                 icon={<Users className="w-4 h-4 text-pink-500" />}
                 label="Femmes"
@@ -398,6 +411,16 @@ export default function TalentStatsEditPage() {
                 onChange={handleChange}
                 placeholder="84"
               />
+              {talentIsBelgian && (
+                <PercentInput
+                  icon={<Globe className="w-4 h-4 text-amber-500" />}
+                  label="Audience BE"
+                  name="igLocBelgium"
+                  value={formData.igLocBelgium}
+                  onChange={handleChange}
+                  placeholder="55"
+                />
+              )}
             </div>
 
             <AgeGrid
@@ -467,7 +490,11 @@ export default function TalentStatsEditPage() {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+            <div
+              className={`grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6 ${
+                talentIsBelgian ? "lg:grid-cols-4" : "lg:grid-cols-3"
+              }`}
+            >
               <PercentInput
                 icon={<Users className="w-4 h-4 text-pink-500" />}
                 label="Femmes"
@@ -492,6 +519,16 @@ export default function TalentStatsEditPage() {
                 onChange={handleChange}
                 placeholder="82"
               />
+              {talentIsBelgian && (
+                <PercentInput
+                  icon={<Globe className="w-4 h-4 text-amber-500" />}
+                  label="Audience BE"
+                  name="ttLocBelgium"
+                  value={formData.ttLocBelgium}
+                  onChange={handleChange}
+                  placeholder="50"
+                />
+              )}
             </div>
 
             <AgeGrid

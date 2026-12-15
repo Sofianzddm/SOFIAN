@@ -41,6 +41,7 @@ import {
   Scale,
 } from "lucide-react";
 import { formatPercent } from "@/lib/format";
+import { isBelgianPays } from "@/lib/pays";
 import { getInstagramProfileUrl, normalizeInstagramHandle } from "@/lib/social-links";
 import KitPhotosManager from "@/components/talent/KitPhotosManager";
 import ContratsTalentBloc from "@/components/talent/ContratsTalentBloc";
@@ -103,6 +104,7 @@ interface TalentDetail {
     igAge35_44: number | null;
     igAge45Plus: number | null;
     igLocFrance: number | null;
+    igLocBelgium: number | null;
     ttFollowers: number | null;
     ttFollowersEvol: number | null;
     ttEngagement: number | null;
@@ -115,6 +117,7 @@ interface TalentDetail {
     ttAge35_44: number | null;
     ttAge45Plus: number | null;
     ttLocFrance: number | null;
+    ttLocBelgium: number | null;
     ytAbonnes: number | null;
     ytAbonnesEvol: number | null;
     // Stories / clicks stats
@@ -760,6 +763,7 @@ export default function TalentDetailPage() {
   const hasInstagram = talent.instagram && stats?.igFollowers;
   const hasTiktok = talent.tiktok && stats?.ttFollowers;
   const totalFollowers = (stats?.igFollowers || 0) + (stats?.ttFollowers || 0);
+  const talentIsBelgian = isBelgianPays(talent.pays);
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-gray-50 via-white to-gray-50">
@@ -1319,12 +1323,29 @@ export default function TalentDetailPage() {
                       gradient="from-purple-500 to-indigo-500"
                       icon={<Heart className="w-6 h-6" />}
                     />
-                    <StatCard 
-                      label="Audience FR" 
-                      value={stats?.igLocFrance != null ? `${formatPercent(stats.igLocFrance, 1)}%` : "—"} 
-                      gradient="from-blue-500 to-cyan-500"
-                      icon={<Globe className="w-6 h-6" />}
-                    />
+                    {talentIsBelgian ? (
+                      <StatCard
+                        label="Audience BE"
+                        value={
+                          stats?.igLocBelgium != null
+                            ? `${formatPercent(stats.igLocBelgium, 1)}%`
+                            : "—"
+                        }
+                        gradient="from-amber-500 to-yellow-500"
+                        icon={<Globe className="w-6 h-6" />}
+                      />
+                    ) : (
+                      <StatCard
+                        label="Audience FR"
+                        value={
+                          stats?.igLocFrance != null
+                            ? `${formatPercent(stats.igLocFrance, 1)}%`
+                            : "—"
+                        }
+                        gradient="from-blue-500 to-cyan-500"
+                        icon={<Globe className="w-6 h-6" />}
+                      />
+                    )}
                     <StatCard 
                       label="Collaborations" 
                       value={(talent._count?.collaborations || 0).toString()} 
@@ -1409,12 +1430,29 @@ export default function TalentDetailPage() {
                       gradient="from-cyan-500 to-blue-500"
                       icon={<Heart className="w-6 h-6" />}
                     />
-                    <StatCard 
-                      label="Audience FR" 
-                      value={stats?.ttLocFrance != null ? `${formatPercent(stats.ttLocFrance, 1)}%` : "—"} 
-                      gradient="from-teal-500 to-emerald-500"
-                      icon={<Globe className="w-6 h-6" />}
-                    />
+                    {talentIsBelgian ? (
+                      <StatCard
+                        label="Audience BE"
+                        value={
+                          stats?.ttLocBelgium != null
+                            ? `${formatPercent(stats.ttLocBelgium, 1)}%`
+                            : "—"
+                        }
+                        gradient="from-amber-500 to-yellow-500"
+                        icon={<Globe className="w-6 h-6" />}
+                      />
+                    ) : (
+                      <StatCard
+                        label="Audience FR"
+                        value={
+                          stats?.ttLocFrance != null
+                            ? `${formatPercent(stats.ttLocFrance, 1)}%`
+                            : "—"
+                        }
+                        gradient="from-teal-500 to-emerald-500"
+                        icon={<Globe className="w-6 h-6" />}
+                      />
+                    )}
                     <StatCard 
                       label="Collaborations" 
                       value={(talent._count?.collaborations || 0).toString()} 

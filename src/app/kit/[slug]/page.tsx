@@ -75,6 +75,7 @@ const translations = {
     mainAgeRange: "TRANCHE D'ÂGE PRINCIPALE",
     mainLocations: "LIEUX PRINCIPAUX",
     france: "FRANCE",
+    belgium: "BELGIQUE",
     others: "Autres",
     // Closing
     address: "Adresse",
@@ -126,6 +127,7 @@ const translations = {
     mainAgeRange: "MAIN AGE RANGE",
     mainLocations: "MAIN LOCATIONS",
     france: "FRANCE",
+    belgium: "BELGIUM",
     others: "Others",
     address: "Address",
     socials: "Socials",
@@ -159,6 +161,7 @@ interface PlatformStats {
   age35_44: number | null;
   age45Plus: number | null;
   locFrance: number | null;
+  locBelgium: number | null;
   locAutre: string | null;
 }
 
@@ -1086,12 +1089,17 @@ function AnalyticsPage({
             )}
 
             {/* LIEUX */}
-            {stats.locFrance !== null && (
+            {(stats.locBelgium !== null || stats.locFrance !== null) && (
               <div className="mt-[24px]">
                 <p className="text-[#220101] text-[12px] font-spectral-light font-bold tracking-wide mb-[6px]">
                   {t.mainLocations}
                 </p>
-                <StatBarRow label={t.france} value={stats.locFrance} />
+                {stats.locBelgium !== null && (
+                  <StatBarRow label={t.belgium} value={stats.locBelgium} />
+                )}
+                {stats.locFrance !== null && (
+                  <StatBarRow label={t.france} value={stats.locFrance} />
+                )}
                 {stats.locAutre && (
                   <p className="text-[9px] text-[#220101]/60 font-switzer mt-[6px]">
                     {t.others} : {stats.locAutre}

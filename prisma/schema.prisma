@@ -725,6 +725,7 @@ model TalentStats {
   igAge35_44       Decimal?
   igAge45Plus      Decimal?
   igLocFrance      Decimal?
+  igLocBelgium     Decimal?
   igLocAutre       String?
 
   ttFollowers      Int?
@@ -739,6 +740,7 @@ model TalentStats {
   ttAge35_44       Decimal?
   ttAge45Plus      Decimal?
   ttLocFrance      Decimal?
+  ttLocBelgium     Decimal?
   ttLocAutre       String?
 
   ytAbonnes     Int?

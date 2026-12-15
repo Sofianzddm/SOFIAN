@@ -26,7 +26,7 @@ import {
   Landmark,
   AlertCircle,
 } from "lucide-react";
-import { LISTE_PAYS } from "@/lib/pays";
+import { LISTE_PAYS, isBelgianPays } from "@/lib/pays";
 import {
   TYPE_PEAU_OPTIONS,
   TYPE_CHEVEUX_OPTIONS,
@@ -201,6 +201,7 @@ export default function NewTalentPage() {
     igAge35_44: "",
     igAge45Plus: "",
     igLocFrance: "",
+    igLocBelgium: "",
     ttFollowers: "",
     ttFollowersEvol: "",
     ttEngagement: "",
@@ -213,6 +214,7 @@ export default function NewTalentPage() {
     ttAge35_44: "",
     ttAge45Plus: "",
     ttLocFrance: "",
+    ttLocBelgium: "",
     ytAbonnes: "",
     ytAbonnesEvol: "",
 
@@ -363,6 +365,7 @@ export default function NewTalentPage() {
             igAge35_44: numToString(stats.igAge35_44),
             igAge45Plus: numToString(stats.igAge45Plus),
             igLocFrance: numToString(stats.igLocFrance),
+            igLocBelgium: numToString(stats.igLocBelgium),
             ttFollowers: numToString(stats.ttFollowers),
             ttFollowersEvol: numToString(stats.ttFollowersEvol),
             ttEngagement: numToString(stats.ttEngagement),
@@ -375,6 +378,7 @@ export default function NewTalentPage() {
             ttAge35_44: numToString(stats.ttAge35_44),
             ttAge45Plus: numToString(stats.ttAge45Plus),
             ttLocFrance: numToString(stats.ttLocFrance),
+            ttLocBelgium: numToString(stats.ttLocBelgium),
             ytAbonnes: numToString(stats.ytAbonnes),
             ytAbonnesEvol: numToString(stats.ytAbonnesEvol),
             tarifStory: numToString(tarifs.tarifStory),
@@ -1620,7 +1624,13 @@ export default function NewTalentPage() {
                     </div>
 
                     {/* Démographie */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+                    <div
+                      className={`grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6 ${
+                        isBelgianPays(formData.pays)
+                          ? "lg:grid-cols-4"
+                          : "lg:grid-cols-3"
+                      }`}
+                    >
                       <div>
                         <label className="block text-sm text-gray-600 mb-1.5">
                           👩 Femmes (%)
@@ -1660,6 +1670,21 @@ export default function NewTalentPage() {
                           className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-pink-500"
                         />
                       </div>
+                      {isBelgianPays(formData.pays) && (
+                        <div>
+                          <label className="block text-sm text-gray-600 mb-1.5">
+                            🇧🇪 Belgique (%)
+                          </label>
+                          <input
+                            type="number"
+                            name="igLocBelgium"
+                            value={formData.igLocBelgium}
+                            onChange={handleChange}
+                            placeholder="55"
+                            className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-pink-500"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     {/* Âges */}
@@ -1775,7 +1800,13 @@ export default function NewTalentPage() {
                     </div>
 
                     {/* Démographie TikTok */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+                    <div
+                      className={`grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6 ${
+                        isBelgianPays(formData.pays)
+                          ? "lg:grid-cols-4"
+                          : "lg:grid-cols-3"
+                      }`}
+                    >
                       <div>
                         <label className="block text-sm text-gray-600 mb-1.5">
                           👩 Femmes (%)
@@ -1815,6 +1846,21 @@ export default function NewTalentPage() {
                           className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-gray-800"
                         />
                       </div>
+                      {isBelgianPays(formData.pays) && (
+                        <div>
+                          <label className="block text-sm text-gray-600 mb-1.5">
+                            🇧🇪 Belgique (%)
+                          </label>
+                          <input
+                            type="number"
+                            name="ttLocBelgium"
+                            value={formData.ttLocBelgium}
+                            onChange={handleChange}
+                            placeholder="50"
+                            className="w-full px-4 py-2.5 rounded-xl border border-gray-200 focus:outline-none focus:border-gray-800"
+                          />
+                        </div>
+                      )}
                     </div>
 
                     {/* Âges TikTok */}

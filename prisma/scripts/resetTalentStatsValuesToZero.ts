@@ -22,6 +22,7 @@ async function main() {
       igAge35_44: 0,
       igAge45Plus: 0,
       igLocFrance: 0,
+      igLocBelgium: 0,
       igLocAutre: null,
 
       // TikTok
@@ -37,6 +38,7 @@ async function main() {
       ttAge35_44: 0,
       ttAge45Plus: 0,
       ttLocFrance: 0,
+      ttLocBelgium: 0,
       ttLocAutre: null,
 
       // YouTube
