@@ -340,6 +340,7 @@ export default function ContratPdfReviewer({
   const [uploadModalFile, setUploadModalFile] = useState<File | null>(null);
   const [signatureContactModalOpen, setSignatureContactModalOpen] = useState(false);
   const [relancing, setRelancing] = useState(false);
+  const [importingSignedPdf, setImportingSignedPdf] = useState(false);
   const [selectedVersion, setSelectedVersion] = useState<ContratMarqueVersionClient | null>(() =>
     versions.length > 0 ? versions[versions.length - 1]! : null
   );
@@ -459,12 +460,13 @@ export default function ContratPdfReviewer({
     if (selectedVersion?.id) return `${base}?versionId=${encodeURIComponent(selectedVersion.id)}`;
     return base;
   }, [collaborationId, selectedVersion?.id]);
-  const docusealBaseUrl = (process.env.NEXT_PUBLIC_DOCUSEAL_URL || "https://docuseal.com").replace(/\/$/, "");
-  const existingDocusealSubmissionUrl = collaboration.contratMarqueSubmissionId
-    ? `${docusealBaseUrl}/submissions/${collaboration.contratMarqueSubmissionId}`
-    : collaboration.contratSubmissionId
-      ? `${docusealBaseUrl}/submissions/${collaboration.contratSubmissionId}`
-      : "";
+  const hasDocusealSubmission = Boolean(
+    collaboration.contratMarqueSubmissionId?.trim() || collaboration.contratSubmissionId?.trim()
+  );
+  /** Proxy app (clé API serveur) — ne jamais ouvrir la console DocuSeal (Not authorized sans compte). */
+  const signedPdfProxyUrl = hasDocusealSubmission
+    ? `/api/collaborations/${collaborationId}/contrat-marque/signed-pdf`
+    : "";
   const hasBuilderTemplate = Boolean(collaboration.contratMarqueDocusealTemplateId);
 
   const latestVersionId = versions.length > 0 ? versions[versions.length - 1]?.id : null;
@@ -870,6 +872,27 @@ export default function ContratPdfReviewer({
     }
   };
 
+  const importSignedPdfFromDocuseal = useCallback(async () => {
+    if (!hasDocusealSubmission) return;
+    setImportingSignedPdf(true);
+    try {
+      const res = await fetch(`/api/collaborations/${collaborationId}/contrat-marque/signed-pdf`, {
+        method: "POST",
+      });
+      const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
+      if (!res.ok) {
+        alert(data.error || "Impossible de récupérer le PDF signé depuis DocuSeal");
+        return;
+      }
+      window.location.reload();
+    } catch (err) {
+      console.error("Import PDF signé DocuSeal:", err);
+      alert("Erreur lors de l’import du PDF signé");
+    } finally {
+      setImportingSignedPdf(false);
+    }
+  }, [collaborationId, hasDocusealSubmission]);
+
   const uploadPdfFile = useCallback(
     async (
       file: File,
@@ -1032,10 +1055,31 @@ export default function ContratPdfReviewer({
           <p className="text-sm font-semibold text-amber-950">PDF officiel signé — manquant</p>
           <p className="mt-1.5 text-sm leading-relaxed text-amber-950/90">
             Le contrat est en statut <strong>signé</strong> dans le workflow, mais le{" "}
-            <strong>PDF officiel</strong> (scan ou fichier signé par les parties) n’a{" "}
-            <strong>pas encore été déposé</strong>. C’est une étape indispensable : déposez-le via la
-            zone « glisser-déposer » ou le bouton d’upload sous les versions.
+            <strong>PDF officiel</strong> n’a <strong>pas encore été déposé</strong>.
+            {hasDocusealSubmission
+              ? " Récupérez-le depuis DocuSeal en un clic, ou déposez un fichier manuellement."
+              : " Déposez-le via la zone « glisser-déposer » ou le bouton d’upload sous les versions."}
           </p>
+          {hasDocusealSubmission ? (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void importSignedPdfFromDocuseal()}
+                disabled={busy || importingSignedPdf}
+                className="inline-flex items-center rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-50"
+              >
+                {importingSignedPdf ? "Import…" : "Récupérer & déposer depuis DocuSeal"}
+              </button>
+              {signedPdfProxyUrl ? (
+                <a
+                  href={signedPdfProxyUrl}
+                  className="inline-flex items-center rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  Télécharger le PDF signé
+                </a>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -1060,14 +1104,12 @@ export default function ContratPdfReviewer({
                     : "Placer les champs & envoyer en signature"}
                 </button>
               ) : null}
-              {existingDocusealSubmissionUrl ? (
+              {signedPdfProxyUrl ? (
                 <a
-                  href={existingDocusealSubmissionUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href={signedPdfProxyUrl}
                   className="inline-flex items-center rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-semibold text-blue-900 hover:bg-blue-100"
                 >
-                  Ouvrir DocuSeal (suivi)
+                  Télécharger le PDF signé
                 </a>
               ) : null}
               {statut === "EN_SIGNATURE" ? (
@@ -2007,11 +2049,9 @@ export default function ContratPdfReviewer({
                   >
                     {relancing ? "Envoi de la relance…" : "Relancer le signataire en attente"}
                   </button>
-                  {existingDocusealSubmissionUrl ? (
+                  {signedPdfProxyUrl ? (
                     <a
-                      href={existingDocusealSubmissionUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      href={signedPdfProxyUrl}
                       style={{
                         display: "block",
                         padding: "10px",
@@ -2025,7 +2065,7 @@ export default function ContratPdfReviewer({
                         textDecoration: "none",
                       }}
                     >
-                      Suivre sur DocuSeal
+                      Télécharger le PDF signé
                     </a>
                   ) : null}
                 </div>

@@ -12,6 +12,37 @@ import {
   getAgenceSignatureName,
   isAgenceSubmitter,
 } from "@/lib/agence-signature";
+import { fetchDocusealSignedPdf } from "@/lib/docuseal-signed-pdf";
+import { v2 as cloudinary, type UploadApiResponse } from "cloudinary";
+
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+});
+
+function uploadPdfBufferToCloudinary(
+  buffer: Buffer,
+  options: { folder: string; public_id: string }
+): Promise<UploadApiResponse> {
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder: options.folder,
+        public_id: options.public_id,
+        resource_type: "auto",
+      },
+      (error, result) => {
+        if (error || !result) {
+          reject(error ?? new Error("Upload Cloudinary échoué"));
+          return;
+        }
+        resolve(result);
+      }
+    );
+    stream.end(buffer);
+  });
+}
 
 type DocuSealPayload = {
   event_type?: string;
@@ -524,12 +555,103 @@ async function handleTalentContratFormCompleted(
 // Contrat marque — Collaboration.contratMarqueSubmissionId
 // ============================================
 
+async function depositContratMarqueSignedPdfFromDocuseal(
+  collab: {
+    id: string;
+    reference: string;
+    contratMarquePdfUrl: string | null;
+    contratMarqueVersionActuelle: number | null;
+    contratMarquePdfOfficielSigneDeposeAt: Date | null;
+  },
+  submissionId: string
+): Promise<string | null> {
+  if (collab.contratMarquePdfOfficielSigneDeposeAt) {
+    return collab.contratMarquePdfUrl;
+  }
+
+  const fetched = await fetchDocusealSignedPdf(submissionId);
+  if (!fetched.ok) {
+    console.error("Contrat marque: fetch PDF DocuSeal échoué", fetched.error);
+    return null;
+  }
+
+  const uploaded = await uploadPdfBufferToCloudinary(fetched.buffer, {
+    folder: "glowup-contrats-marques",
+    public_id: `${collab.reference}-signe-${Date.now()}`,
+  });
+  const url = uploaded.secure_url;
+  const lastVersion = await prisma.contratMarqueVersion.findFirst({
+    where: { collaborationId: collab.id },
+    orderBy: { numero: "desc" },
+  });
+  const oldPdfUrl = collab.contratMarquePdfUrl?.trim() ?? "";
+
+  const newVersion = await prisma.$transaction(async (tx) => {
+    if (lastVersion) {
+      return tx.contratMarqueVersion.create({
+        data: {
+          collaborationId: collab.id,
+          numero: lastVersion.numero + 1,
+          pdfUrl: url,
+          statut: "SIGNE",
+        },
+      });
+    }
+    if (oldPdfUrl) {
+      const v1 = await tx.contratMarqueVersion.create({
+        data: {
+          collaborationId: collab.id,
+          numero: 1,
+          pdfUrl: oldPdfUrl,
+          statut: "SIGNE",
+        },
+      });
+      await tx.contratMarqueAnnotation.updateMany({
+        where: { collaborationId: collab.id, versionId: null },
+        data: { versionId: v1.id },
+      });
+      return tx.contratMarqueVersion.create({
+        data: {
+          collaborationId: collab.id,
+          numero: 2,
+          pdfUrl: url,
+          statut: "SIGNE",
+        },
+      });
+    }
+    return tx.contratMarqueVersion.create({
+      data: {
+        collaborationId: collab.id,
+        numero: 1,
+        pdfUrl: url,
+        statut: "SIGNE",
+      },
+    });
+  });
+
+  await prisma.collaboration.update({
+    where: { id: collab.id },
+    data: {
+      contratMarquePdfUrl: url,
+      contratMarqueVersionActuelle: newVersion.numero,
+      contratMarquePdfOfficielSigneDeposeAt: new Date(),
+    },
+  });
+  console.log("Contrat marque: PDF officiel signé déposé depuis DocuSeal", collab.id);
+  return url;
+}
+
 async function handleContratMarqueCompleted(
   submissionId: string,
   body: DocuSealPayload
 ): Promise<boolean> {
   const collab = await prisma.collaboration.findFirst({
-    where: { contratMarqueSubmissionId: submissionId },
+    where: {
+      OR: [
+        { contratMarqueSubmissionId: submissionId },
+        { contratSubmissionId: submissionId },
+      ],
+    },
     include: {
       talent: { select: { prenom: true, nom: true } },
       marque: { select: { nom: true } },
@@ -537,7 +659,7 @@ async function handleContratMarqueCompleted(
   });
   if (!collab) return false;
 
-  const signedDocumentUrl =
+  let signedDocumentUrl =
     body.data?.documents?.[0]?.url ??
     body.document_url?.trim() ??
     body.documents?.[0]?.url?.trim() ??
@@ -567,6 +689,14 @@ async function handleContratMarqueCompleted(
   });
   console.log("Contrat marque: submission.completed → SIGNE", collab.id);
 
+  // Dépose automatiquement le PDF officiel (évite le lien console DocuSeal → Not authorized)
+  try {
+    const depositedUrl = await depositContratMarqueSignedPdfFromDocuseal(collab, submissionId);
+    if (depositedUrl) signedDocumentUrl = depositedUrl;
+  } catch (err) {
+    console.error("Contrat marque: dépôt auto PDF signé échoué", err);
+  }
+
   const titre = `Contrat marque — ${collab.talent.prenom} ${collab.talent.nom} x ${collab.marque.nom}`;
   await envoyerEmailsDocumentSigneComplet({
     submissionId,
@@ -584,7 +714,12 @@ async function handleContratMarqueFormCompleted(
   body: DocuSealPayload
 ): Promise<boolean> {
   const collab = await prisma.collaboration.findFirst({
-    where: { contratMarqueSubmissionId: submissionId },
+    where: {
+      OR: [
+        { contratMarqueSubmissionId: submissionId },
+        { contratSubmissionId: submissionId },
+      ],
+    },
   });
   if (!collab) return false;
 

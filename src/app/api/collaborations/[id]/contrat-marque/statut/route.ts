@@ -241,6 +241,7 @@ export async function POST(
       contratMarqueSigneAt?: Date;
       contratMarqueMode?: string;
       contratSubmissionId?: string;
+      contratMarqueSubmissionId?: string;
     } = { contratMarqueStatut: statut };
     if (statut === "APPROUVE") {
       data.contratMarqueApprouveAt = new Date();
@@ -248,7 +249,10 @@ export async function POST(
     if (statut === "SIGNE") {
       data.contratMarqueSigneAt = new Date();
       data.contratMarqueMode = body.mode ?? "EXTERNE";
-      if (docusealSubmissionId) data.contratSubmissionId = docusealSubmissionId;
+      if (docusealSubmissionId) {
+        data.contratSubmissionId = docusealSubmissionId;
+        data.contratMarqueSubmissionId = docusealSubmissionId;
+      }
     }
 
     const collabBefore = await prisma.collaboration.findUnique({

@@ -47,6 +47,7 @@ type CollaborationContratMarque = {
   contratMarqueStatut?: string | null;
   contratMarqueMode?: string | null;
   contratSubmissionId?: string | null;
+  contratMarqueSubmissionId?: string | null;
   contratMarqueVersionActuelle?: number;
   contratMarqueContactNom?: string | null;
   contratMarqueContactEmail?: string | null;
@@ -136,11 +137,17 @@ export default function ContratMarqueBloc({ collaboration, currentUser, onRefres
         .join(" · ")
     : null;
 
-  const docusealUrl = useMemo(() => {
-    if (!collaboration.contratSubmissionId) return "";
-    const base = (process.env.NEXT_PUBLIC_DOCUSEAL_URL || "https://docuseal.com").replace(/\/$/, "");
-    return `${base}/submissions/${collaboration.contratSubmissionId}`;
-  }, [collaboration.contratSubmissionId]);
+  const signedPdfProxyUrl = useMemo(() => {
+    const hasSubmission = Boolean(
+      collaboration.contratMarqueSubmissionId?.trim() || collaboration.contratSubmissionId?.trim()
+    );
+    if (!hasSubmission) return "";
+    return `/api/collaborations/${collaboration.id}/contrat-marque/signed-pdf`;
+  }, [
+    collaboration.contratMarqueSubmissionId,
+    collaboration.contratSubmissionId,
+    collaboration.id,
+  ]);
 
   if (!canRead) return null;
 
@@ -264,14 +271,14 @@ export default function ContratMarqueBloc({ collaboration, currentUser, onRefres
                 Ouvrir la review
                 <ArrowRight className="w-4 h-4" />
               </Link>
-              {statut === "SIGNE" && collaboration.contratMarqueMode === "DOCUSEAL" && docusealUrl && (
+              {statut === "SIGNE" &&
+                collaboration.contratMarqueMode === "DOCUSEAL" &&
+                signedPdfProxyUrl && (
                 <a
-                  href={docusealUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                  href={signedPdfProxyUrl}
                   className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-gray-600 hover:text-glowup-licorice hover:bg-gray-50"
                 >
-                  Voir le contrat signé
+                  Télécharger le PDF signé
                   <ArrowRight className="w-4 h-4" />
                 </a>
               )}
