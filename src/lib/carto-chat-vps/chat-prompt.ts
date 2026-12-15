@@ -338,12 +338,12 @@ Coche mentalement — si une case manque, **retourne chercher** :
 `;
 
 /**
- * Annexe lookalike — opt-in strict.
- * CARTO_SIMILAR_BRANDS_IN_PROMPT === "1" → include.
- * Absente / undefined / toute autre valeur → exclue du prompt Chat.
+ * Annexe lookalike — incluse par défaut.
+ * CARTO_SIMILAR_BRANDS_IN_PROMPT !== "0" → include.
+ * CARTO_SIMILAR_BRANDS_IN_PROMPT=0 → exclue du prompt Chat.
  */
 const INCLUDE_SIMILAR_BRANDS =
-  process.env.CARTO_SIMILAR_BRANDS_IN_PROMPT === "1";
+  process.env.CARTO_SIMILAR_BRANDS_IN_PROMPT !== "0";
 
 const CARTO_SIMILAR_BRANDS_ANNEX = `
 ### ANNEXE — Marques similaires (après le livrable contacts uniquement)
@@ -360,9 +360,9 @@ Tableau : **# | Marque | Pourquoi similaire (incl. preuve influence) | Site**
 Pas de filiales du même groupe déjà couvert.
 `;
 
-/** true seulement si CARTO_SIMILAR_BRANDS_IN_PROMPT=1 (absent → false). */
+/** true sauf si CARTO_SIMILAR_BRANDS_IN_PROMPT=0 (absent → true). */
 export function isCartoSimilarBrandsInPromptEnabled(): boolean {
-  return process.env.CARTO_SIMILAR_BRANDS_IN_PROMPT === "1";
+  return process.env.CARTO_SIMILAR_BRANDS_IN_PROMPT !== "0";
 }
 const GEO_BY_MARKET: Record<
   CartoChatMarket,
@@ -444,7 +444,7 @@ export function buildCartoChatResearchPrompt(opts: {
   const marque = String(opts.marque || "").trim() || "{marque}";
   // Re-lit l’env à chaque appel (pas le const module) pour les tests / hot reload.
   const includeSimilar =
-    process.env.CARTO_SIMILAR_BRANDS_IN_PROMPT === "1";
+    process.env.CARTO_SIMILAR_BRANDS_IN_PROMPT !== "0";
   const withAnnex = includeSimilar
     ? CARTO_CHAT_RESEARCH_PROMPT_BODY + CARTO_SIMILAR_BRANDS_ANNEX
     : CARTO_CHAT_RESEARCH_PROMPT_BODY;
