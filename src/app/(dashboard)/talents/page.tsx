@@ -41,6 +41,7 @@ import {
 } from "@/lib/talent-attributes";
 import { MultiSelectFilter } from "@/components/talentbook/MultiSelectFilter";
 import { isTmAssigneOuRelai } from "@/lib/contratMarqueAccess";
+import { canViewArchivedTalents } from "@/lib/talent-archive-access";
 
 // Types
 interface Talent {
@@ -109,9 +110,13 @@ export default function TalentsPage() {
   const [filterMobilite, setFilterMobilite] = useState<string[]>([]);
   const [filterEnceinte, setFilterEnceinte] = useState("");
   const [effectiveRole, setEffectiveRole] = useState<string | null>(null);
+  const [privilegeEmail, setPrivilegeEmail] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState(false);
 
   // Rôle effectif (via /api/auth/me) pour cohérence avec impersonation
-  const user = session?.user as { id: string; role: string; name: string } | undefined;
+  const user = session?.user as
+    | { id: string; role: string; name: string; email?: string }
+    | undefined;
   const role = effectiveRole ?? user?.role ?? "";
   const searchParams = useSearchParams();
 
@@ -122,13 +127,18 @@ export default function TalentsPage() {
         if (r.ok) {
           const data = await r.json();
           setEffectiveRole(data.role ?? null);
+          // Email réel (admin) si impersonation — pour le bouton Archivés Sofian/Maud
+          setPrivilegeEmail(
+            data.realUser?.email ?? data.email ?? user?.email ?? null
+          );
         }
       } catch {
         setEffectiveRole(null);
+        setPrivilegeEmail(user?.email ?? null);
       }
     };
     fetchMe();
-  }, []);
+  }, [user?.email]);
 
   // Permissions basées sur le rôle effectif
   const canAddTalent =
@@ -138,6 +148,9 @@ export default function TalentsPage() {
     role === "ASSISTANTE_TM";
   const canDeleteTalent = role === "ADMIN" || role === "HEAD_OF" || role === "HEAD_OF_INFLUENCE";
   const canArchiveTalent = role === "ADMIN" || role === "HEAD_OF" || role === "HEAD_OF_INFLUENCE";
+  const canViewArchived = canViewArchivedTalents(
+    privilegeEmail ?? user?.email
+  );
   const canReorderBook = role === "ADMIN" || role === "HEAD_OF" || role === "HEAD_OF_INFLUENCE";
   // TM : édition de ses propres talents uniquement (API PUT déjà alignée)
   // ASSISTANTE_TM : tous les talents
@@ -174,8 +187,10 @@ export default function TalentsPage() {
   }>({ current: 0, total: 0, currentName: "", done: [] });
 
   useEffect(() => {
+    setLoading(true);
     fetchTalents();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showArchived]);
 
   useEffect(() => {
     if (showBookOrderModal && talents.length > 0) {
@@ -193,9 +208,18 @@ export default function TalentsPage() {
 
   const fetchTalents = async () => {
     try {
-      const res = await fetch("/api/talents");
+      const url =
+        showArchived && canViewArchived
+          ? "/api/talents?archivedOnly=true"
+          : "/api/talents";
+      const res = await fetch(url);
       const data = await res.json();
-      setTalents(data);
+      if (!res.ok) {
+        console.error("Erreur talents:", data);
+        setTalents([]);
+        return;
+      }
+      setTalents(Array.isArray(data) ? data : []);
     } catch (error) {
       console.error("Erreur:", error);
     } finally {
@@ -395,11 +419,15 @@ export default function TalentsPage() {
 
   // Titre dynamique selon le rôle
   const getPageTitle = () => {
+    if (showArchived) return "Talents archivés";
     if (role === "TM" || role === "HEAD_OF_INFLUENCE") return "Mes talents";
     return "Talents";
   };
 
   const getPageSubtitle = () => {
+    if (showArchived) {
+      return `${talents.length} talent(s) archivé(s)`;
+    }
     if (role === "TM" || role === "HEAD_OF_INFLUENCE") {
       return `${talents.length} talent(s) sous ma gestion ou en relai`;
     }
@@ -412,6 +440,34 @@ export default function TalentsPage() {
       }
     }
     return `${talents.length} talents dans l'agence`;
+  };
+
+  const toggleArchiveTalent = async (talent: Talent, archive: boolean) => {
+    const action = archive ? "Archiver" : "Désarchiver";
+    const confirmMessage = archive
+      ? `Archiver ${talent.prenom} ${talent.nom} ?\n\nLe talent ne sera plus visible dans le dashboard, les partenaires, le talentbook…\nLes collaborations et négociations existantes seront conservées en historique.`
+      : `Désarchiver ${talent.prenom} ${talent.nom} ?\n\nLe talent réapparaîtra dans la liste active.`;
+    if (!confirm(confirmMessage)) return;
+    try {
+      const res = await fetch(`/api/talents/${talent.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isArchived: archive }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(`❌ ${data.error || `Impossible de ${action.toLowerCase()} ce talent`}`);
+        return;
+      }
+      alert(
+        archive
+          ? `✅ ${talent.prenom} ${talent.nom} a été archivé.`
+          : `✅ ${talent.prenom} ${talent.nom} a été désarchivé.`
+      );
+      fetchTalents();
+    } catch {
+      alert(`❌ Erreur lors de l'${action.toLowerCase()}.`);
+    }
   };
 
   const getTalentbookBadge = (talent: Talent) => {
@@ -454,8 +510,28 @@ export default function TalentsPage() {
         </div>
         
         <div className="flex items-center gap-2">
+          {/* Talents archivés — Sofian & Maud uniquement */}
+          {canViewArchived && (
+            <button
+              type="button"
+              onClick={() => setShowArchived((v) => !v)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-colors border ${
+                showArchived
+                  ? "bg-amber-600 text-white border-amber-600 hover:bg-amber-700"
+                  : "bg-white border-amber-200 text-amber-800 hover:bg-amber-50"
+              }`}
+              title={
+                showArchived
+                  ? "Revenir aux talents actifs"
+                  : "Voir les talents archivés et leurs fiches"
+              }
+            >
+              <Archive className="w-4 h-4" />
+              {showArchived ? "Talents actifs" : "Archivés"}
+            </button>
+          )}
           {/* Import bulk photos Instagram — ADMIN uniquement */}
-          {role === "ADMIN" && (
+          {role === "ADMIN" && !showArchived && (
             <button
               type="button"
               onClick={() => setBulkOpen(true)}
@@ -467,7 +543,7 @@ export default function TalentsPage() {
             </button>
           )}
           {/* Ordre du book - ADMIN et HEAD_OF uniquement (pas Head of Influence) */}
-          {canReorderBook && (
+          {canReorderBook && !showArchived && (
             <button
               type="button"
               onClick={() => setShowBookOrderModal(true)}
@@ -478,7 +554,7 @@ export default function TalentsPage() {
             </button>
           )}
           {/* Création rapide — ADMIN uniquement, sans tout remplir */}
-          {role === "ADMIN" && (
+          {role === "ADMIN" && !showArchived && (
             <button
               type="button"
               onClick={() => setShowQuickCreate(true)}
@@ -489,7 +565,7 @@ export default function TalentsPage() {
             </button>
           )}
           {/* Bouton Nouveau talent - ADMIN et HEAD_OF uniquement */}
-          {canAddTalent && (
+          {canAddTalent && !showArchived && (
             <Link
               href="/talents/new"
               className="flex items-center gap-2 px-4 py-2 bg-glowup-rose text-white rounded-lg hover:bg-glowup-rose/90 transition-colors"
@@ -765,8 +841,12 @@ export default function TalentsPage() {
         ) : filteredTalents.length === 0 ? (
           <div className="p-8 text-center">
             <Users className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-            <p className="text-gray-500">Aucun talent trouvé</p>
-            {role === "TM" && talents.length === 0 && (
+            <p className="text-gray-500">
+              {showArchived
+                ? "Aucun talent archivé"
+                : "Aucun talent trouvé"}
+            </p>
+            {role === "TM" && talents.length === 0 && !showArchived && (
               <p className="text-gray-400 text-sm mt-2">
                 Contactez votre Head of pour être assigné à des talents
               </p>
@@ -844,28 +924,13 @@ export default function TalentsPage() {
                   )}
                   {canArchiveTalent && (
                     <button
-                      className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg ml-auto"
-                      title="Archiver"
-                      onClick={async () => {
-                        const confirmMessage = `Archiver ${talent.prenom} ${talent.nom} ?\n\nLe talent ne sera plus visible dans le dashboard, les partenaires, le talentbook…\nLes collaborations et négociations existantes seront conservées en historique.`;
-                        if (!confirm(confirmMessage)) return;
-                        try {
-                          const res = await fetch(`/api/talents/${talent.id}`, {
-                            method: "PUT",
-                            headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ isArchived: true }),
-                          });
-                          const data = await res.json();
-                          if (!res.ok) {
-                            alert(`❌ ${data.error || "Impossible d'archiver ce talent"}`);
-                            return;
-                          }
-                          alert(`✅ ${talent.prenom} ${talent.nom} a été archivé.`);
-                          fetchTalents();
-                        } catch {
-                          alert("❌ Erreur lors de l'archivage.");
-                        }
-                      }}
+                      className={`p-2 rounded-lg ml-auto ${
+                        showArchived
+                          ? "text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                          : "text-gray-400 hover:text-amber-600 hover:bg-amber-50"
+                      }`}
+                      title={showArchived ? "Désarchiver" : "Archiver"}
+                      onClick={() => toggleArchiveTalent(talent, !showArchived)}
                     >
                       <Archive className="w-4 h-4" />
                     </button>
@@ -1064,40 +1129,19 @@ export default function TalentsPage() {
                               )}
                               {canArchiveTalent && (
                                 <button
-                                  className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
-                                  title="Archiver (ne plus afficher le talent)"
-                                  onClick={async () => {
-                                    const confirmMessage = `Archiver ${talent.prenom} ${talent.nom} ?\n\nLe talent ne sera plus visible dans le dashboard, les partenaires, le talentbook…\nLes collaborations et négociations existantes seront conservées en historique.`;
-
-                                    if (!confirm(confirmMessage)) return;
-
-                                    try {
-                                      const res = await fetch(`/api/talents/${talent.id}`, {
-                                        method: "PUT",
-                                        headers: { "Content-Type": "application/json" },
-                                        body: JSON.stringify({ isArchived: true }),
-                                      });
-
-                                      const data = await res.json();
-
-                                      if (!res.ok) {
-                                        alert(
-                                          `❌ ${data.error || "Impossible d'archiver ce talent"}`
-                                        );
-                                        return;
-                                      }
-
-                                      alert(
-                                        `✅ ${talent.prenom} ${talent.nom} a été archivé (il n'apparaîtra plus nulle part).`
-                                      );
-                                      fetchTalents();
-                                    } catch (error) {
-                                      console.error("Erreur archivage:", error);
-                                      alert(
-                                        "❌ Erreur lors de l'archivage. Veuillez réessayer."
-                                      );
-                                    }
-                                  }}
+                                  className={`p-2 rounded-lg transition-colors ${
+                                    showArchived
+                                      ? "text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                                      : "text-gray-400 hover:text-amber-600 hover:bg-amber-50"
+                                  }`}
+                                  title={
+                                    showArchived
+                                      ? "Désarchiver ce talent"
+                                      : "Archiver (ne plus afficher le talent)"
+                                  }
+                                  onClick={() =>
+                                    toggleArchiveTalent(talent, !showArchived)
+                                  }
                                 >
                                   <Archive className="w-4 h-4" />
                                 </button>
@@ -1235,34 +1279,19 @@ export default function TalentsPage() {
                       {/* Archiver - ADMIN et HEAD_OF : masque partout sans tout casser */}
                       {canArchiveTalent && (
                         <button
-                          className="p-2 text-gray-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg transition-colors"
-                          title="Archiver (ne plus afficher le talent)"
-                          onClick={async () => {
-                            const confirmMessage = `Archiver ${talent.prenom} ${talent.nom} ?\n\nLe talent ne sera plus visible dans le dashboard, les partenaires, le talentbook…\nLes collaborations et négociations existantes seront conservées en historique.`;
-                            
-                            if (!confirm(confirmMessage)) return;
-
-                            try {
-                              const res = await fetch(`/api/talents/${talent.id}`, {
-                                method: "PUT",
-                                headers: { "Content-Type": "application/json" },
-                                body: JSON.stringify({ isArchived: true }),
-                              });
-
-                              const data = await res.json();
-
-                              if (!res.ok) {
-                                alert(`❌ Erreur : ${data.error || "Impossible d'archiver ce talent"}`);
-                                return;
-                              }
-
-                              alert(`✅ ${talent.prenom} ${talent.nom} a été archivé (il n'apparaîtra plus nulle part).`);
-                              fetchTalents();
-                            } catch (error) {
-                              console.error("Erreur archivage:", error);
-                              alert("❌ Erreur lors de l'archivage. Veuillez réessayer.");
-                            }
-                          }}
+                          className={`p-2 rounded-lg transition-colors ${
+                            showArchived
+                              ? "text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                              : "text-gray-400 hover:text-amber-600 hover:bg-amber-50"
+                          }`}
+                          title={
+                            showArchived
+                              ? "Désarchiver ce talent"
+                              : "Archiver (ne plus afficher le talent)"
+                          }
+                          onClick={() =>
+                            toggleArchiveTalent(talent, !showArchived)
+                          }
                         >
                           <Archive className="w-4 h-4" />
                         </button>

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
 import { getAppSession } from "@/lib/getAppSession";
 import { belgianPaysPrismaFilter } from "@/lib/pays";
+import { canViewArchivedTalents } from "@/lib/talent-archive-access";
 
 // GET - Liste des talents (filtrée par rôle)
 export async function GET(request: NextRequest) {
@@ -12,7 +13,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ message: "Non autorisé" }, { status: 401 });
     }
 
-    const user = session.user as { id: string; role: string };
+    const user = session.user as { id: string; role: string; email?: string | null };
+    // Privilège Sofian/Maud : email réel si impersonation
+    const privilegeEmail = session.realUser?.email ?? user.email;
 
     // Si ?presskit=true → retourner tous les talents pour le sélecteur du dashboard
     const { searchParams } = new URL(request.url);
@@ -20,6 +23,16 @@ export async function GET(request: NextRequest) {
     // Marché ciblé (outreach) : sur BENELUX, ne proposer que les créateurs belges
     // (même convention que le talent book /talentbook/be).
     const market = searchParams.get('market')?.toUpperCase();
+    // Sofian / Maud : liste dédiée des talents archivés
+    const archivedOnlyRequested = searchParams.get("archivedOnly") === "true";
+    const canListArchivedOnly = canViewArchivedTalents(privilegeEmail);
+    if (archivedOnlyRequested && !canListArchivedOnly) {
+      return NextResponse.json(
+        { message: "Accès réservé aux administrateurs autorisés" },
+        { status: 403 }
+      );
+    }
+    const archivedOnly = archivedOnlyRequested && canListArchivedOnly;
     // HoS / Head / Admin : créer une collab sur un ancien talent sans le désarchiver
     const includeArchivedRequested = searchParams.get("includeArchived") === "true";
     const canIncludeArchived = [
@@ -28,9 +41,13 @@ export async function GET(request: NextRequest) {
       "HEAD_OF_INFLUENCE",
       "HEAD_OF_SALES",
     ].includes(user.role);
-    const includeArchived = includeArchivedRequested && canIncludeArchived;
+    const includeArchived = includeArchivedRequested && canIncludeArchived && !archivedOnly;
 
-    let whereClause: any = includeArchived ? {} : { isArchived: false };
+    let whereClause: any = archivedOnly
+      ? { isArchived: true }
+      : includeArchived
+        ? {}
+        : { isArchived: false };
 
     if (isPresskit && market === "BENELUX") {
       whereClause.pays = belgianPaysPrismaFilter;
@@ -83,8 +100,8 @@ export async function GET(request: NextRequest) {
       },
       orderBy: isPresskit 
         ? [{ stats: { igFollowers: 'desc' } }] // Trier par followers pour le presskit
-        : includeArchived
-          ? [{ isArchived: "asc" }, { prenom: "asc" }, { nom: "asc" }]
+        : archivedOnly || includeArchived
+          ? [{ prenom: "asc" }, { nom: "asc" }]
           : [{ createdAt: "desc" }],
     });
 
