@@ -17,7 +17,11 @@ import {
 import { useRhData } from "@/components/rh/RhDataContext";
 import { buildThreeMonths, LEAVE_LEGEND } from "@/lib/rh/calendar-ui";
 import { TeamOfficialCalendar } from "@/components/rh/employee/TeamOfficialCalendar";
-import { leaveDaysToMinutes } from "@/lib/rh/calculations";
+import {
+  formatRecupDurationLabel,
+  leaveDaysToMinutes,
+  RECUP_DURATION_PRESETS,
+} from "@/lib/rh/calculations";
 import { KIND_COLOR } from "@/components/rh/palette";
 
 /** Affiche un solde récup : heures d’abord (évite « 0,4 j · 3 h » lu comme 4 j). */
@@ -134,6 +138,19 @@ export function LeaveScreen() {
     cpBalances.length > 0 && cpBalances.every((b) => b.bookable === 0);
   const bookableTotal = balances.reduce((s, b) => s + (b.bookable || 0), 0);
   const recup = balances.find((b) => b.accountCode === "RECUP");
+  const recupBookableMinutes = leaveDaysToMinutes(recup?.bookable ?? 0);
+
+  // Si le solde récup baisse sous la durée sélectionnée, recentrer sur le max posable.
+  useEffect(() => {
+    if (accountCode !== "RECUP" || durationMode !== "hours") return;
+    if (typeof minutes !== "number" || recupBookableMinutes <= 0) return;
+    if (minutes <= recupBookableMinutes) return;
+    const next =
+      [...RECUP_DURATION_PRESETS]
+        .reverse()
+        .find((m) => m <= recupBookableMinutes) ?? RECUP_DURATION_PRESETS[0];
+    setMinutes(next);
+  }, [accountCode, durationMode, minutes, recupBookableMinutes]);
 
   async function submitLeave() {
     setSubmitting(true);
@@ -507,38 +524,40 @@ export function LeaveScreen() {
                 <div className="mt-3 flex flex-col gap-2">
                   <EmpLabel>Durée à poser</EmpLabel>
                   <div className="flex flex-wrap gap-1.5">
-                    {[15, 30, 45, 60, 90, 120, 180, 240, 300, 360, 420].map(
-                      (m) => {
-                        const on = Number(minutes) === m;
-                        const label =
-                          m < 60
-                            ? `${m} min`
-                            : m % 60 === 0
-                              ? `${m / 60} h`
-                              : `${Math.floor(m / 60)} h ${m % 60}`;
-                        return (
-                          <button
-                            key={m}
-                            type="button"
-                            onClick={() => setMinutes(m)}
-                            className="border-0 cursor-pointer rounded-full px-2.5 py-1.5 text-[12px] font-semibold rh-mono"
-                            style={{
-                              background: on
-                                ? "rgba(194,65,12,.22)"
-                                : EMP_COLORS.inset,
-                              color: on
-                                ? EMP_COLORS.orange
-                                : EMP_COLORS.muted,
-                              outline: on
-                                ? `2px solid ${EMP_COLORS.orange}`
-                                : `1px solid ${EMP_COLORS.borderControl}`,
-                            }}
-                          >
-                            {label}
-                          </button>
-                        );
-                      }
-                    )}
+                    {RECUP_DURATION_PRESETS.map((m) => {
+                      const on = Number(minutes) === m;
+                      const overBalance =
+                        accountCode === "RECUP" &&
+                        recupBookableMinutes > 0 &&
+                        m > recupBookableMinutes;
+                      return (
+                        <button
+                          key={m}
+                          type="button"
+                          disabled={overBalance}
+                          title={
+                            overBalance
+                              ? `Solde insuffisant (${formatRecupDurationLabel(recupBookableMinutes)} disponibles)`
+                              : undefined
+                          }
+                          onClick={() => setMinutes(m)}
+                          className="border-0 cursor-pointer rounded-full px-2.5 py-1.5 text-[12px] font-semibold rh-mono disabled:cursor-not-allowed disabled:opacity-40"
+                          style={{
+                            background: on
+                              ? "rgba(194,65,12,.22)"
+                              : EMP_COLORS.inset,
+                            color: on
+                              ? EMP_COLORS.orange
+                              : EMP_COLORS.muted,
+                            outline: on
+                              ? `2px solid ${EMP_COLORS.orange}`
+                              : `1px solid ${EMP_COLORS.borderControl}`,
+                          }}
+                        >
+                          {formatRecupDurationLabel(m)}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               ) : null}

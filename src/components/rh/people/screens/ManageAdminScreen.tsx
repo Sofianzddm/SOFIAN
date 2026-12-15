@@ -10,6 +10,10 @@ import { RhSettingsPanel } from "@/components/rh/people/RhSettingsPanel";
 import { PayslipScanPanel } from "@/components/rh/people/PayslipScanPanel";
 import { AuditTimelinePanel } from "@/components/rh/people/AuditTimelinePanel";
 import type { ForceForm } from "@/components/rh/people/people-utils";
+import {
+  formatRecupDurationLabel,
+  RECUP_DURATION_PRESETS,
+} from "@/lib/rh/calculations";
 
 type Props = {
   rhRole: string;
@@ -117,13 +121,11 @@ export function ManageAdminScreen({
                   }
                 >
                   <option value="">Journée(s) entière(s)</option>
-                  {[15, 30, 45, 60, 90, 120, 180, 240, 300, 360, 420].map(
-                    (m) => (
-                      <option key={m} value={m}>
-                        {m} min
-                      </option>
-                    )
-                  )}
+                  {RECUP_DURATION_PRESETS.map((m) => (
+                    <option key={m} value={m}>
+                      {formatRecupDurationLabel(m)}
+                    </option>
+                  ))}
                 </select>
                 <select
                   className="rh-input"

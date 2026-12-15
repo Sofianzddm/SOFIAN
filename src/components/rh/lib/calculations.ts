@@ -80,8 +80,22 @@ export function overtimePremium(ot25Minutes: number, ot50Minutes = 0): {
 export const WORKDAY_MINUTES = 7 * 60;
 export const RECUP_MIN_MINUTES = 15;
 export const RECUP_MAX_MINUTES = WORKDAY_MINUTES;
+/**
+ * Pastilles UI récup (multiples de 15 min).
+ * Inclut 150 (= 2 h 30 = créneau matin 09:30–12:00).
+ */
+export const RECUP_DURATION_PRESETS = [
+  15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 420,
+] as const;
 /** HS &lt; 30 min → file de suivi manager (pas conversion récup auto). */
 export const MICRO_OT_MAX_MINUTES = 30;
+
+/** Libellé pastille récup : « 45 min », « 2 h », « 2 h 30 ». */
+export function formatRecupDurationLabel(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes % 60 === 0) return `${minutes / 60} h`;
+  return `${Math.floor(minutes / 60)} h ${minutes % 60}`;
+}
 
 export function minutesToLeaveDays(minutes: number): number {
   return Math.round((minutes / WORKDAY_MINUTES) * 10000) / 10000;

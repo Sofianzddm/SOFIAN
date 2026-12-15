@@ -29,6 +29,8 @@ import {
   WORKDAY_MINUTES,
   RECUP_MIN_MINUTES,
   RECUP_MAX_MINUTES,
+  RECUP_DURATION_PRESETS,
+  formatRecupDurationLabel,
   MICRO_OT_MAX_MINUTES,
   LEGAL_BREAK_MIN_MINUTES,
   LEGAL_BREAK_TRIGGER_MINUTES,
@@ -160,7 +162,16 @@ export function runRhCalculationTests(): string[] {
   assert(leaveDaysToMinutes(0.5) === 210, "0.5 j = 210 min");
   assertRecupMinutes(15);
   assertRecupMinutes(60);
+  assertRecupMinutes(150); // 2 h 30 = matin
   assertRecupMinutes(420);
+  assert(
+    RECUP_DURATION_PRESETS.includes(150),
+    "pastille 2 h 30 présente dans les presets UI"
+  );
+  assert(
+    formatRecupDurationLabel(150) === "2 h 30",
+    "libellé 150 min = 2 h 30"
+  );
   let recupErr = false;
   try {
     assertRecupMinutes(10);
