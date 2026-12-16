@@ -148,8 +148,14 @@ export function applyAgencyTemplateVars(
 type _Vars = { firstname: string; lastname: string; company: string; link: string };
 function applyAgencyTemplateVarsInternal(text: string, v: _Vars): string {
   let s = text;
+  // Token officiel + alias courants (ex. {{first_name}} collé depuis un template externe)
   s = s.replace(/\{\{\s*contact\.firstname\s*\}\}/gi, v.firstname);
+  s = s.replace(/\{\{\s*first[_\s-]?name\s*\}\}/gi, v.firstname);
+  s = s.replace(/\{\{\s*firstname\s*\}\}/gi, v.firstname);
+  s = s.replace(/\{\{\s*pr[eé]nom\s*\}\}/gi, v.firstname);
   s = s.replace(/\{\{\s*contact\.lastname\s*\}\}/gi, v.lastname);
+  s = s.replace(/\{\{\s*last[_\s-]?name\s*\}\}/gi, v.lastname);
+  s = s.replace(/\{\{\s*lastname\s*\}\}/gi, v.lastname);
   s = s.replace(/\{\{\s*agence\.nom\s*\}\}/gi, v.company);
   s = s.replace(/\{\{\s*owner\.firstname\s*\}\}/gi, LEYNA_OWNER_FIRSTNAME);
 

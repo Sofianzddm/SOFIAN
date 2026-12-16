@@ -214,8 +214,15 @@ function applyVarsPreview(
   vars: { firstname: string; lastname: string; company: string; link: string }
 ): string {
   let s = text || "";
-  s = s.replace(/\{\{\s*contact\.firstname\s*\}\}/gi, vars.firstname.trim() || "—");
-  s = s.replace(/\{\{\s*contact\.lastname\s*\}\}/gi, vars.lastname.trim());
+  const first = vars.firstname.trim() || "—";
+  const last = vars.lastname.trim();
+  s = s.replace(/\{\{\s*contact\.firstname\s*\}\}/gi, first);
+  s = s.replace(/\{\{\s*first[_\s-]?name\s*\}\}/gi, first);
+  s = s.replace(/\{\{\s*firstname\s*\}\}/gi, first);
+  s = s.replace(/\{\{\s*pr[eé]nom\s*\}\}/gi, first);
+  s = s.replace(/\{\{\s*contact\.lastname\s*\}\}/gi, last);
+  s = s.replace(/\{\{\s*last[_\s-]?name\s*\}\}/gi, last);
+  s = s.replace(/\{\{\s*lastname\s*\}\}/gi, last);
   s = s.replace(/\{\{\s*agence\.nom\s*\}\}/gi, vars.company.trim() || "—");
   s = s.replace(/\{\{\s*owner\.firstname\s*\}\}/gi, "Leyna");
   if (vars.link) {
