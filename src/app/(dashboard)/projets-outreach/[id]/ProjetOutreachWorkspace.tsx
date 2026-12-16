@@ -179,6 +179,16 @@ type CachedTalentResearchItem = {
   sourcesUsed?: string;
 };
 
+/** File d’envoi 30s — même modèle que le pipeline indiv. */
+type ScheduledSend = {
+  missionId: string;
+  brandLabel: string;
+  scheduledAt: number;
+  fromEmail?: string;
+  recipientEmail?: string;
+  recipientLabel?: string;
+};
+
 /** Même logique que Pipeline indiv (`missionFromEmail` / `missionOwnerName`). */
 function missionFromEmail(m: {
   portfolioFromEmail?: string | null;
@@ -3068,6 +3078,10 @@ function RedactionTab({
   );
   const [indivTempTalentName, setIndivTempTalentName] = useState("");
   const [indivTempAttachPdf, setIndivTempAttachPdf] = useState(false);
+  /** Timer 30s « Rédiger temporaire » → send-now (comme pipeline indiv). */
+  const [scheduledSends, setScheduledSends] = useState<ScheduledSend[]>([]);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const sendingMissionIdsRef = useRef<Set<string>>(new Set());
   const batchAbortRef = useRef<AbortController | null>(null);
   const batchLeynaAbortRef = useRef<AbortController | null>(null);
   const batchDraftAbortRef = useRef<AbortController | null>(null);
@@ -3078,6 +3092,148 @@ function RedactionTab({
     setTalentResearchCache(loadTalentResearchCache(campaign.id));
     setLeynaExchangeCache(loadLeynaExchangeCache(campaign.id));
   }, [campaign.id]);
+
+  // Rehydrate la file 30s depuis les missions (retour onglet / refresh).
+  useEffect(() => {
+    const hydrated: ScheduledSend[] = [];
+    for (const m of campaign.missions) {
+      if (!m.scheduledSendAt) continue;
+      const scheduledAt = new Date(m.scheduledSendAt).getTime();
+      if (Number.isNaN(scheduledAt)) continue;
+      const brand = m.marqueNom || m.targetBrand || "Marque";
+      const snap = m.castingResearchSnapshot;
+      const pending = Array.isArray(snap?.pendingSendEmails)
+        ? (snap.pendingSendEmails as unknown[])
+            .map((e) => String(e || "").trim().toLowerCase())
+            .filter((e) => e.includes("@"))
+        : [];
+      const uniquePending = Array.from(new Set(pending));
+      if (uniquePending.length > 0) {
+        for (const email of uniquePending) {
+          const contact = effectiveMissionContacts(m).find(
+            (c) =>
+              String(c.email || "")
+                .trim()
+                .toLowerCase() === email
+          );
+          const label = [contact?.firstname, contact?.lastname]
+            .map((x) => String(x || "").trim())
+            .filter(Boolean)
+            .join(" ");
+          hydrated.push({
+            missionId: m.id,
+            brandLabel: brand,
+            scheduledAt,
+            fromEmail: missionFromEmail(m),
+            recipientEmail: email,
+            recipientLabel: label || email.split("@")[0] || email,
+          });
+        }
+      } else {
+        hydrated.push({
+          missionId: m.id,
+          brandLabel: brand,
+          scheduledAt,
+          fromEmail: missionFromEmail(m),
+        });
+      }
+    }
+    setScheduledSends((prev) => {
+      const keyOf = (s: ScheduledSend) =>
+        `${s.missionId}::${String(s.recipientEmail || "").toLowerCase()}`;
+      const byKey = new Map(prev.map((s) => [keyOf(s), s]));
+      for (const s of hydrated) {
+        const k = keyOf(s);
+        const prevHit = byKey.get(k);
+        byKey.set(k, {
+          ...s,
+          recipientLabel: s.recipientLabel || prevHit?.recipientLabel,
+        });
+      }
+      for (const k of Array.from(byKey.keys())) {
+        const missionId = k.split("::")[0] || "";
+        const stillPlanned = campaign.missions.find(
+          (m) => m.id === missionId && m.scheduledSendAt
+        );
+        if (!stillPlanned) byKey.delete(k);
+      }
+      return Array.from(byKey.values());
+    });
+  }, [campaign.missions]);
+
+  useEffect(() => {
+    if (scheduledSends.length === 0) return;
+    const interval = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, [scheduledSends.length]);
+
+  useEffect(() => {
+    for (const planned of scheduledSends) {
+      if (sendingMissionIdsRef.current.has(planned.missionId)) continue;
+      if (planned.scheduledAt > nowTick) continue;
+      sendingMissionIdsRef.current.add(planned.missionId);
+      void (async () => {
+        try {
+          const res = await fetch(
+            `/api/strategy/contact-missions/${planned.missionId}/send-now`,
+            { method: "POST", credentials: "include" }
+          );
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) {
+            const succ = Number(data.succeeded ?? 0);
+            const fail = Number(data.failed ?? 0);
+            if (succ > 0 && fail === 0) {
+              const box =
+                String(planned.fromEmail || "")
+                  .toLowerCase()
+                  .startsWith("joey@")
+                  ? "Joey"
+                  : "Leyna";
+              const who = planned.recipientLabel || planned.recipientEmail || "";
+              setSuccess(
+                who
+                  ? `Mail envoyé depuis ${box} → ${who}.`
+                  : `Mail envoyé depuis ${box} (${succ} destinataire${
+                      succ > 1 ? "s" : ""
+                    }).`
+              );
+            } else if (succ > 0) {
+              setSuccess(`Envoi partiel : ${succ} ok, ${fail} échec(s).`);
+              if (Array.isArray(data.errors) && data.errors.length > 0) {
+                setError(data.errors.join(" | "));
+              }
+            } else {
+              setError(
+                (Array.isArray(data.errors) && data.errors.join(" | ")) ||
+                  "Aucun mail envoyé — réessaie Envoyer."
+              );
+            }
+          } else {
+            setError(
+              typeof data.error === "string"
+                ? data.error
+                : res.status === 409
+                  ? "Envoi annulé ou déjà traité — réessaie Envoyer."
+                  : "Envoi automatique impossible."
+            );
+          }
+        } catch (e) {
+          setError(
+            e instanceof Error
+              ? e.message
+              : "Erreur réseau pendant l'envoi auto."
+          );
+        } finally {
+          sendingMissionIdsRef.current.delete(planned.missionId);
+          setScheduledSends((prev) =>
+            prev.filter((s) => s.missionId !== planned.missionId)
+          );
+          await onChanged().catch(() => {});
+        }
+      })();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scheduledSends, nowTick]);
 
   const cacheBrandResearch = useCallback(
     (brandName: string, research: CachedBrandResearch) => {
@@ -4801,6 +4957,38 @@ function RedactionTab({
     );
   }
 
+  async function cancelIndivTempSend(missionId: string) {
+    setError(null);
+    try {
+      const res = await fetch(
+        `/api/strategy/contact-missions/${missionId}/cancel-send`,
+        { method: "POST", credentials: "include" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(
+          typeof data.error === "string"
+            ? data.error
+            : "Annulation impossible."
+        );
+      }
+      setScheduledSends((prev) =>
+        prev.filter((s) => s.missionId !== missionId)
+      );
+      const wasAdditional =
+        data?.cancelledAdditional === true ||
+        Boolean(campaign.missions.find((m) => m.id === missionId)?.sentAt);
+      setSuccess(
+        wasAdditional
+          ? "Envoi additionnel annulé. La carte reste en « Envoyé »."
+          : "Envoi annulé. Le brouillon est conservé — tu peux renvoyer."
+      );
+      await onChanged();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Erreur réseau.");
+    }
+  }
+
   async function syncIndivTempPdfAttach(next: boolean) {
     setIndivTempAttachPdf(next);
     if (!campaign.presentationPdfUrl || !canEdit) return;
@@ -6352,13 +6540,47 @@ function RedactionTab({
                 : "Planification d’envoi impossible."
             );
           }
+          const scheduledAt = data.scheduledSendAt
+            ? new Date(data.scheduledSendAt).getTime()
+            : Date.now() + 30000;
+          const label = (() => {
+            const t = fromTargets;
+            const name = `${t?.firstname || ""} ${t?.lastname || ""}`.trim();
+            return name || recipientEmail.split("@")[0] || recipientEmail;
+          })();
+          setScheduledSends((prev) => {
+            const withoutThis = prev.filter(
+              (s) =>
+                !(
+                  s.missionId === groupKey &&
+                  String(s.recipientEmail || "").toLowerCase() ===
+                    recipientEmail
+                )
+            );
+            // schedule-send reset le timer mission → aligne les autres contacts.
+            const aligned = withoutThis.map((s) =>
+              s.missionId === groupKey ? { ...s, scheduledAt } : s
+            );
+            return [
+              ...aligned,
+              {
+                missionId: groupKey,
+                brandLabel: m.marqueNom || m.targetBrand || "Marque",
+                scheduledAt,
+                fromEmail: missionFromEmail(m),
+                recipientEmail,
+                recipientLabel: label,
+              },
+            ];
+          });
           setSuccess(
-            typeof data.message === "string"
-              ? data.message
-              : `Envoi planifié → ${recipientEmail}`
+            `Envoi dans 30 s → ${recipientEmail} (tu peux annuler pendant le compte à rebours)`
           );
           void onChanged();
         }}
+        pendingScheduledSends={scheduledSends}
+        onCancelScheduledSend={(missionId) => void cancelIndivTempSend(missionId)}
+        scheduledNowTick={nowTick}
         onAddContact={async (groupKey, contact) => {
           const m = campaign.missions.find((x) => x.id === groupKey);
           if (!m) throw new Error("Mission introuvable.");
@@ -6420,6 +6642,45 @@ function RedactionTab({
           void onChanged();
         }}
       />
+
+      {scheduledSends.length > 0 ? (
+        <div className="fixed bottom-4 left-4 right-4 z-[200] flex w-auto max-w-[360px] flex-col gap-2 sm:left-auto">
+          {scheduledSends.map((planned) => {
+            const remaining = Math.max(
+              0,
+              Math.ceil((planned.scheduledAt - nowTick) / 1000)
+            );
+            const contactBit =
+              planned.recipientLabel || planned.recipientEmail;
+            return (
+              <div
+                key={`${planned.missionId}::${planned.recipientEmail || ""}`}
+                className="rounded-xl border border-blue-200 bg-white p-3 shadow-lg"
+              >
+                <p className="text-sm font-semibold text-blue-900">
+                  Envoi auto dans {remaining}s
+                  {contactBit ? ` · ${contactBit}` : ""}
+                </p>
+                <p className="mt-1 text-xs text-gray-600">
+                  {planned.brandLabel}
+                  {planned.recipientEmail
+                    ? ` · ${planned.recipientEmail}`
+                    : ""}{" "}
+                  · depuis {planned.fromEmail || "leyna@glowupagence.fr"}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void cancelIndivTempSend(planned.missionId)}
+                  disabled={remaining <= 0}
+                  className="mt-2 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-700 disabled:opacity-50"
+                >
+                  Annuler
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 }

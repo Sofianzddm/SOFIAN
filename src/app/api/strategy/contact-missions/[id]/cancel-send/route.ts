@@ -2,7 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAppSession } from "@/lib/getAppSession";
 
-const ALLOWED_ROLES = ["HEAD_OF_SALES", "BUSINESS_DEVELOPER", "ADMIN", "HEAD_OF"] as const;
+const ALLOWED_ROLES = [
+  "HEAD_OF_SALES",
+  "BUSINESS_DEVELOPER",
+  "ADMIN",
+  "HEAD_OF",
+  "CASTING_MANAGER",
+] as const;
 const contactMissionModel = (prisma as unknown as { contactMission: any }).contactMission;
 
 export async function POST(
@@ -27,6 +33,7 @@ export async function POST(
         stage: true,
         scheduledSendAt: true,
         sentAt: true,
+        castingResearchSnapshot: true,
       },
     });
     if (!mission) {
@@ -42,15 +49,32 @@ export async function POST(
 
     // Renvoi post-envoi (nouveaux contacts) : on annule seulement le
     // scheduledSendAt, sans redescendre le stage ni toucher a sentAt.
+    // Toujours vider la file pending sinon un prochain schedule-send
+    // réinjecte les anciens destinataires annulés.
     const wasAlreadySent = Boolean(mission.sentAt);
+    const prevSnap =
+      mission.castingResearchSnapshot &&
+      typeof mission.castingResearchSnapshot === "object"
+        ? (mission.castingResearchSnapshot as Record<string, unknown>)
+        : {};
+    const nextSnap = {
+      ...prevSnap,
+      pendingSendEmails: [],
+      pendingSendDrafts: {},
+    };
+
     const updated = await contactMissionModel.update({
       where: { id },
       data: wasAlreadySent
-        ? { scheduledSendAt: null }
+        ? {
+            scheduledSendAt: null,
+            castingResearchSnapshot: nextSnap,
+          }
         : {
             scheduledSendAt: null,
             stage: "DRAFTED_FOR_VALIDATION",
             status: "EMAIL_DRAFTED",
+            castingResearchSnapshot: nextSnap,
           },
     });
 

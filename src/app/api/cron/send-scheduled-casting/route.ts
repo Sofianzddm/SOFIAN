@@ -19,14 +19,15 @@ export async function GET(request: NextRequest) {
   const now = new Date();
 
   // On ramasse :
-  //  - les premiers envois (stage TO_SEND, sentAt null)
-  //  - et les renvois pour nouveaux contacts (mission deja SENT, stage SENT
-  //    mais avec un scheduledSendAt actif declenche par l'ajout d'un contact).
+  //  - DRAFTED_FOR_VALIDATION + scheduledSendAt (timer 30s Rédiger / temporaire ;
+  //    schedule-send ne bascule plus en TO_SEND pour ne pas faire disparaitre la carte)
+  //  - TO_SEND (historique)
+  //  - SENT + scheduledSendAt (renvoi nouveaux contacts)
   // `executeCastingSend` ignore en interne les emails deja contactes avec succes.
   const due = await contactMissionModel.findMany({
     where: {
       scheduledSendAt: { lte: now, not: null },
-      stage: { in: ["TO_SEND", "SENT"] },
+      stage: { in: ["DRAFTED_FOR_VALIDATION", "TO_SEND", "SENT"] },
     },
     select: { id: true },
     // Cap bas : chaque mission n'envoie qu'1 contact / passage (anti-rafale).
