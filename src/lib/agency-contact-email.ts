@@ -4,7 +4,7 @@ import {
   isForbiddenCastingRecipient,
   loadCastingRecipientBlocklist,
 } from "@/lib/casting-recipient-guard";
-import { inferPartnerMarket } from "@/lib/agency-domains";
+import { inferPartnerMarketFromEvidence } from "@/lib/agency-domains";
 
 /**
  * Écrit l'email d'un contact agence en respectant `@@unique([partnerId, email])`.
@@ -125,17 +125,18 @@ export async function tryEnrollAgencyAfterEmailComplete(opts: {
     }
   }
 
-  // Filet : « Top Secret BE » créée en défaut FR → promo BENELUX à l'enrôlement.
-  let market = partner.market === "BENELUX" ? "BENELUX" : "FR";
-  if (
-    market === "FR" &&
-    inferPartnerMarket({ name: partner.name }) === "BENELUX"
-  ) {
+  // Filet : aligne le marché sur nom + emails (Top Secret BE → BENELUX,
+  // agence .fr vue depuis carto BE → FR).
+  const evidenceMarket = inferPartnerMarketFromEvidence({
+    name: partner.name,
+    emails: partner.agencyContacts.map((c) => c.email),
+  });
+  let market = evidenceMarket;
+  if (partner.market !== evidenceMarket) {
     await prisma.partner.update({
       where: { id: partner.id },
-      data: { market: "BENELUX" },
+      data: { market: evidenceMarket },
     });
-    market = "BENELUX";
   }
   let enrolled = 0;
   /** Déjà en cycle agence (souvent via une autre marque) — on garde le lien. */

@@ -90,6 +90,25 @@ const linkedMarqueSelect = {
     orderBy: { createdAt: "desc" as const },
     take: 50,
   },
+  // Agences liées sur la fiche FR jumelle → onglet Agences Benelux.
+  partners: {
+    orderBy: { createdAt: "desc" as const },
+    select: {
+      id: true,
+      source: true,
+      createdAt: true,
+      partner: {
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          market: true,
+          isActive: true,
+          logo: true,
+        },
+      },
+    },
+  },
   _count: { select: { collaborations: true } },
 };
 

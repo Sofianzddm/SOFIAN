@@ -88,13 +88,12 @@ async function commitFrance(opts: {
 }): Promise<CartoAiCommitResult> {
   const company = opts.company.trim();
   const allRows = opts.selectedRows.slice(0, CARTO_AI_MAX_CONTACTS);
-  // Agences → Partner / file Agences (jamais outreach clients).
+  // Agences → aussi Partner / Prospection Agences, MAIS restent sur la fiche
+  // marque pour l'enrichissement (BrandEnrichPanel). Ne plus les retirer.
   const agencyRows = opts.cannesIsolated
     ? []
     : allRows.filter((r) => isCartoAgencyRow({ perimetre: r.perimetre }));
-  const rows = opts.cannesIsolated
-    ? allRows
-    : allRows.filter((r) => !isCartoAgencyRow({ perimetre: r.perimetre }));
+  const rows = allRows;
 
   let marqueId = opts.marqueId?.trim() || "";
   if (marqueId) {
@@ -386,12 +385,12 @@ async function commitBenelux(opts: {
 }): Promise<CartoAiCommitResult> {
   const companyName = opts.company.trim();
   const allRows = opts.selectedRows.slice(0, CARTO_AI_MAX_CONTACTS);
+  // Agences → aussi Partner / Prospection Agences, MAIS restent sur la fiche
+  // Benelux pour l'enrichissement. Ne plus les retirer de la liste.
   const agencyRows = allRows.filter((r) =>
     isCartoAgencyRow({ perimetre: r.perimetre })
   );
-  const rows = allRows.filter(
-    (r) => !isCartoAgencyRow({ perimetre: r.perimetre })
-  );
+  const rows = allRows;
 
   let companyId = opts.companyId?.trim() || "";
   if (companyId) {

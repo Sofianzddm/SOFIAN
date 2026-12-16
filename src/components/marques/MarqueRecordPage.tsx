@@ -959,11 +959,13 @@ export default function MarqueRecordPage({
   };
 
   const linkAgencyToMarque = async (partnerId: string, partnerName: string) => {
-    if (!marque?.id || agencyLinkBusy) return;
+    const targetMarqueId =
+      (!isBenelux ? marque?.id : marque?.linkedMarqueId) || null;
+    if (!targetMarqueId || agencyLinkBusy) return;
     setAgencyLinkBusy(true);
     setAgencyLinkFlash(null);
     try {
-      const res = await fetch(`/api/marques/${marque.id}/partners`, {
+      const res = await fetch(`/api/marques/${targetMarqueId}/partners`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ partnerId }),
@@ -983,11 +985,13 @@ export default function MarqueRecordPage({
 
   const createAndLinkAgency = async () => {
     const name = agencyLinkQuery.trim();
-    if (!marque?.id || !name || agencyLinkBusy) return;
+    const targetMarqueId =
+      (!isBenelux ? marque?.id : marque?.linkedMarqueId) || null;
+    if (!targetMarqueId || !name || agencyLinkBusy) return;
     setAgencyLinkBusy(true);
     setAgencyLinkFlash(null);
     try {
-      const res = await fetch(`/api/marques/${marque.id}/partners`, {
+      const res = await fetch(`/api/marques/${targetMarqueId}/partners`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ partnerName: name }),
@@ -1006,13 +1010,15 @@ export default function MarqueRecordPage({
   };
 
   const unlinkAgencyFromMarque = async (partnerId: string, partnerName: string) => {
-    if (!marque?.id || agencyUnlinkBusyId) return;
-    if (!confirm(`Retirer ${partnerName} des agences de ${marque.nom} ?`)) return;
+    const targetMarqueId =
+      (!isBenelux ? marque?.id : marque?.linkedMarqueId) || null;
+    if (!targetMarqueId || agencyUnlinkBusyId) return;
+    if (!confirm(`Retirer ${partnerName} des agences de ${marque?.nom} ?`)) return;
     setAgencyUnlinkBusyId(partnerId);
     setAgencyLinkFlash(null);
     try {
       const res = await fetch(
-        `/api/marques/${marque.id}/partners?partnerId=${encodeURIComponent(partnerId)}`,
+        `/api/marques/${targetMarqueId}/partners?partnerId=${encodeURIComponent(partnerId)}`,
         { method: "DELETE" }
       );
       const data = await res.json().catch(() => ({}));
@@ -1749,10 +1755,27 @@ export default function MarqueRecordPage({
     .reduce((acc, c) => acc + Number(c.montantBrut), 0);
   /** Tous les contacts CRM (hors AO) — lookup drawer / sync. */
   const crmContacts = marque.contacts.filter((c) => c.source !== "AO");
+  const partnerLinksEarly = marque.partners || [];
+  /** Domaine connu / périmètre « Agence … » / nom d’une agence déjà liée. */
+  const isAgencyContactOnFiche = (c: (typeof crmContacts)[number]) => {
+    if (isAgencySideContact(c)) return true;
+    const perim = (c.perimetre || "").trim().toLowerCase();
+    if (!perim) return false;
+    return partnerLinksEarly.some((p) => {
+      const n = p.partner.name.toLowerCase();
+      const bare = perim.replace(/^(?:autre\s+)?agence\s+/i, "").trim();
+      return (
+        perim.includes(n) ||
+        bare === n ||
+        n.includes(bare) ||
+        bare.includes(n)
+      );
+    });
+  };
   /** Domaine connu OU périmètre « Agence … » → onglet Agences, pas client direct. */
-  const agencyContacts = crmContacts.filter(isAgencySideContact);
+  const agencyContacts = crmContacts.filter(isAgencyContactOnFiche);
   /** Clients directs de la marque. */
-  const directContacts = crmContacts.filter((c) => !isAgencySideContact(c));
+  const directContacts = crmContacts.filter((c) => !isAgencyContactOnFiche(c));
   const contactsInCycle = directContacts.filter((c) =>
     (c.outreachTargets || []).some((t) => t.status !== "STOPPED")
   ).length;
@@ -2051,10 +2074,10 @@ export default function MarqueRecordPage({
     }
   };
 
-  const partnerLinks = marque.partners || [];
+  const partnerLinks = partnerLinksEarly;
   /** Pistes agence hors domaine connu (périmètre / slug partner) — pas encore en Partner. */
   const agencyContactHints = crmContacts.filter((c) => {
-    if (isAgencySideContact(c)) return false; // déjà dans agencyContacts
+    if (isAgencyContactOnFiche(c)) return false; // déjà dans agencyContacts
     const email = (c.email || "").toLowerCase();
     if (!email.includes("@")) return false;
     const domain = email.split("@")[1] || "";
@@ -2076,23 +2099,26 @@ export default function MarqueRecordPage({
     );
   });
 
+  /** Id CRM pour lier des agences : FR = marque ; BE = fiche FR jumelle. */
+  const agencyLinkMarqueId =
+    (!isBenelux ? marque.id : marque.linkedMarqueId) || null;
+  const canLinkAgencies =
+    Boolean(agencyLinkMarqueId) &&
+    (canFullCrm || (isBenelux && canOutreach));
+
   const TABS = [
     { id: "overview" as const, label: "Overview", icon: Building2, badge: null as number | null },
     { id: "activite" as const, label: "Activité", icon: Activity, badge: null as number | null },
     { id: "contacts" as const, label: "Contacts", icon: Users, badge: directContacts.length || null },
-    ...(!isBenelux
-      ? [
-          {
-            id: "agences" as const,
-            label: "Agences",
-            icon: Briefcase,
-            badge: (partnerLinks.length ||
-              agencyContacts.length ||
-              agencyContactHints.length ||
-              null) as number | null,
-          },
-        ]
-      : []),
+    {
+      id: "agences" as const,
+      label: "Agences",
+      icon: Briefcase,
+      badge: (partnerLinks.length ||
+        agencyContacts.length ||
+        agencyContactHints.length ||
+        null) as number | null,
+    },
     ...(cartoContacts.length > 0 || cartoFiles.length > 0
       ? [{ id: "carto" as const, label: "Cartographie", icon: FileSpreadsheet, badge: (cartoContacts.length || null) as number | null }]
       : []),
@@ -3614,7 +3640,7 @@ export default function MarqueRecordPage({
             )}
 
             {/* ============ Agences ============ */}
-            {activeTab === "agences" && !isBenelux && (
+            {activeTab === "agences" && (
               <div className="rounded-xl bg-white ring-1 ring-black/[0.06] overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-black/[0.06]">
                   <div className="text-[13px] text-gray-500">
@@ -3634,10 +3660,13 @@ export default function MarqueRecordPage({
                   </div>
                   <p className="text-[11px] text-gray-400 max-w-sm text-right leading-snug">
                     Lie manuellement ou via carto — emails @monks.com, @woo.paris… vivent ici.
+                    {isBenelux && !agencyLinkMarqueId
+                      ? " Lie d’abord la fiche France pour rattacher des agences."
+                      : ""}
                   </p>
                 </div>
 
-                {canFullCrm && (
+                {canLinkAgencies && (
                   <div className="px-5 py-3 border-b border-black/[0.04] bg-[#FAF9F7]/60 relative">
                     <div className="flex items-center gap-2 rounded-lg border border-black/[0.08] bg-white px-3 py-2">
                       <Search className="w-4 h-4 text-gray-400 shrink-0" />

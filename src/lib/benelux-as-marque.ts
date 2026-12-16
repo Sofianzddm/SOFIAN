@@ -36,6 +36,19 @@ export type LinkedMarqueCrm = {
     statut: string;
     talent: { prenom: string; nom: string };
   }>;
+  partners?: Array<{
+    id: string;
+    source: string;
+    createdAt: string | Date;
+    partner: {
+      id: string;
+      name: string;
+      slug: string;
+      market: string;
+      isActive: boolean;
+      logo: string | null;
+    };
+  }>;
   _count: { collaborations: number };
 };
 
@@ -169,6 +182,13 @@ export function beneluxCompanyToMarqueDetail(
     parent: null,
     children: [],
     sousMarqueContacts: [],
+    partners: (linked?.partners || []).map((p) => ({
+      id: p.id,
+      source: p.source,
+      createdAt:
+        typeof p.createdAt === "string" ? p.createdAt : p.createdAt.toISOString(),
+      partner: p.partner,
+    })),
     _count: { collaborations: linked?._count.collaborations ?? collaborations.length },
     market: "BENELUX" as const,
     linkedMarqueId: linked?.id ?? company.linkedMarqueId ?? null,

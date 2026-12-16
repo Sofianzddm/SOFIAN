@@ -21,7 +21,9 @@ import {
   agencyNameFromEmailDomain,
   agencyNameFromPerimetre,
   inferPartnerMarket,
+  inferPartnerMarketFromEvidence,
   isAgencyAsClientMarque,
+  isNotAgencyBrandName,
   type PartnerMarket,
 } from "@/lib/agency-domains";
 import { tryEnrollAgencyAfterEmailComplete } from "@/lib/agency-contact-email";
@@ -31,13 +33,23 @@ export {
   agencyNameFromEmailDomain,
   agencyNameFromPerimetre,
   inferPartnerMarket,
+  inferPartnerMarketFromEvidence,
   isAgencyAsClientMarque,
+  isNotAgencyBrandName,
 };
 export type { PartnerMarket };
 
 /** Alias de noms Partner déjà en base → nom canonique. */
 const AGENCY_NAME_ALIASES: Record<string, string[]> = {
-  "WOÔ": ["WOÔ", "WOO", "Woo", "WOO Paris", "WOO - Groupe L'oreal", "WOO - Groupe L’oreal"],
+  "WOÔ": [
+    "WOÔ",
+    "WOO",
+    "Woo",
+    "WOO Paris",
+    "WOO - Groupe L'oreal",
+    "WOO - Groupe L’oreal",
+    "WOÔ (groupe Olyn)",
+  ],
   "Nice Work": ["Nice Work", "NiceWork", "Nice Work Paris", "Nice work"],
   Monks: ["Monks", "MediaMonks", "Media Monks", "MEDIA MONKS PARIS", "Monks Paris"],
   YKONE: ["YKONE", "Ykone"],
@@ -45,6 +57,49 @@ const AGENCY_NAME_ALIASES: Record<string, string[]> = {
   Obviously: ["Obviously", "Obviously.com"],
   "The Utopia": ["The Utopia", "theutopia", "Utopia"],
   Burson: ["Burson", "Burson Global", "BCW"],
+  "Allegria Paris": ["Allegria Paris", "allegriaparis", "Allegria"],
+  "WE MAJE": ["WE MAJE", "We Maje", "WeMaje", "WE MAJE DAYS"],
+  Newscreen: ["Newscreen", "New screen", "New Screen"],
+  "Marie-Antoinette": ["Marie-Antoinette", "Marie Antoinette"],
+  "Øconnection": [
+    "Øconnection",
+    "Oconnection",
+    "O Connection",
+    "Øconnection / Øcube",
+    "Ocube",
+  ],
+  "Jack Taylor": ["Jack Taylor", "Jack Taylor Worldwide"],
+  "Dire Agency": ["Dire Agency", "Dire"],
+  "Havas Play France": ["Havas Play France", "Havas Play"],
+  UPR: ["UPR", "UPR Benelux"],
+  "187 COM": ["187 COM", "187", "187com"],
+  DEPT: ["DEPT", "DEPT®", "Deptagency", "Dept Agency"],
+  "Meet Up Agency": ["Meet Up Agency", "Meet Up", "meetupagency", "Meetup Agency"],
+  Monet: ["Monet", "Monet RP"],
+  MNSTR: ["MNSTR", "MNSTR, cite Hasbro"],
+  FCINQ: ["FCINQ", "FCINQ — Groupe Australie.GAD", "FCINQ - Groupe Australie.GAD"],
+  "Publicis Consultants": [
+    "Publicis Consultants",
+    "Publicis Consultat",
+    "Publicis Consultant",
+  ],
+  "Pascale Venot": [
+    "Pascale Venot",
+    "Bureau de Presse Pascale Venot",
+  ],
+  "BeInfluence France": ["BeInfluence France", "BeInfluence"],
+  "Progress Communications": [
+    "Progress Communications",
+    "Progress Communications Belgium",
+  ],
+  "Fuse France": ["Fuse France", "Fuse"],
+  Dresscode: ["Dresscode", "Dresscode Press Office"],
+  Wonderful: [
+    "Wonderful",
+    "Wonderful - Full Influence",
+    "Wonderful / Full Influence",
+  ],
+  Reeach: ["Reeach", "Reeach Agency"],
 };
 
 async function findPartnerByCanonicalOrAlias(
@@ -53,14 +108,20 @@ async function findPartnerByCanonicalOrAlias(
   const aliases = AGENCY_NAME_ALIASES[canonicalName] || [canonicalName];
   for (const alias of aliases) {
     const hit = await prisma.partner.findFirst({
-      where: { name: { equals: alias, mode: "insensitive" } },
+      where: {
+        name: { equals: alias, mode: "insensitive" },
+        isActive: true,
+        NOT: { name: { contains: "[fusionné" } },
+      },
       select: { id: true, name: true, slug: true, market: true },
     });
     if (hit) return hit;
   }
-  // Contient (ex. "WOO - Groupe L'oreal")
+  // Contient (ex. "WOO - Groupe L'oreal") — privilégie les fiches actives.
   const fuzzy = await prisma.partner.findFirst({
     where: {
+      isActive: true,
+      NOT: { name: { contains: "[fusionné" } },
       OR: aliases.map((a) => ({
         name: { contains: a, mode: "insensitive" as const },
       })),
@@ -93,30 +154,111 @@ export async function generateUniquePartnerSlug(baseSlug: string): Promise<strin
 }
 
 /**
- * Passe Partner.market (+ targets agence encore ouverts) en BENELUX.
- * Ne rétrograde jamais BENELUX → FR (évite de ranger une agence BE en FR
- * « par accident » ; l'import UI peut forcer via un update dédié).
+ * Aligne Partner.market (+ targets ouverts) sur un marché cible.
+ * Autorise FR ↔ BENELUX quand les preuves (emails / nom) le demandent —
+ * le hint carto BE ne doit plus laisser une agence .fr coincée en BENELUX.
  */
-async function promotePartnerToBenelux(partner: {
-  id: string;
-  market: string;
-}): Promise<{ id: string; name: string; slug: string; market: string } | null> {
-  if (partner.market === "BENELUX") return null;
+async function setPartnerMarket(
+  partner: { id: string; market: string },
+  market: PartnerMarket
+): Promise<{ id: string; name: string; slug: string; market: string } | null> {
+  if (partner.market === market) return null;
 
   const updated = await prisma.partner.update({
     where: { id: partner.id },
-    data: { market: "BENELUX" },
+    data: { market },
     select: { id: true, name: true, slug: true, market: true },
   });
   await prisma.agencyOutreachTarget.updateMany({
     where: {
       partnerId: partner.id,
       status: { in: ["TO_CONTACT", "WAITING", "TO_RECONTACT"] },
-      market: { not: "BENELUX" },
+      market: { not: market },
     },
-    data: { market: "BENELUX" },
+    data: { market },
   });
   return updated;
+}
+
+async function promotePartnerToBenelux(partner: {
+  id: string;
+  market: string;
+}): Promise<{ id: string; name: string; slug: string; market: string } | null> {
+  return setPartnerMarket(partner, "BENELUX");
+}
+
+/**
+ * Recalcule le marché d'une agence à partir de son nom + emails contacts.
+ * Corrige les bascules erronées (agence FR vue depuis une carto BE → BENELUX).
+ */
+export async function reconcilePartnerMarket(partnerId: string): Promise<{
+  id: string;
+  name: string;
+  slug: string;
+  market: string;
+  changed: boolean;
+  from: string;
+  to: string;
+}> {
+  const partner = await prisma.partner.findUnique({
+    where: { id: partnerId },
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+      market: true,
+      contactEmail: true,
+      agencyContacts: {
+        where: { excluded: false },
+        select: { email: true },
+        take: 200,
+      },
+    },
+  });
+  if (!partner) {
+    throw new Error(`Partner introuvable: ${partnerId}`);
+  }
+
+  const emails = [
+    partner.contactEmail,
+    ...partner.agencyContacts.map((c) => c.email),
+  ];
+  const to = inferPartnerMarketFromEvidence({
+    name: partner.name,
+    emails,
+  });
+  const from = partner.market === "BENELUX" ? "BENELUX" : "FR";
+  if (from === to) {
+    return {
+      id: partner.id,
+      name: partner.name,
+      slug: partner.slug,
+      market: from,
+      changed: false,
+      from,
+      to,
+    };
+  }
+
+  const updated = await setPartnerMarket(partner, to);
+  return {
+    id: partner.id,
+    name: updated?.name || partner.name,
+    slug: updated?.slug || partner.slug,
+    market: to,
+    changed: true,
+    from,
+    to,
+  };
+}
+
+function canonicalPartnerName(raw: string): string {
+  const key = raw.trim().toLowerCase();
+  for (const [canon, aliases] of Object.entries(AGENCY_NAME_ALIASES)) {
+    if (canon.toLowerCase() === key) return canon;
+    if (aliases.some((a) => a.toLowerCase() === key)) return canon;
+  }
+  return raw.trim();
 }
 
 export async function findOrCreatePartnerByName(
@@ -124,25 +266,41 @@ export async function findOrCreatePartnerByName(
   createdBy?: string | null,
   marketHint?: PartnerMarket | null
 ): Promise<{ id: string; name: string; slug: string; market: string }> {
-  const trimmed = name.trim();
-  // Signaux nom/email seuls : « Top Secret BE », @x.be → corrige une fiche FR.
-  // Hint = contexte (enrichissement BE / import) : sert à la création, pas à
-  // reclasse une agence FR connue (Nice Work) en BENELUX.
+  const trimmed = canonicalPartnerName(name);
+  // Signaux nom seuls : « Top Secret BE » → BENELUX.
+  // Hint = contexte (enrichissement BE / import) : sert à la création SEULEMENT
+  // si le nom ne tranche pas. Ne reclasse jamais une fiche existante via hint
+  // (Nice Work vue depuis une marque BE reste FR).
   const fromSignals = inferPartnerMarket({ name: trimmed });
   const createMarket = inferPartnerMarket({
     name: trimmed,
     hint: marketHint,
   });
 
+  // Alias connus (WOO Paris → WOÔ, etc.) avant toute création.
+  const viaAlias = await findPartnerByCanonicalOrAlias(trimmed);
+  if (viaAlias) {
+    if (fromSignals === "BENELUX" && viaAlias.market !== "BENELUX") {
+      const aligned = await promotePartnerToBenelux(viaAlias);
+      return aligned || viaAlias;
+    }
+    return viaAlias;
+  }
+
   const existing = await prisma.partner.findFirst({
-    where: { name: { equals: trimmed, mode: "insensitive" } },
+    where: {
+      name: { equals: trimmed, mode: "insensitive" },
+      isActive: true,
+      NOT: { name: { contains: "[fusionné" } },
+    },
     select: { id: true, name: true, slug: true, market: true },
   });
   if (existing) {
-    if (fromSignals === "BENELUX") {
+    if (fromSignals === "BENELUX" && existing.market !== "BENELUX") {
       const aligned = await promotePartnerToBenelux(existing);
       return aligned || existing;
     }
+    // Ne PAS forcer BENELUX depuis un hint carto BE sur une fiche déjà FR.
     return existing;
   }
 
@@ -155,7 +313,7 @@ export async function findOrCreatePartnerByName(
       select: { id: true, name: true, slug: true, market: true },
     });
     if (bySlug) {
-      if (fromSignals === "BENELUX") {
+      if (fromSignals === "BENELUX" && bySlug.market !== "BENELUX") {
         const aligned = await promotePartnerToBenelux(bySlug);
         return aligned || bySlug;
       }
@@ -877,7 +1035,7 @@ export async function ingestCartoAgencyContacts(opts: {
       agencyNameFromEmailDomain(row.email) ||
       looseAgencyNameFromPerimetre(row.perimetre) ||
       null;
-    if (!agencyName) {
+    if (!agencyName || isNotAgencyBrandName(agencyName)) {
       skipped += 1;
       continue;
     }
@@ -985,6 +1143,16 @@ export async function ingestCartoAgencyContacts(opts: {
     }
   }
 
+  // Ré-aligne le marché sur les emails réellement ingérés (évite agence FR
+  // créée via hint BENELUX d'une carto BE).
+  for (const p of partners) {
+    try {
+      await reconcilePartnerMarket(p.id);
+    } catch (e) {
+      console.warn("[agency-partner] reconcile market:", p.name, e);
+    }
+  }
+
   return { created, queued, enrolled, skipped, partners };
 }
 
@@ -997,7 +1165,14 @@ function looseAgencyNameFromPerimetre(
   const after = raw.match(/\bagence\s+(.+)$/i);
   if (after?.[1]) {
     const name = after[1].trim().replace(/\s+/g, " ");
-    if (name && !/^marque$/i.test(name) && !/^groupe$/i.test(name)) return name;
+    if (
+      name &&
+      !/^marque$/i.test(name) &&
+      !/^groupe$/i.test(name) &&
+      !isNotAgencyBrandName(name)
+    ) {
+      return name;
+    }
   }
   return null;
 }
@@ -1010,9 +1185,11 @@ export function isCartoAgencyRow(row: {
   perimetre?: string | null;
   email?: string | null;
 }): boolean {
-  return Boolean(
+  const name =
     agencyNameFromPerimetre(row.perimetre) ||
-      agencyNameFromEmailDomain(row.email) ||
-      looseAgencyNameFromPerimetre(row.perimetre)
-  );
+    agencyNameFromEmailDomain(row.email) ||
+    looseAgencyNameFromPerimetre(row.perimetre);
+  if (!name) return false;
+  if (isNotAgencyBrandName(name)) return false;
+  return true;
 }

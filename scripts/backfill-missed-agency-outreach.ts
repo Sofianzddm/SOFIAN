@@ -199,29 +199,19 @@ async function main() {
         continue;
       }
 
-      // Marché = source (FR fiche → FR, BE fiche → BENELUX), sauf signal fort contraire
-      const market =
-        row.market === "BENELUX"
-          ? "BENELUX"
-          : inferPartnerMarket({
-                name: agencyName,
-                email: row.email,
-                hint: "FR",
-              }) === "BENELUX"
-            ? "BENELUX"
-            : "FR";
+      // Marché = preuves (email / nom agence). Le marché de la fiche marque
+      // source n'est qu'un hint : une agence .fr vue sur une carto BE reste FR.
+      const market = inferPartnerMarket({
+        name: agencyName,
+        email: row.email,
+        hint: row.market,
+      });
 
-      const cacheKey = `${agencyName.toLowerCase()}::${market}`;
+      const cacheKey = agencyName.toLowerCase();
       let partner = partnerCache.get(cacheKey);
       if (!partner) {
         partner = await findOrCreatePartnerByName(agencyName, ACTOR, market);
-        if (partner.market !== market) {
-          await prisma.partner.update({
-            where: { id: partner.id },
-            data: { market },
-          });
-          partner = { ...partner, market };
-        }
+        // Ne jamais écraser un Partner existant avec le marché de la source carto.
         partnerCache.set(cacheKey, partner);
       }
 

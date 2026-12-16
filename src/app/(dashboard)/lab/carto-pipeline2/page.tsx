@@ -1354,7 +1354,8 @@ export default function CartoAiPipelineChatLabPage() {
                   /agency-outreach
                 </Link>
               ) : null}
-              . Ils ne restent plus sur la fiche marque.
+              . Ils restent aussi ici pour l’enrichissement + sur la fiche
+              client ; le cycle part en Prospection Agences (pas clients).
             </p>
           </div>
         ) : null}
