@@ -51,6 +51,7 @@ export const KNOWN_AGENCY_DOMAINS: Record<string, string> = {
   "obviously.com": "Obviously",
   "obvious.ly": "Obviously",
   "reech.com": "Reech",
+  "reech.fr": "Reech",
   "beastly.fr": "Beastly",
   "beastly.com": "Beastly",
   "grenadine-rp.com": "Grenadine RP",
@@ -62,6 +63,8 @@ export const KNOWN_AGENCY_DOMAINS: Record<string, string> = {
   "agencestephanieprotet.com": "Agence Stéphanie Protet",
   "gmprconsulting.it": "GM/PR",
   "talkie.be": "Walkie Talkie",
+  "top-secret.be": "Top Secret Communication",
+  "topsecret.be": "Top Secret Communication",
   "heaven.paris": "Heaven",
   "joeo.fr": "JO&O",
   "socialplayground.fr": "Social Playground",
@@ -101,6 +104,7 @@ const PERIMETRE_AGENCY_HINTS: { re: RegExp; name: string }[] = [
   { re: /\bburson\b/i, name: "Burson" },
   { re: /\bmonks\b/i, name: "Monks" },
   { re: /\bst[ée]phanie\s*protet\b/i, name: "Agence Stéphanie Protet" },
+  { re: /\btop\s*secret\b/i, name: "Top Secret Communication" },
 ];
 
 /**
@@ -132,4 +136,87 @@ export function isAgencySideContact(c: {
   return Boolean(
     agencyNameFromEmailDomain(c.email) || agencyNameFromPerimetre(c.perimetre)
   );
+}
+
+/**
+ * Exception métier : certaines agences peuvent aussi être prospectées en
+ * Outreach Clients FR (coexistence avec Prospection Agences).
+ * Domaine email → nom Partner / Marque canonique.
+ */
+export const CLIENT_AGENCY_SIBLING_DOMAINS: Record<string, string> = {
+  "reech.com": "Reech",
+  "reech.fr": "Reech",
+};
+
+export function clientAgencySiblingName(
+  rawEmail: string | null | undefined
+): string | null {
+  const domain = emailDomain(rawEmail);
+  if (!domain || GENERIC_EMAIL_DOMAINS.has(domain)) return null;
+  return CLIENT_AGENCY_SIBLING_DOMAINS[domain] || null;
+}
+
+/** True si la fiche marque EST l'agence elle-même (prospection directe). */
+export function isAgencyAsClientMarque(
+  marqueNom: string | null | undefined,
+  rawEmail: string | null | undefined
+): boolean {
+  const agency = clientAgencySiblingName(rawEmail);
+  if (!agency) return false;
+  const n = (marqueNom || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "");
+  const a = agency
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "");
+  return Boolean(n && a && (n === a || n.startsWith(a) || a.startsWith(n)));
+}
+
+export type PartnerMarket = "FR" | "BENELUX";
+
+/**
+ * Marché Partner (Prospection Agences).
+ * Priorité : TLD / suffixe pays dans le nom → référentiel domaines connus →
+ * hint de contexte (enrichissement BE) → FR.
+ * Ex. « Top Secret BE », « @talkie.be » → BENELUX ;
+ * Nice Work vu depuis une marque BE reste FR.
+ */
+export function inferPartnerMarket(opts: {
+  name?: string | null;
+  email?: string | null;
+  hint?: PartnerMarket | null;
+}): PartnerMarket {
+  const domain = emailDomain(opts.email);
+  if (domain && /\.(be|nl|lu)$/i.test(domain)) return "BENELUX";
+
+  const name = (opts.name || "").trim();
+  if (name) {
+    if (
+      /\b(belgique|belgium|belux|benelux|nederland|netherlands|luxembourg)\b/i.test(
+        name
+      )
+    ) {
+      return "BENELUX";
+    }
+    // Convention CRM : « Top Secret BE », « Agence X NL »
+    if (/\s+(be|nl|lu|belux)\s*$/i.test(name)) return "BENELUX";
+
+    const nameKey = name.toLowerCase();
+    for (const [d, agency] of Object.entries(KNOWN_AGENCY_DOMAINS)) {
+      if (agency.toLowerCase() !== nameKey) continue;
+      return /\.(be|nl|lu)$/i.test(d) ? "BENELUX" : "FR";
+    }
+  }
+
+  // Domaine déjà dans le référentiel (ex. @nicework.fr) → marché du domaine.
+  if (domain && KNOWN_AGENCY_DOMAINS[domain]) {
+    return /\.(be|nl|lu)$/i.test(domain) ? "BENELUX" : "FR";
+  }
+
+  if (opts.hint === "BENELUX" || opts.hint === "FR") return opts.hint;
+  return "FR";
 }

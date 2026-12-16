@@ -9,7 +9,7 @@
  * Le mail peut contenir le token {{agence.lien}} → lien talent book /partners.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -82,6 +82,18 @@ const ALLOWED = ["ADMIN", "HEAD_OF_SALES"];
 type TargetStatus = "TO_CONTACT" | "WAITING" | "TO_RECONTACT" | "STOPPED";
 type ListTab = TargetStatus | "INVALID_EMAIL";
 type Market = "FR" | "BENELUX";
+
+/** Dernier marché choisi (évite le flash FR → BENELUX au chargement). */
+function readStoredAgencyMarket(): Market {
+  if (typeof window === "undefined") return "FR";
+  try {
+    const saved = window.localStorage.getItem("agency-outreach.market");
+    if (saved === "BENELUX" || saved === "FR") return saved;
+  } catch {
+    /* private mode / quota */
+  }
+  return "FR";
+}
 
 type TouchSummary = {
   id: string;
@@ -376,7 +388,13 @@ export default function AgencyOutreachPage() {
   const [activeTab, setActiveTab] = useState<ListTab>("TO_CONTACT");
   // Marché actif : FR (agences françaises) ou BENELUX (agences belges / Benelux).
   // Filtre la liste et sert de valeur par défaut aux ajouts / imports.
+  // Hydraté depuis localStorage avant le 1er fetch (sinon flash FR puis BENELUX).
   const [market, setMarket] = useState<Market>("FR");
+  const [marketReady, setMarketReady] = useState(false);
+  const marketRef = useRef<Market>(market);
+  marketRef.current = market;
+  /** Cache par marché : bascule FR ↔ BENELUX sans vider la liste ni spinner. */
+  const targetsCacheRef = useRef<Partial<Record<Market, Target[]>>>({});
   const [searchTerm, setSearchTerm] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   /** Sous-filtres de la file En attente (campagne vacances / envois programmés). */
@@ -465,22 +483,33 @@ export default function AgencyOutreachPage() {
     onUpdate: () => setBodyTick((n) => n + 1),
   });
 
-  const loadTargets = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch(`/api/agency-outreach/targets?market=${market}`, {
-        credentials: "include",
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Chargement impossible");
-      setTargets(Array.isArray(data.targets) ? data.targets : []);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Erreur réseau");
-    } finally {
-      setLoading(false);
-    }
-  }, [market]);
+  const loadTargets = useCallback(
+    async (opts?: { market?: Market; silent?: boolean }) => {
+      const requested = opts?.market ?? marketRef.current;
+      const hasCache = Array.isArray(targetsCacheRef.current[requested]);
+      // Spinner uniquement s'il n'y a rien à afficher pour ce marché.
+      if (!opts?.silent && !hasCache) setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/agency-outreach/targets?market=${requested}`, {
+          credentials: "include",
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Chargement impossible");
+        const list: Target[] = Array.isArray(data.targets) ? data.targets : [];
+        targetsCacheRef.current[requested] = list;
+        // Ignore une réponse périmée si l'utilisateur a déjà basculé de marché.
+        if (marketRef.current !== requested) return;
+        setTargets(list);
+      } catch (e) {
+        if (marketRef.current !== requested) return;
+        setError(e instanceof Error ? e.message : "Erreur réseau");
+      } finally {
+        if (marketRef.current === requested) setLoading(false);
+      }
+    },
+    []
+  );
 
   const loadPartners = useCallback(async () => {
     setPartnersLoading(true);
@@ -510,30 +539,43 @@ export default function AgencyOutreachPage() {
     }
   }, []);
 
-  // Restaure le dernier marché choisi (persisté entre sessions).
+  // Restaure le marché AVANT le 1er fetch (évite charger FR puis recharger BENELUX).
   useEffect(() => {
-    const saved =
-      typeof window !== "undefined"
-        ? window.localStorage.getItem("agency-outreach.market")
-        : null;
-    if (saved === "BENELUX" || saved === "FR") {
-      setMarket(saved);
-      setNewContact((p) => ({ ...p, market: saved }));
-    }
+    const saved = readStoredAgencyMarket();
+    setMarket(saved);
+    setNewContact((p) => ({ ...p, market: saved }));
+    setMarketReady(true);
   }, []);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem("agency-outreach.market", market);
-    }
-  }, [market]);
+    if (!marketReady || typeof window === "undefined") return;
+    window.localStorage.setItem("agency-outreach.market", market);
+  }, [market, marketReady]);
 
   useEffect(() => {
-    if (sessionStatus === "authenticated" && allowed) {
-      loadTargets();
-      loadTemplates();
+    if (!marketReady || sessionStatus !== "authenticated" || !allowed) return;
+    const cached = targetsCacheRef.current[market];
+    if (cached) {
+      setTargets(cached);
+      setLoading(false);
+      // Rafraîchit en arrière-plan sans vider l'UI.
+      void loadTargets({ market, silent: true });
+    } else {
+      void loadTargets({ market });
     }
-  }, [sessionStatus, allowed, loadTargets, loadTemplates]);
+    void loadTemplates();
+  }, [sessionStatus, allowed, market, marketReady, loadTargets, loadTemplates]);
+
+  // Précharge l'autre marché pour une bascule instantanée au prochain clic.
+  useEffect(() => {
+    if (!marketReady || sessionStatus !== "authenticated" || !allowed) return;
+    const other: Market = market === "FR" ? "BENELUX" : "FR";
+    if (targetsCacheRef.current[other]) return;
+    const t = window.setTimeout(() => {
+      void loadTargets({ market: other, silent: true });
+    }, 400);
+    return () => window.clearTimeout(t);
+  }, [market, marketReady, sessionStatus, allowed, loadTargets]);
 
   const applyTemplate = (id: string) => {
     setTemplateId(id);
@@ -1184,9 +1226,19 @@ export default function AgencyOutreachPage() {
                   key={m}
                   type="button"
                   onClick={() => {
-                    setMarket(m);
+                    if (m === market) return;
                     setSelected(new Set());
                     setNewContact((p) => ({ ...p, market: m }));
+                    // Affiche tout de suite le cache (ou vide) — pas de saut spinner.
+                    const cached = targetsCacheRef.current[m];
+                    if (cached) {
+                      setTargets(cached);
+                      setLoading(false);
+                    } else {
+                      setTargets([]);
+                      setLoading(true);
+                    }
+                    setMarket(m);
                   }}
                   className="px-3 py-2 text-sm font-semibold transition"
                   style={

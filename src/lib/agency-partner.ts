@@ -20,6 +20,9 @@ import {
   KNOWN_AGENCY_DOMAINS,
   agencyNameFromEmailDomain,
   agencyNameFromPerimetre,
+  inferPartnerMarket,
+  isAgencyAsClientMarque,
+  type PartnerMarket,
 } from "@/lib/agency-domains";
 import { tryEnrollAgencyAfterEmailComplete } from "@/lib/agency-contact-email";
 
@@ -27,7 +30,10 @@ export {
   KNOWN_AGENCY_DOMAINS,
   agencyNameFromEmailDomain,
   agencyNameFromPerimetre,
+  inferPartnerMarket,
+  isAgencyAsClientMarque,
 };
+export type { PartnerMarket };
 
 /** Alias de noms Partner déjà en base → nom canonique. */
 const AGENCY_NAME_ALIASES: Record<string, string[]> = {
@@ -86,16 +92,59 @@ export async function generateUniquePartnerSlug(baseSlug: string): Promise<strin
   }
 }
 
+/**
+ * Passe Partner.market (+ targets agence encore ouverts) en BENELUX.
+ * Ne rétrograde jamais BENELUX → FR (évite de ranger une agence BE en FR
+ * « par accident » ; l'import UI peut forcer via un update dédié).
+ */
+async function promotePartnerToBenelux(partner: {
+  id: string;
+  market: string;
+}): Promise<{ id: string; name: string; slug: string; market: string } | null> {
+  if (partner.market === "BENELUX") return null;
+
+  const updated = await prisma.partner.update({
+    where: { id: partner.id },
+    data: { market: "BENELUX" },
+    select: { id: true, name: true, slug: true, market: true },
+  });
+  await prisma.agencyOutreachTarget.updateMany({
+    where: {
+      partnerId: partner.id,
+      status: { in: ["TO_CONTACT", "WAITING", "TO_RECONTACT"] },
+      market: { not: "BENELUX" },
+    },
+    data: { market: "BENELUX" },
+  });
+  return updated;
+}
+
 export async function findOrCreatePartnerByName(
   name: string,
-  createdBy?: string | null
+  createdBy?: string | null,
+  marketHint?: PartnerMarket | null
 ): Promise<{ id: string; name: string; slug: string; market: string }> {
   const trimmed = name.trim();
+  // Signaux nom/email seuls : « Top Secret BE », @x.be → corrige une fiche FR.
+  // Hint = contexte (enrichissement BE / import) : sert à la création, pas à
+  // reclasse une agence FR connue (Nice Work) en BENELUX.
+  const fromSignals = inferPartnerMarket({ name: trimmed });
+  const createMarket = inferPartnerMarket({
+    name: trimmed,
+    hint: marketHint,
+  });
+
   const existing = await prisma.partner.findFirst({
     where: { name: { equals: trimmed, mode: "insensitive" } },
     select: { id: true, name: true, slug: true, market: true },
   });
-  if (existing) return existing;
+  if (existing) {
+    if (fromSignals === "BENELUX") {
+      const aligned = await promotePartnerToBenelux(existing);
+      return aligned || existing;
+    }
+    return existing;
+  }
 
   // Filet anti-doublon : même nom écrit différemment (accents, espaces,
   // ponctuation) → même slug normalisé → on réutilise la fiche existante.
@@ -105,7 +154,13 @@ export async function findOrCreatePartnerByName(
       where: { slug: baseSlug },
       select: { id: true, name: true, slug: true, market: true },
     });
-    if (bySlug) return bySlug;
+    if (bySlug) {
+      if (fromSignals === "BENELUX") {
+        const aligned = await promotePartnerToBenelux(bySlug);
+        return aligned || bySlug;
+      }
+      return bySlug;
+    }
   }
 
   const slug = await generateUniquePartnerSlug(baseSlug);
@@ -113,6 +168,7 @@ export async function findOrCreatePartnerByName(
     data: {
       name: trimmed,
       slug,
+      market: createMarket,
       ...(createdBy ? { createdBy } : {}),
     },
     select: { id: true, name: true, slug: true, market: true },
@@ -320,8 +376,13 @@ export async function syncMarqueAgenciesFromCartoContacts(opts: {
     if (!resolved) {
       resolved = await findOrCreatePartnerByName(
         entry.name,
-        opts.createdById || null
+        opts.createdById || null,
+        "FR"
       );
+    } else if (
+      inferPartnerMarket({ name: resolved.name }) === "BENELUX"
+    ) {
+      resolved = (await promotePartnerToBenelux(resolved)) || resolved;
     }
 
     const result = await linkPartnerToMarque({
@@ -387,6 +448,62 @@ export async function syncMarqueAgenciesFromCartoContacts(opts: {
  * Partner, exclusion outreach clients, enrôlement prospection agence.
  * Utilisé par lab/carto2 (Prêt enrichissement) et filet anti-enrôlement client.
  */
+async function resolvePartnerForRouting(opts: {
+  partnerId?: string | null;
+  overrideName?: string;
+  fromEmail?: { partnerId?: string; name: string } | null;
+  fromPerim?: string | null;
+  email?: string | null;
+  userId: string;
+  marketHint?: PartnerMarket | null;
+}): Promise<{ id: string; name: string; slug: string; market: string }> {
+  let partner = opts.partnerId
+    ? await prisma.partner.findUnique({
+        where: { id: opts.partnerId },
+        select: { id: true, name: true, slug: true, market: true },
+      })
+    : opts.fromEmail?.partnerId
+      ? await prisma.partner.findUnique({
+          where: { id: opts.fromEmail.partnerId },
+          select: { id: true, name: true, slug: true, market: true },
+        })
+      : null;
+
+  const canonical =
+    (opts.overrideName || "").trim() ||
+    opts.fromEmail?.name ||
+    opts.fromPerim ||
+    partner?.name ||
+    "Agence";
+
+  const market = inferPartnerMarket({
+    name: canonical,
+    email: opts.email,
+    hint: opts.marketHint,
+  });
+
+  if (!partner && (opts.overrideName || "").trim()) {
+    partner = await findOrCreatePartnerByName(
+      (opts.overrideName || "").trim(),
+      opts.userId,
+      market
+    );
+  }
+  if (!partner) {
+    partner = await findPartnerByCanonicalOrAlias(canonical);
+  }
+  if (!partner) {
+    partner = await findOrCreatePartnerByName(canonical, opts.userId, market);
+  } else if (
+    inferPartnerMarket({ name: partner.name, email: opts.email }) === "BENELUX"
+  ) {
+    partner =
+      (await promotePartnerToBenelux(partner)) || partner;
+  }
+
+  return partner;
+}
+
 export async function routeMarqueContactToAgencyProspecting(opts: {
   marqueId: string;
   marqueContactId: string;
@@ -397,6 +514,8 @@ export async function routeMarqueContactToAgencyProspecting(opts: {
   partnerName?: string | null;
   /** Override UI : forcer client direct (pas de routage agence). */
   forceClient?: boolean;
+  /** Contexte marché de la fiche source (FR enrichissement → FR). */
+  marketHint?: PartnerMarket | null;
 }): Promise<{
   routed: boolean;
   partnerId?: string;
@@ -416,13 +535,20 @@ export async function routeMarqueContactToAgencyProspecting(opts: {
       poste: true,
       language: true,
       perimetre: true,
+      marque: { select: { nom: true } },
     },
   });
   if (!contact) return { routed: false, enrolled: false };
 
   const email = (contact.email || "").trim().toLowerCase();
+  // Exception : prospection directe de l'agence-as-marque (ex. Reech en FR clients)
+  // → ne pas rerouter vers Prospection Agences.
+  if (isAgencyAsClientMarque(contact.marque?.nom, email)) {
+    return { routed: false, enrolled: false };
+  }
   const overrideName = (opts.partnerName || "").trim();
   const hasOverride = Boolean(opts.partnerId || overrideName);
+  const marketHint = opts.marketHint === "BENELUX" ? "BENELUX" : "FR";
 
   if (!email || !email.includes("@")) {
     // Sans email : on lie l'agence sur la fiche marque, mais on NE sort PAS
@@ -430,18 +556,13 @@ export async function routeMarqueContactToAgencyProspecting(opts: {
     // et confirmer / choisir l'agence.
     const fromPerim = agencyNameFromPerimetre(contact.perimetre);
     if (!hasOverride && !fromPerim) return { routed: false, enrolled: false };
-    let partner = opts.partnerId
-      ? await prisma.partner.findUnique({
-          where: { id: opts.partnerId },
-          select: { id: true, name: true, slug: true, market: true },
-        })
-      : null;
-    if (!partner) {
-      partner = await findOrCreatePartnerByName(
-        overrideName || fromPerim || "Agence",
-        opts.userId
-      );
-    }
+    const partner = await resolvePartnerForRouting({
+      partnerId: opts.partnerId,
+      overrideName,
+      fromPerim,
+      userId: opts.userId,
+      marketHint,
+    });
     await linkPartnerToMarque({
       marqueId: opts.marqueId,
       partnerId: partner.id,
@@ -465,9 +586,7 @@ export async function routeMarqueContactToAgencyProspecting(opts: {
     };
   }
 
-  const fromEmail = hasOverride
-    ? null
-    : await resolveAgencyFromEmail(email);
+  const fromEmail = hasOverride ? null : await resolveAgencyFromEmail(email);
   const fromPerim =
     !hasOverride && !fromEmail
       ? agencyNameFromPerimetre(contact.perimetre)
@@ -476,28 +595,15 @@ export async function routeMarqueContactToAgencyProspecting(opts: {
     return { routed: false, enrolled: false };
   }
 
-  let partner = opts.partnerId
-    ? await prisma.partner.findUnique({
-        where: { id: opts.partnerId },
-        select: { id: true, name: true, slug: true, market: true },
-      })
-    : fromEmail?.partnerId
-      ? await prisma.partner.findUnique({
-          where: { id: fromEmail.partnerId },
-          select: { id: true, name: true, slug: true, market: true },
-        })
-      : null;
-  const canonical =
-    overrideName || fromEmail?.name || fromPerim || partner?.name || "Agence";
-  if (!partner && overrideName) {
-    partner = await findOrCreatePartnerByName(overrideName, opts.userId);
-  }
-  if (!partner) {
-    partner = await findPartnerByCanonicalOrAlias(canonical);
-  }
-  if (!partner) {
-    partner = await findOrCreatePartnerByName(canonical, opts.userId);
-  }
+  const partner = await resolvePartnerForRouting({
+    partnerId: opts.partnerId,
+    overrideName,
+    fromEmail,
+    fromPerim,
+    email,
+    userId: opts.userId,
+    marketHint,
+  });
 
   await linkPartnerToMarque({
     marqueId: opts.marqueId,
@@ -570,4 +676,343 @@ export async function routeMarqueContactToAgencyProspecting(opts: {
     agencyContactId: agencyContact.id,
     enrolled: enroll.enrolled > 0 || enroll.alreadyTracked > 0,
   };
+}
+
+/**
+ * Même logique que routeMarqueContactToAgencyProspecting, depuis une fiche
+ * Benelux : contact agence → Partner (marché BENELUX si signaux / hint) +
+ * prospection agences, hors cycle Benelux marques.
+ */
+export async function routeBeneluxContactToAgencyProspecting(opts: {
+  companyId: string;
+  beneluxContactId: string;
+  userId: string;
+  partnerId?: string | null;
+  partnerName?: string | null;
+  forceClient?: boolean;
+}): Promise<{
+  routed: boolean;
+  partnerId?: string;
+  partnerName?: string;
+  agencyContactId?: string;
+  enrolled: boolean;
+}> {
+  if (opts.forceClient) return { routed: false, enrolled: false };
+
+  const contact = await prisma.beneluxContact.findFirst({
+    where: { id: opts.beneluxContactId, companyId: opts.companyId },
+    select: {
+      id: true,
+      email: true,
+      prenom: true,
+      nom: true,
+      poste: true,
+      language: true,
+      perimetre: true,
+      company: { select: { nom: true, linkedMarqueId: true } },
+    },
+  });
+  if (!contact) return { routed: false, enrolled: false };
+
+  const email = (contact.email || "").trim().toLowerCase();
+  const overrideName = (opts.partnerName || "").trim();
+  const hasOverride = Boolean(opts.partnerId || overrideName);
+
+  if (!email || !email.includes("@")) {
+    const fromPerim = agencyNameFromPerimetre(contact.perimetre);
+    if (!hasOverride && !fromPerim) return { routed: false, enrolled: false };
+    const partner = await resolvePartnerForRouting({
+      partnerId: opts.partnerId,
+      overrideName,
+      fromPerim,
+      userId: opts.userId,
+      marketHint: "BENELUX",
+    });
+    if (contact.company.linkedMarqueId) {
+      await linkPartnerToMarque({
+        marqueId: contact.company.linkedMarqueId,
+        partnerId: partner.id,
+        source: "CARTO",
+        createdById: opts.userId,
+      });
+    }
+    return {
+      routed: true,
+      partnerId: partner.id,
+      partnerName: partner.name,
+      enrolled: false,
+    };
+  }
+
+  const fromEmail = hasOverride ? null : await resolveAgencyFromEmail(email);
+  const fromPerim =
+    !hasOverride && !fromEmail
+      ? agencyNameFromPerimetre(contact.perimetre)
+      : null;
+  if (!hasOverride && !fromEmail && !fromPerim) {
+    return { routed: false, enrolled: false };
+  }
+
+  const partner = await resolvePartnerForRouting({
+    partnerId: opts.partnerId,
+    overrideName,
+    fromEmail,
+    fromPerim,
+    email,
+    userId: opts.userId,
+    marketHint: "BENELUX",
+  });
+
+  if (contact.company.linkedMarqueId) {
+    await linkPartnerToMarque({
+      marqueId: contact.company.linkedMarqueId,
+      partnerId: partner.id,
+      source: "CARTO",
+      createdById: opts.userId,
+    });
+  }
+
+  const prenom =
+    (contact.prenom || "").trim() || (contact.nom || "").trim() || "Contact";
+  const nom = contact.prenom ? (contact.nom || "").trim() || null : null;
+  const language = contact.language === "en" ? "en" : "fr";
+
+  let agencyContact = await prisma.agencyContact.findFirst({
+    where: {
+      partnerId: partner.id,
+      email: { equals: email, mode: "insensitive" },
+    },
+    select: { id: true },
+  });
+  if (agencyContact) {
+    await prisma.agencyContact.update({
+      where: { id: agencyContact.id },
+      data: {
+        prenom,
+        nom,
+        poste: contact.poste,
+        language,
+        emailLookupStatus: "FOUND",
+        emailSuggested: null,
+        excluded: false,
+      },
+    });
+  } else {
+    agencyContact = await prisma.agencyContact.create({
+      data: {
+        partnerId: partner.id,
+        prenom,
+        nom,
+        email,
+        poste: contact.poste,
+        language,
+        emailLookupStatus: "FOUND",
+        createdById: opts.userId,
+      },
+      select: { id: true },
+    });
+  }
+
+  await prisma.beneluxContact.update({
+    where: { id: contact.id },
+    data: {
+      outreachExcluded: true,
+      emailLookupStatus: "FOUND",
+      emailSuggested: null,
+    },
+  });
+
+  const enroll = await tryEnrollAgencyAfterEmailComplete({
+    partnerId: partner.id,
+    userId: opts.userId,
+    contactIds: [agencyContact.id],
+  });
+
+  return {
+    routed: true,
+    partnerId: partner.id,
+    partnerName: partner.name,
+    agencyContactId: agencyContact.id,
+    enrolled: enroll.enrolled > 0 || enroll.alreadyTracked > 0,
+  };
+}
+
+export type CartoAgencyIngestRow = {
+  prenom?: string | null;
+  nom?: string | null;
+  poste?: string | null;
+  perimetre?: string | null;
+  linkedinUrl?: string | null;
+  email?: string | null;
+  language?: string | null;
+};
+
+/**
+ * Commit carto pipeline2 : les contacts « Agence … » vont DIRECTEMENT sur
+ * Partner / AgencyContact (file /enrichissement onglet Agences ou cycle),
+ * jamais en outreach marque / Benelux clients.
+ */
+export async function ingestCartoAgencyContacts(opts: {
+  rows: CartoAgencyIngestRow[];
+  userId: string;
+  marketHint: PartnerMarket;
+  /** Lien CRM marque FR (si dispo). */
+  marqueId?: string | null;
+}): Promise<{
+  created: number;
+  queued: number;
+  enrolled: number;
+  skipped: number;
+  partners: { id: string; name: string }[];
+}> {
+  let created = 0;
+  let queued = 0;
+  let enrolled = 0;
+  let skipped = 0;
+  const partners: { id: string; name: string }[] = [];
+
+  for (const row of opts.rows) {
+    const agencyName =
+      agencyNameFromPerimetre(row.perimetre) ||
+      agencyNameFromEmailDomain(row.email) ||
+      looseAgencyNameFromPerimetre(row.perimetre) ||
+      null;
+    if (!agencyName) {
+      skipped += 1;
+      continue;
+    }
+
+    const partner = await findOrCreatePartnerByName(
+      agencyName,
+      opts.userId,
+      opts.marketHint
+    );
+    if (!partners.some((p) => p.id === partner.id)) {
+      partners.push({ id: partner.id, name: partner.name });
+    }
+
+    if (opts.marqueId) {
+      await linkPartnerToMarque({
+        marqueId: opts.marqueId,
+        partnerId: partner.id,
+        source: "CARTO",
+        createdById: opts.userId,
+      });
+    }
+
+    const prenom =
+      (row.prenom || "").trim() || (row.nom || "").trim() || "Contact";
+    const nom = row.prenom ? (row.nom || "").trim() || null : null;
+    const language = row.language === "en" ? "en" : "fr";
+    const email = (row.email || "").trim().toLowerCase();
+    const hasEmail = Boolean(email && email.includes("@"));
+    const linkedinUrl = (row.linkedinUrl || "").trim() || null;
+
+    let agencyContact = hasEmail
+      ? await prisma.agencyContact.findFirst({
+          where: {
+            partnerId: partner.id,
+            email: { equals: email, mode: "insensitive" },
+          },
+          select: { id: true, email: true },
+        })
+      : await prisma.agencyContact.findFirst({
+          where: {
+            partnerId: partner.id,
+            email: null,
+            prenom: { equals: prenom, mode: "insensitive" },
+            ...(nom
+              ? { nom: { equals: nom, mode: "insensitive" } }
+              : { OR: [{ nom: null }, { nom: "" }] }),
+          },
+          select: { id: true, email: true },
+        });
+
+    if (agencyContact) {
+      await prisma.agencyContact.update({
+        where: { id: agencyContact.id },
+        data: {
+          prenom,
+          nom,
+          poste: (row.poste || "").trim() || null,
+          linkedinUrl: linkedinUrl || undefined,
+          language,
+          excluded: false,
+          ...(hasEmail
+            ? {
+                email,
+                emailLookupStatus: "FOUND",
+                emailSuggested: null,
+              }
+            : {
+                emailLookupStatus: "QUEUED",
+                emailLookupQueuedAt: new Date(),
+              }),
+        },
+      });
+    } else {
+      agencyContact = await prisma.agencyContact.create({
+        data: {
+          partnerId: partner.id,
+          prenom,
+          nom,
+          email: hasEmail ? email : null,
+          poste: (row.poste || "").trim() || null,
+          linkedinUrl,
+          language,
+          createdById: opts.userId,
+          ...(hasEmail
+            ? { emailLookupStatus: "FOUND" as const }
+            : {
+                emailLookupStatus: "QUEUED" as const,
+                emailLookupQueuedAt: new Date(),
+              }),
+        },
+        select: { id: true, email: true },
+      });
+      created += 1;
+    }
+
+    if (hasEmail) {
+      const enroll = await tryEnrollAgencyAfterEmailComplete({
+        partnerId: partner.id,
+        userId: opts.userId,
+        contactIds: [agencyContact.id],
+      });
+      if (enroll.enrolled > 0 || enroll.alreadyTracked > 0) enrolled += 1;
+    } else {
+      queued += 1;
+    }
+  }
+
+  return { created, queued, enrolled, skipped, partners };
+}
+
+/** Extraire un nom d'agence même si le libellé n'est pas pile « Agence X ». */
+function looseAgencyNameFromPerimetre(
+  perimetre: string | null | undefined
+): string | null {
+  const raw = (perimetre || "").trim();
+  if (!raw || !/\bagence\b/i.test(raw)) return null;
+  const after = raw.match(/\bagence\s+(.+)$/i);
+  if (after?.[1]) {
+    const name = after[1].trim().replace(/\s+/g, " ");
+    if (name && !/^marque$/i.test(name) && !/^groupe$/i.test(name)) return name;
+  }
+  return null;
+}
+
+/**
+ * True si on peut résoudre un nom d'agence (sinon le contact reste sur la
+ * fiche marque — jamais drop silencieux).
+ */
+export function isCartoAgencyRow(row: {
+  perimetre?: string | null;
+  email?: string | null;
+}): boolean {
+  return Boolean(
+    agencyNameFromPerimetre(row.perimetre) ||
+      agencyNameFromEmailDomain(row.email) ||
+      looseAgencyNameFromPerimetre(row.perimetre)
+  );
 }

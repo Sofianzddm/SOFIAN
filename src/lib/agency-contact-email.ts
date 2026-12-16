@@ -4,6 +4,7 @@ import {
   isForbiddenCastingRecipient,
   loadCastingRecipientBlocklist,
 } from "@/lib/casting-recipient-guard";
+import { inferPartnerMarket } from "@/lib/agency-domains";
 
 /**
  * Écrit l'email d'un contact agence en respectant `@@unique([partnerId, email])`.
@@ -124,7 +125,18 @@ export async function tryEnrollAgencyAfterEmailComplete(opts: {
     }
   }
 
-  const market = partner.market === "BENELUX" ? "BENELUX" : "FR";
+  // Filet : « Top Secret BE » créée en défaut FR → promo BENELUX à l'enrôlement.
+  let market = partner.market === "BENELUX" ? "BENELUX" : "FR";
+  if (
+    market === "FR" &&
+    inferPartnerMarket({ name: partner.name }) === "BENELUX"
+  ) {
+    await prisma.partner.update({
+      where: { id: partner.id },
+      data: { market: "BENELUX" },
+    });
+    market = "BENELUX";
+  }
   let enrolled = 0;
   /** Déjà en cycle agence (souvent via une autre marque) — on garde le lien. */
   let alreadyTracked = 0;

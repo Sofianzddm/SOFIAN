@@ -166,7 +166,8 @@ export async function resolveOutreachPipeline(
  * `allowClientBeneluxSibling` : FR (client) et Benelux sont des marchés
  * PARALLÈLES (catalogues talents différents). Quand true, la présence dans
  * le marché frère n'est PAS un conflit — la même personne peut être dans
- * les deux cycles. Le conflit avec la prospection agences reste bloquant.
+ * les deux cycles. Le conflit avec la prospection agences reste bloquant,
+ * sauf exception métier `CLIENT_AGENCY_SIBLING_DOMAINS` (ex. Reech).
  */
 export async function findCrossPipelineConflict(
   email: string,
@@ -182,6 +183,14 @@ export async function findCrossPipelineConflict(
       (ownPipeline === "benelux" && resolution.pipeline === "client"))
   ) {
     return null;
+  }
+  // Exception : agences autorisées aussi en Outreach Clients FR (coexistence).
+  if (
+    (ownPipeline === "client" && resolution.pipeline === "agency") ||
+    (ownPipeline === "agency" && resolution.pipeline === "client")
+  ) {
+    const { clientAgencySiblingName } = await import("@/lib/agency-domains");
+    if (clientAgencySiblingName(email)) return null;
   }
   return {
     pipeline: resolution.pipeline,

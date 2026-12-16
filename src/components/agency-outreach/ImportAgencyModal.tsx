@@ -209,12 +209,15 @@ function parseImportText(text: string): {
 export function ImportAgencyModal({
   partners,
   market,
+  onMarketChange,
   onClose,
   onImported,
   onError,
 }: {
   partners: AgencyImportPartnerOption[];
   market: Market;
+  /** Si fourni : bascule auto FR/BE selon le nom d'agence (« Top Secret BE »). */
+  onMarketChange?: (market: Market) => void;
   onClose: () => void;
   onImported: (r: AgencyImportResult) => void;
   onError: (message: string) => void;
@@ -244,6 +247,19 @@ export function ImportAgencyModal({
     company: string;
   } | null>(null);
 
+  const suggestMarketFromName = (name: string) => {
+    if (!onMarketChange) return;
+    // Aligné sur inferPartnerMarket (suffixe BE/NL/LU, mots-clés pays).
+    if (
+      /\b(belgique|belgium|belux|benelux|nederland|netherlands|luxembourg)\b/i.test(
+        name
+      ) ||
+      /\s+(be|nl|lu|belux)\s*$/i.test(name.trim())
+    ) {
+      onMarketChange("BENELUX");
+    }
+  };
+
   const handleText = (text: string, sourceFileName?: string) => {
     setRawText(text);
     setStep("form");
@@ -270,7 +286,10 @@ export function ImportAgencyModal({
       (sourceFileName
         ? sourceFileName.replace(/\.[^.]+$/, "").split(/—|–|_|-/)[0].trim()
         : "");
-    if (suggestion && !partnerName.trim()) setPartnerName(suggestion);
+    if (suggestion && !partnerName.trim()) {
+      setPartnerName(suggestion);
+      suggestMarketFromName(suggestion);
+    }
   };
 
   const handleFile = async (file: File | undefined | null) => {
@@ -456,7 +475,11 @@ export function ImportAgencyModal({
                   type="text"
                   list="agency-import-partners"
                   value={partnerName}
-                  onChange={(e) => setPartnerName(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setPartnerName(next);
+                    suggestMarketFromName(next);
+                  }}
                   placeholder="Nom de l'agence (existante ou nouvelle)"
                   className="w-full rounded-xl border px-3 py-2 text-sm bg-white"
                   style={{ borderColor: OLD_ROSE, color: LICORICE }}

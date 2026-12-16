@@ -45,6 +45,10 @@ type CommitResult = {
   emailsAuto: number;
   queued: number;
   enrolled: number;
+  agencyCreated?: number;
+  agencyQueued?: number;
+  agencyEnrolled?: number;
+  agencyNames?: string[];
 };
 
 type MarqueHit = {
@@ -1314,6 +1318,46 @@ export default function CartoAiPipelineChatLabPage() {
             ) : null}
           </p>
         </div>
+
+        {(enrichSource.agencyQueued || 0) +
+          (enrichSource.agencyCreated || 0) +
+          (enrichSource.agencyEnrolled || 0) >
+        0 ? (
+          <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-950">
+            <p className="font-medium">
+              Contacts agence → Prospection Agences
+              {enrichIsBe ? " 🇧🇪" : " 🇫🇷"}
+              {enrichSource.agencyNames?.length
+                ? ` (${enrichSource.agencyNames.join(", ")})`
+                : ""}
+            </p>
+            <p className="mt-1 text-violet-800/90">
+              {(enrichSource.agencyQueued || 0) > 0
+                ? `${enrichSource.agencyQueued} sans mail → file `
+                : null}
+              {(enrichSource.agencyQueued || 0) > 0 ? (
+                <Link
+                  href="/enrichissement?tab=agences"
+                  className="font-semibold underline"
+                >
+                  /enrichissement · Agences
+                </Link>
+              ) : null}
+              {(enrichSource.agencyEnrolled || 0) > 0
+                ? `${(enrichSource.agencyQueued || 0) > 0 ? " · " : ""}${enrichSource.agencyEnrolled} déjà en cycle → `
+                : null}
+              {(enrichSource.agencyEnrolled || 0) > 0 ? (
+                <Link
+                  href="/agency-outreach"
+                  className="font-semibold underline"
+                >
+                  /agency-outreach
+                </Link>
+              ) : null}
+              . Ils ne restent plus sur la fiche marque.
+            </p>
+          </div>
+        ) : null}
 
         {error && (
           <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">

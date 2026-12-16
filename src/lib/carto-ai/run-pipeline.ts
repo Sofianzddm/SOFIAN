@@ -20,7 +20,11 @@ import {
 } from "@/lib/envoyer-marque-outreach";
 import { CARTO_AI_MAX_CONTACTS } from "@/lib/carto-ai/constants";
 import type { CartoAiContactCandidate } from "@/lib/carto-ai/types";
-import { syncMarqueAgenciesFromCartoContacts } from "@/lib/agency-partner";
+import {
+  ingestCartoAgencyContacts,
+  isCartoAgencyRow,
+  syncMarqueAgenciesFromCartoContacts,
+} from "@/lib/agency-partner";
 import { CANNES_CONTACT_SOURCE } from "@/lib/cannes-partenaires/contacts";
 
 function clean(v: unknown): string | null {
@@ -44,6 +48,11 @@ export type CartoAiCommitResult = {
   queued: number;
   enrolled: number;
   contactIds: string[];
+  /** Contacts « Agence … » détournés vers Partner / file Agences. */
+  agencyCreated?: number;
+  agencyQueued?: number;
+  agencyEnrolled?: number;
+  agencyNames?: string[];
 };
 
 function contactFields(row: CartoAiContactCandidate) {
@@ -78,7 +87,14 @@ async function commitFrance(opts: {
   cannesIsolated?: boolean;
 }): Promise<CartoAiCommitResult> {
   const company = opts.company.trim();
-  const rows = opts.selectedRows.slice(0, CARTO_AI_MAX_CONTACTS);
+  const allRows = opts.selectedRows.slice(0, CARTO_AI_MAX_CONTACTS);
+  // Agences → Partner / file Agences (jamais outreach clients).
+  const agencyRows = opts.cannesIsolated
+    ? []
+    : allRows.filter((r) => isCartoAgencyRow({ perimetre: r.perimetre }));
+  const rows = opts.cannesIsolated
+    ? allRows
+    : allRows.filter((r) => !isCartoAgencyRow({ perimetre: r.perimetre }));
 
   let marqueId = opts.marqueId?.trim() || "";
   if (marqueId) {
@@ -100,6 +116,30 @@ async function commitFrance(opts: {
         : undefined,
     });
     marqueId = resolved.marqueId;
+  }
+
+  let agencyCreated = 0;
+  let agencyQueued = 0;
+  let agencyEnrolled = 0;
+  let agencyNames: string[] = [];
+  if (agencyRows.length > 0) {
+    const agency = await ingestCartoAgencyContacts({
+      rows: agencyRows.map((r) => ({
+        prenom: r.prenom,
+        nom: r.nom,
+        poste: r.poste,
+        perimetre: contactFields(r).perimetre,
+        linkedinUrl: r.linkedinUrl,
+        language: opts.language,
+      })),
+      userId: opts.userId,
+      marketHint: "FR",
+      marqueId,
+    });
+    agencyCreated = agency.created;
+    agencyQueued = agency.queued;
+    agencyEnrolled = agency.enrolled;
+    agencyNames = agency.partners.map((p) => p.name);
   }
 
   const cartoSource = opts.cannesIsolated ? CANNES_CONTACT_SOURCE : "CARTO";
@@ -314,7 +354,7 @@ async function commitFrance(opts: {
   }
 
   console.log(
-    `[carto-ai] commit marque=${marque.nom} created=${created} auto=${emailsAuto} enrolled=${enrolled} skipAuto=${Boolean(opts.skipAutoEnrich)}`
+    `[carto-ai] commit marque=${marque.nom} created=${created} auto=${emailsAuto} enrolled=${enrolled} agency=${agencyCreated}+q${agencyQueued} skipAuto=${Boolean(opts.skipAutoEnrich)}`
   );
 
   return {
@@ -328,6 +368,10 @@ async function commitFrance(opts: {
     queued: Math.max(0, queued - emailsAuto),
     enrolled,
     contactIds,
+    agencyCreated,
+    agencyQueued,
+    agencyEnrolled,
+    agencyNames,
   };
 }
 
@@ -341,7 +385,13 @@ async function commitBenelux(opts: {
   skipAutoEnrich?: boolean;
 }): Promise<CartoAiCommitResult> {
   const companyName = opts.company.trim();
-  const rows = opts.selectedRows.slice(0, CARTO_AI_MAX_CONTACTS);
+  const allRows = opts.selectedRows.slice(0, CARTO_AI_MAX_CONTACTS);
+  const agencyRows = allRows.filter((r) =>
+    isCartoAgencyRow({ perimetre: r.perimetre })
+  );
+  const rows = allRows.filter(
+    (r) => !isCartoAgencyRow({ perimetre: r.perimetre })
+  );
 
   let companyId = opts.companyId?.trim() || "";
   if (companyId) {
@@ -364,6 +414,7 @@ async function commitBenelux(opts: {
       id: true,
       nom: true,
       siteWeb: true,
+      linkedMarqueId: true,
       contacts: {
         where: { source: "CARTO" },
         select: { prenom: true, nom: true, email: true, linkedinUrl: true },
@@ -371,6 +422,43 @@ async function commitBenelux(opts: {
     },
   });
   if (!company) throw new Error("Entreprise Benelux introuvable");
+
+  let agencyCreated = 0;
+  let agencyQueued = 0;
+  let agencyEnrolled = 0;
+  let agencyNames: string[] = [];
+  if (agencyRows.length > 0) {
+    // Toujours un lien CRM marque ↔ agence (onglet Agences de la fiche).
+    let linkMarqueId = company.linkedMarqueId;
+    if (!linkMarqueId) {
+      const twin = await findOrCreateMarque({
+        name: company.nom || companyName || "Marque",
+        source: "IMPORT",
+      });
+      linkMarqueId = twin.marqueId;
+      await prisma.beneluxCompany.update({
+        where: { id: companyId },
+        data: { linkedMarqueId: linkMarqueId },
+      });
+    }
+    const agency = await ingestCartoAgencyContacts({
+      rows: agencyRows.map((r) => ({
+        prenom: r.prenom,
+        nom: r.nom,
+        poste: r.poste,
+        perimetre: contactFields(r).perimetre,
+        linkedinUrl: r.linkedinUrl,
+        language: opts.language,
+      })),
+      userId: opts.userId,
+      marketHint: "BENELUX",
+      marqueId: linkMarqueId,
+    });
+    agencyCreated = agency.created;
+    agencyQueued = agency.queued;
+    agencyEnrolled = agency.enrolled;
+    agencyNames = agency.partners.map((p) => p.name);
+  }
 
   if (opts.domain && !company.siteWeb) {
     await prisma.beneluxCompany.update({
@@ -522,7 +610,7 @@ async function commitBenelux(opts: {
   }
 
   console.log(
-    `[carto-ai] commit BE company=${company.nom} created=${created} auto=${emailsAuto} enrolled=${enrolled} skipAuto=${Boolean(opts.skipAutoEnrich)}`
+    `[carto-ai] commit BE company=${company.nom} created=${created} auto=${emailsAuto} enrolled=${enrolled} agency=${agencyCreated}+q${agencyQueued} skipAuto=${Boolean(opts.skipAutoEnrich)}`
   );
 
   return {
@@ -536,6 +624,10 @@ async function commitBenelux(opts: {
     queued: Math.max(0, queued - emailsAuto),
     enrolled,
     contactIds,
+    agencyCreated,
+    agencyQueued,
+    agencyEnrolled,
+    agencyNames,
   };
 }
 
@@ -595,6 +687,9 @@ export async function commitCartoAiPipeline(opts: {
       } catch (e) {
         console.warn("[carto-ai] link BE→FR:", e);
       }
+      const agencyNames = Array.from(
+        new Set([...(fr.agencyNames || []), ...(be.agencyNames || [])])
+      );
       return {
         marqueId: fr.marqueId,
         company: fr.company,
@@ -608,6 +703,10 @@ export async function commitCartoAiPipeline(opts: {
         queued: fr.queued + be.queued,
         enrolled: fr.enrolled + be.enrolled,
         contactIds: [...fr.contactIds, ...be.contactIds],
+        agencyCreated: (fr.agencyCreated || 0) + (be.agencyCreated || 0),
+        agencyQueued: (fr.agencyQueued || 0) + (be.agencyQueued || 0),
+        agencyEnrolled: (fr.agencyEnrolled || 0) + (be.agencyEnrolled || 0),
+        agencyNames,
       };
     }
 
@@ -634,6 +733,10 @@ export async function commitCartoAiPipeline(opts: {
       queued: fr.queued,
       enrolled: fr.enrolled,
       contactIds: fr.contactIds,
+      agencyCreated: fr.agencyCreated,
+      agencyQueued: fr.agencyQueued,
+      agencyEnrolled: fr.agencyEnrolled,
+      agencyNames: fr.agencyNames,
     };
   }
 

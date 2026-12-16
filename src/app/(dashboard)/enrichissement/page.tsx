@@ -433,6 +433,7 @@ export default function EnrichissementPage() {
   const [showAgencyImport, setShowAgencyImport] = useState(false);
   const [agencyPartners, setAgencyPartners] = useState<Array<{ id: string; name: string }>>([]);
   const [fwClients, setFwClients] = useState<Array<{ id: string; nom: string; language?: string | null }>>([]);
+  /** Défaut FR ; bascule auto sur BE si le nom d'agence suggère le Benelux. */
   const [agencyMarket, setAgencyMarket] = useState<"FR" | "BENELUX">("FR");
   const [dragOver, setDragOver] = useState(false);
   const [droppedFile, setDroppedFile] = useState<File | null>(null);
@@ -3050,6 +3051,7 @@ export default function EnrichissementPage() {
         <ImportAgencyModal
           partners={agencyPartners}
           market={agencyMarket}
+          onMarketChange={setAgencyMarket}
           onClose={() => setShowAgencyImport(false)}
           onError={(m) => {
             setShowAgencyImport(false);

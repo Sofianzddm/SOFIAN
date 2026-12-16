@@ -112,6 +112,7 @@ async function resolvePartner(opts: {
   partnerName: string;
   userId: string;
   createIfMissing: boolean;
+  market?: "FR" | "BENELUX";
 }): Promise<{ id: string; name: string; slug: string } | null> {
   if (opts.partnerId) {
     return prisma.partner.findUnique({
@@ -121,7 +122,11 @@ async function resolvePartner(opts: {
   }
   if (!opts.partnerName) return null;
   if (opts.createIfMissing) {
-    return findOrCreatePartnerByName(opts.partnerName, opts.userId);
+    return findOrCreatePartnerByName(
+      opts.partnerName,
+      opts.userId,
+      opts.market || null
+    );
   }
   const existing = await prisma.partner.findFirst({
     where: { name: { equals: opts.partnerName, mode: "insensitive" } },
@@ -572,13 +577,24 @@ export async function POST(request: NextRequest) {
       partnerName,
       userId: session.user.id,
       createIfMissing: true,
+      market,
     });
     if (!partner) {
       return NextResponse.json({ error: "Agence introuvable." }, { status: 404 });
     }
 
+    // Import UI : le toggle marché est la source de vérité pour CETTE import.
+    // (création déjà taguée via findOrCreate ; update pour fiche existante.)
     await prisma.partner.update({
       where: { id: partner.id },
+      data: { market },
+    });
+    await prisma.agencyOutreachTarget.updateMany({
+      where: {
+        partnerId: partner.id,
+        status: { in: ["TO_CONTACT", "WAITING", "TO_RECONTACT"] },
+        market: { not: market },
+      },
       data: { market },
     });
 

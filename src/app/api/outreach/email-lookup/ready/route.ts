@@ -13,7 +13,10 @@ import {
 } from "@/lib/agency-contact-email";
 import { writeMarqueContactEmail } from "@/lib/marque-contact-email";
 import { refreshFwClientStatut } from "@/lib/fw-prospection";
-import { routeMarqueContactToAgencyProspecting } from "@/lib/agency-partner";
+import {
+  routeBeneluxContactToAgencyProspecting,
+  routeMarqueContactToAgencyProspecting,
+} from "@/lib/agency-partner";
 
 /**
  * POST → valide toute la fiche enrichissement d'un coup (« Prêt »).
@@ -262,7 +265,6 @@ export async function POST(request: NextRequest) {
         if (!contact) {
           return NextResponse.json({ error: "Contact introuvable." }, { status: 404 });
         }
-        blockedFromCycle = await isAlreadyTracked(contact.source === "AO");
         const written = await writeBeneluxContactEmail(id, marqueId, email);
         if (written.blockedAsTalent) {
           return NextResponse.json(
@@ -272,6 +274,30 @@ export async function POST(request: NextRequest) {
             },
             { status: 422 }
           );
+        }
+        // Agence détectée sur une marque BE → Prospection Agences (marché BE),
+        // pas Outreach Benelux clients.
+        if (contact.source !== "AO") {
+          const routed = await routeBeneluxContactToAgencyProspecting({
+            companyId: marqueId,
+            beneluxContactId: id,
+            userId: session.user.id,
+            partnerId: row.agencyPartnerId || null,
+            partnerName: row.agencyName || null,
+            forceClient: row.forceClient === true,
+          });
+          if (routed.routed) {
+            routedToAgency.push(
+              routed.partnerName
+                ? `${email} → ${routed.partnerName}`
+                : email
+            );
+            if (routed.enrolled) agencyEnrolled += 1;
+            blockedFromCycle = true;
+          }
+        }
+        if (!blockedFromCycle) {
+          blockedFromCycle = await isAlreadyTracked(contact.source === "AO");
         }
       } else {
         const contact = await prisma.marqueContact.findFirst({
@@ -303,6 +329,7 @@ export async function POST(request: NextRequest) {
             partnerId: row.agencyPartnerId || null,
             partnerName: row.agencyName || null,
             forceClient: row.forceClient === true,
+            marketHint: "FR",
           });
           if (routed.routed) {
             routedToAgency.push(

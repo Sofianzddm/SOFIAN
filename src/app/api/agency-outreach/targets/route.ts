@@ -2,10 +2,29 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getAppSession } from "@/lib/getAppSession";
 import { findOrCreatePartnerByName } from "@/lib/agency-partner";
+import { inferPartnerMarket } from "@/lib/agency-domains";
 import { findCrossPipelineConflict } from "@/lib/outreach-bridge";
 import { emailHasDiffusionOptOut } from "@/lib/diffusion-opt-out";
 import { findLastInboundExchanges } from "@/lib/last-inbound-exchange";
 import { normalizeEmail } from "@/lib/normalize-email";
+
+/** Marché cible : signaux nom/email + fiche Partner > onglet UI (évite FR dans BE). */
+function resolveTargetMarket(opts: {
+  partnerName: string;
+  partnerMarket?: string | null;
+  email?: string | null;
+  uiMarket: "FR" | "BENELUX";
+}): "FR" | "BENELUX" {
+  const fromSignals = inferPartnerMarket({
+    name: opts.partnerName,
+    email: opts.email,
+  });
+  if (fromSignals === "BENELUX") return "BENELUX";
+  if (opts.partnerMarket === "BENELUX") return "BENELUX";
+  // Fiche déjà FR : l'onglet Benelux ne reclasse pas (cause classique « FR dans BE »).
+  if (opts.partnerMarket === "FR") return "FR";
+  return opts.uiMarket;
+}
 
 /**
  * GET  → liste des contacts d'agences du cycle Prospection Agences (toutes files)
@@ -139,7 +158,8 @@ export async function POST(request: NextRequest) {
     };
 
     const language = body.language === "en" ? "en" : "fr";
-    const market = (body.market || "").toUpperCase() === "BENELUX" ? "BENELUX" : "FR";
+    const uiMarket =
+      (body.market || "").toUpperCase() === "BENELUX" ? "BENELUX" : "FR";
 
     // Boîte expéditrice du cycle (optionnel, défaut Leyna) : réservé à l'ADMIN.
     let fromEmail: string | null = null;
@@ -163,7 +183,9 @@ export async function POST(request: NextRequest) {
     if (body.agencyContactId) {
       const contact = await prisma.agencyContact.findUnique({
         where: { id: body.agencyContactId },
-        include: { partner: { select: { id: true, name: true, slug: true } } },
+        include: {
+          partner: { select: { id: true, name: true, slug: true, market: true } },
+        },
       });
       if (!contact) {
         return NextResponse.json({ error: "Contact agence introuvable." }, { status: 404 });
@@ -183,6 +205,13 @@ export async function POST(request: NextRequest) {
           { status: 403 }
         );
       }
+
+      const market = resolveTargetMarket({
+        partnerName: contact.partner.name,
+        partnerMarket: contact.partner.market,
+        email: contact.email,
+        uiMarket,
+      });
 
       const existing = await prisma.agencyOutreachTarget.findUnique({
         where: { email: contact.email.toLowerCase() },
@@ -280,18 +309,35 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    let partner: { id: string; name: string; slug: string } | null = null;
+    let partner: {
+      id: string;
+      name: string;
+      slug: string;
+      market: string;
+    } | null = null;
     if (partnerId) {
       partner = await prisma.partner.findUnique({
         where: { id: partnerId },
-        select: { id: true, name: true, slug: true },
+        select: { id: true, name: true, slug: true, market: true },
       });
       if (!partner) {
         return NextResponse.json({ error: "Agence introuvable." }, { status: 404 });
       }
     } else {
-      partner = await findOrCreatePartnerByName(partnerName, session.user.id);
+      // Onglet UI = hint création ; « Top Secret BE » / .be forcent BENELUX.
+      partner = await findOrCreatePartnerByName(
+        partnerName,
+        session.user.id,
+        uiMarket
+      );
     }
+
+    const market = resolveTargetMarket({
+      partnerName: partner.name,
+      partnerMarket: partner.market,
+      email,
+      uiMarket,
+    });
 
     const existing = await prisma.agencyOutreachTarget.findUnique({
       where: { email },

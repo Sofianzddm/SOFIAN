@@ -119,6 +119,7 @@ export async function enrollInfluenceContacts(opts: {
       marqueId: opts.marqueId,
       marqueContactId: c.id,
       userId: opts.createdById,
+      marketHint: "FR",
     });
     if (routed.routed) continue;
 
@@ -576,6 +577,7 @@ export async function enrollOneFrContactNow(opts: {
     marqueId: contact.marqueId,
     marqueContactId: contact.id,
     userId: opts.userId,
+    marketHint: "FR",
   });
   if (routed.routed) return false;
 
@@ -743,10 +745,22 @@ export async function tryEnrollBeneluxAfterEmailComplete(opts: {
   // On enrôle quand même les contacts déjà emailés : sinon un seul QUEUED
   // restant bloque tout le monde (cas FR+BE fréquent).
 
+  const { routeBeneluxContactToAgencyProspecting } = await import(
+    "@/lib/agency-partner"
+  );
+
   let enrolled = 0;
   for (const c of company.contacts) {
     const email = (c.email || "").trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) continue;
+
+    // Domaine / périmètre agence → Prospection Agences, jamais Benelux clients.
+    const routed = await routeBeneluxContactToAgencyProspecting({
+      companyId: opts.companyId,
+      beneluxContactId: c.id,
+      userId: opts.userId,
+    });
+    if (routed.routed) continue;
 
     // FR ↔ BE autorisé (talents différents) : le marché frère n'est pas un conflit.
     const conflict = await findCrossPipelineConflict(email, "benelux", {
