@@ -47,6 +47,7 @@ import { MentionTextarea, renderCommentWithMentions, type MentionableUser } from
 import { RichTextEditor } from "@/components/ui/RichTextEditor";
 import ContratMarqueBloc from "@/components/collaboration/ContratMarqueBloc";
 import ContratUploadModal from "@/components/collaboration/ContratUploadModal";
+import { canManageCollabContratTalent } from "@/lib/collab-contrat-access";
 import CollabStatsTab from "@/components/collaboration/CollabStatsTab";
 import DelegationBanner from "@/components/delegation/DelegationBanner";
 import { DEVISES, formatMontant, type DeviseCode } from "@/lib/devises";
@@ -1388,8 +1389,10 @@ export default function CollabDetailPage() {
     (d: DocumentInfo) => d.type === "FACTURE" && (d.statut === "ANNULE" || d.avoirRef)
   );
   const existingDocs = collab.documents || [];
-  const canSeeContratBloc = ["ADMIN", "TM", "HEAD_OF_INFLUENCE"].includes(roleForUi);
-  const canGenerateContrat = !isViewOnly && ["ADMIN", "TM"].includes(roleForUi);
+  const canSeeContratBloc =
+    ["ADMIN", "TM", "HEAD_OF_INFLUENCE"].includes(roleForUi) ||
+    canManageCollabContratTalent(roleForUi);
+  const canGenerateContrat = canManageCollabContratTalent(roleForUi);
   const canEditCollabDate = !isViewOnly && (roleForUi === "ADMIN" || (roleForUi === "HEAD_OF_SALES" || roleForUi === "BUSINESS_DEVELOPER") || roleForUi === "CM");
   const canAssignAm = !isViewOnly && (roleForUi === "ADMIN" || (roleForUi === "HEAD_OF_SALES" || roleForUi === "BUSINESS_DEVELOPER"));
   const canCorrigerMarque = !isViewOnly && ["ADMIN", "TM", "HEAD_OF", "HEAD_OF_INFLUENCE", "HEAD_OF_SALES", "BUSINESS_DEVELOPER", "CM"].includes(roleForUi);
@@ -2548,7 +2551,7 @@ export default function CollabDetailPage() {
                           </div>
                         ) : (
                           <p className="text-sm text-gray-500">
-                            L&apos;envoi du contrat est réservé aux TM et administrateurs.
+                            L&apos;envoi du contrat est réservé aux TM, à l&apos;assistante TM et aux administrateurs.
                           </p>
                         )}
                       </div>
@@ -2582,7 +2585,7 @@ export default function CollabDetailPage() {
                           </div>
                         ) : (
                           <p className="text-sm text-gray-500">
-                            L&apos;envoi du contrat est réservé aux TM et administrateurs.
+                            L&apos;envoi du contrat est réservé aux TM, à l&apos;assistante TM et aux administrateurs.
                           </p>
                         )}
                       </div>

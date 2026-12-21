@@ -2,7 +2,7 @@
  * Accès lecture seule / restreint aux collaborations talents (Influence).
  * - Inès (STRATEGY_PLANNER allowlistée) : toutes les collabs publiques, sans mutation.
  * - ASSISTANTE_TM : toutes les collabs (publiques + privées TM / Head of Sales),
- *   hors privées CEO Sofian ; mutations métier interdites ; stats + uploads OK.
+ *   hors privées CEO Sofian ; mutations métier interdites ; stats, uploads et contrats OK.
  */
 
 import { COLLAB_STAT_WRITE_ROLES } from "@/lib/collab-stats";

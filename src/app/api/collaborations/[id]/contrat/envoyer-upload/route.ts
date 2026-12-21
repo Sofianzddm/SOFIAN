@@ -12,6 +12,7 @@ import {
   validateSignatairesInput,
   type ContratSignataire,
 } from "@/lib/collab-contrat-upload";
+import { canManageCollabContratTalent } from "@/lib/collab-contrat-access";
 
 const DOCUSEAL_SUBMISSIONS = "https://api.docuseal.com/submissions";
 const DOCUSEAL_SIGNING_BASE = "https://docuseal.com/s";
@@ -59,7 +60,7 @@ export async function POST(
       return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
     }
     const role = session.user.role ?? "";
-    if (!["ADMIN", "TM"].includes(role)) {
+    if (!canManageCollabContratTalent(role)) {
       return NextResponse.json(
         { error: "Vous n'avez pas les droits pour envoyer en signature" },
         { status: 403 }

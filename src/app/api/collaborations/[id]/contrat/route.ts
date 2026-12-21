@@ -8,6 +8,7 @@ import { getAppSession } from "@/lib/getAppSession";
 import prisma from "@/lib/prisma";
 import { ContratTalentEmail } from "@/lib/emails/ContratTalent";
 import { getAgenceSignatureEmail } from "@/lib/agence-signature";
+import { canManageCollabContratTalent } from "@/lib/collab-contrat-access";
 
 const DOCUSEAL_SUBMISSIONS = "https://api.docuseal.com/submissions";
 const DOCUSEAL_SIGNING_BASE = "https://docuseal.com/s";
@@ -74,9 +75,9 @@ export async function POST(
     }
 
     const role = session.user.role ?? "";
-    if (!["ADMIN", "TM"].includes(role)) {
+    if (!canManageCollabContratTalent(role)) {
       return NextResponse.json(
-        { error: "Seuls les administrateurs et les TM peuvent envoyer le contrat" },
+        { error: "Vous n'avez pas les droits pour envoyer le contrat" },
         { status: 403 }
       );
     }

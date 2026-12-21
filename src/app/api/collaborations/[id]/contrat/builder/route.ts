@@ -4,6 +4,7 @@ import { getAppSession } from "@/lib/getAppSession";
 import prisma from "@/lib/prisma";
 import jwt from "jsonwebtoken";
 import { parseContratSignataires } from "@/lib/collab-contrat-upload";
+import { canManageCollabContratTalent } from "@/lib/collab-contrat-access";
 
 export async function GET(
   request: NextRequest,
@@ -15,7 +16,7 @@ export async function GET(
       return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
     }
     const role = session.user.role ?? "";
-    if (!["ADMIN", "TM"].includes(role)) {
+    if (!canManageCollabContratTalent(role)) {
       return NextResponse.json(
         { error: "Vous n'avez pas les droits pour accéder au builder" },
         { status: 403 }

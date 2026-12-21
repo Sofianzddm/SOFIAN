@@ -49,6 +49,7 @@ const ROLES_CONTRAT_MARQUE_MANAGE = [
   "HEAD_OF_INFLUENCE",
   "HEAD_OF_SALES", "BUSINESS_DEVELOPER",
   "JURISTE",
+  "ASSISTANTE_TM",
 ] as const;
 
 export function canReadContratMarqueReview(

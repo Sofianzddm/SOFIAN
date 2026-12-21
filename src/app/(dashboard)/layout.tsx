@@ -78,7 +78,9 @@ export default function DashboardLayout({
         p === "/collaborations" ||
         (/^\/collaborations\/[^/]+$/.test(p) &&
           p !== "/collaborations/new" &&
-          p !== "/collaborations/rattrapage-marques");
+          p !== "/collaborations/rattrapage-marques") ||
+        /^\/collaborations\/[^/]+\/contrat(\/.*)?$/.test(p) ||
+        /^\/collaborations\/[^/]+\/contrat-marque(\/.*)?$/.test(p);
       if (
         p &&
         !p.startsWith("/talents") &&

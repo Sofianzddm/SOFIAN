@@ -92,7 +92,7 @@ export default function CollaborationsPage() {
 
   const canFilterByUser =
     userRole === "ADMIN" || userRole === "HEAD_OF" || userRole === "HEAD_OF_INFLUENCE";
-  /** STRATEGY_PLANNER / ASSISTANTE_TM : lecture seule (stats/uploads seuls pour assistante). */
+  /** STRATEGY_PLANNER / ASSISTANTE_TM : lecture seule (stats/uploads/contrats pour assistante). */
   const isViewOnly =
     userRole === "STRATEGY_PLANNER" || userRole === "ASSISTANTE_TM";
   const hideFinancialRecaps = userRole === "TM" || isViewOnly;

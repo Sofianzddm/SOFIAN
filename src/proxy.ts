@@ -285,6 +285,9 @@ export async function proxy(request: NextRequest) {
       const isCollabDetailApi = /^\/api\/collaborations\/[^/]+$/.test(pathname);
       const isCollabStatsApi =
         /^\/api\/collaborations\/[^/]+\/stats(\/.*)?$/.test(pathname);
+      const isCollabContratApi =
+        /^\/api\/collaborations\/[^/]+\/contrat(\/.*)?$/.test(pathname) ||
+        /^\/api\/collaborations\/[^/]+\/contrat-marque(\/.*)?$/.test(pathname);
       const allowedApi =
         pathname.startsWith("/api/auth") ||
         pathname.startsWith("/api/talents") ||
@@ -299,7 +302,8 @@ export async function proxy(request: NextRequest) {
         pathname.startsWith("/api/negociations") ||
         (isCollabListApi && method === "GET") ||
         (isCollabDetailApi && method === "GET") ||
-        isCollabStatsApi;
+        isCollabStatsApi ||
+        isCollabContratApi;
       if (!allowedApi) {
         return withNoIndex(
           NextResponse.json({ error: "Non autorisé" }, { status: 403 })
@@ -326,13 +330,16 @@ export async function proxy(request: NextRequest) {
   }
 
   // Assistante TM : Talents + Kit Media + Collaborations (liste/fiche) + Gifts + RH + EMV
-  // + Prospection / Négociations (relais TM). Collabs : pas de new / edit / facturer / contrat.
+  // + Prospection / Négociations (relais TM). Collabs : pas de new / edit / facturer ; contrats OK.
   if (effectiveRole === "ASSISTANTE_TM") {
     const isCollabListPath = pathname === "/collaborations";
     const isCollabDetailPath =
       /^\/collaborations\/[^/]+$/.test(pathname) &&
       pathname !== "/collaborations/new" &&
       pathname !== "/collaborations/rattrapage-marques";
+    const isCollabContratPath =
+      /^\/collaborations\/[^/]+\/contrat(\/.*)?$/.test(pathname) ||
+      /^\/collaborations\/[^/]+\/contrat-marque(\/.*)?$/.test(pathname);
     const allowed =
       pathname === "/login" ||
       pathname.startsWith("/api/auth") ||
@@ -357,7 +364,8 @@ export async function proxy(request: NextRequest) {
       pathname.startsWith("/negociations") ||
       pathname.startsWith("/api/negociations") ||
       isCollabListPath ||
-      isCollabDetailPath;
+      isCollabDetailPath ||
+      isCollabContratPath;
     if (!allowed) {
       return withNoIndex(NextResponse.redirect(new URL("/talents", request.url)));
     }

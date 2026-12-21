@@ -6,6 +6,7 @@ import { getAppSession } from "@/lib/getAppSession";
 import prisma from "@/lib/prisma";
 import { uploadBufferToS3, buildKey, isS3Configured } from "@/lib/s3";
 import { validateSignatairesInput } from "@/lib/collab-contrat-upload";
+import { canManageCollabContratTalent } from "@/lib/collab-contrat-access";
 
 const DOCUSEAL_TEMPLATES_PDF = "https://api.docuseal.com/templates/pdf";
 
@@ -55,9 +56,9 @@ export async function POST(
       return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
     }
     const role = session.user.role ?? "";
-    if (!["ADMIN", "TM"].includes(role)) {
+    if (!canManageCollabContratTalent(role)) {
       return NextResponse.json(
-        { error: "Seuls les administrateurs et les TM peuvent uploader un contrat" },
+        { error: "Vous n'avez pas les droits pour uploader un contrat" },
         { status: 403 }
       );
     }
