@@ -220,7 +220,7 @@ export async function POST(request: NextRequest) {
       }
 
       return { document, matchResult };
-    });
+    }, { maxWait: 10_000, timeout: 60_000 });
 
     return NextResponse.json({
       success: true,

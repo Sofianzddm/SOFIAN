@@ -79,8 +79,9 @@ export async function POST(request: NextRequest) {
 
     const userId = (session.user as { id?: string }).id ?? null;
 
-    const result = await prisma.$transaction((tx) =>
-      applyMatches(tx, transactionId, matches, userId, modePaiement)
+    const result = await prisma.$transaction(
+      (tx) => applyMatches(tx, transactionId, matches, userId, modePaiement),
+      { maxWait: 10_000, timeout: 60_000 }
     );
 
     if (!result.ok) {

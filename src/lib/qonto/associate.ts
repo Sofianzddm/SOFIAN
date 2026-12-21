@@ -60,15 +60,16 @@ export async function applyMatches(
 
   const documents = await tx.document.findMany({
     where: { id: { in: docIds } },
-    include: {
-      collaboration: {
-        select: {
-          id: true,
-          reference: true,
-          marque: { select: { nom: true } },
-        },
+    select: {
+      id: true,
+      reference: true,
+      type: true,
+      statut: true,
+      montantTTC: true,
+      collaborationId: true,
+      transactionMatches: {
+        select: { montant: true, transactionId: true },
       },
-      transactionMatches: true,
     },
   });
 
@@ -101,6 +102,13 @@ export async function applyMatches(
   );
 
   let runningSum = alreadyMatched;
+  const prepared: Array<{
+    documentId: string;
+    collaborationId: string | null;
+    montantAlloue: number;
+    fullyPaid: boolean;
+  }> = [];
+
   for (const incoming of rawMatches) {
     const doc = docsById.get(incoming.documentId)!;
     const docTTC = Number(doc.montantTTC);
@@ -147,45 +155,82 @@ export async function applyMatches(
       };
     }
 
-    await tx.transactionDocumentMatch.upsert({
+    runningSum += montantAlloue;
+    const totalPaidOnDoc = docAlreadyPaid + montantAlloue;
+    prepared.push({
+      documentId: doc.id,
+      collaborationId: doc.collaborationId,
+      montantAlloue,
+      fullyPaid: totalPaidOnDoc + EPSILON >= docTTC,
+    });
+  }
+
+  // Un gros virement couvre souvent beaucoup de factures. Les écritures
+  // séquentielles dépassent le délai Prisma de 5 s (P2028) : on regroupe.
+  const existingMatches = await tx.transactionDocumentMatch.findMany({
+    where: {
+      transactionId,
+      documentId: { in: prepared.map((item) => item.documentId) },
+    },
+    select: { documentId: true },
+  });
+  const existingDocIds = new Set(existingMatches.map((match) => match.documentId));
+  const toCreate = prepared.filter((item) => !existingDocIds.has(item.documentId));
+  const toUpdate = prepared.filter((item) => existingDocIds.has(item.documentId));
+
+  if (toCreate.length > 0) {
+    await tx.transactionDocumentMatch.createMany({
+      data: toCreate.map((item) => ({
+        transactionId,
+        documentId: item.documentId,
+        montant: new Prisma.Decimal(item.montantAlloue.toFixed(2)),
+        modePaiement: modePaiement,
+        createdById: userId,
+      })),
+    });
+  }
+
+  for (const item of toUpdate) {
+    await tx.transactionDocumentMatch.update({
       where: {
         transactionId_documentId: {
           transactionId,
-          documentId: doc.id,
+          documentId: item.documentId,
         },
       },
-      create: {
-        transactionId,
-        documentId: doc.id,
-        montant: new Prisma.Decimal(montantAlloue.toFixed(2)),
-        modePaiement: modePaiement,
-        createdById: userId,
-      },
-      update: {
-        montant: new Prisma.Decimal(montantAlloue.toFixed(2)),
+      data: {
+        montant: new Prisma.Decimal(item.montantAlloue.toFixed(2)),
         modePaiement: modePaiement ?? undefined,
       },
     });
+  }
 
-    runningSum += montantAlloue;
+  const paidDocIds = prepared
+    .filter((item) => item.fullyPaid)
+    .map((item) => item.documentId);
+  const paidCollabIds = [
+    ...new Set(
+      prepared
+        .filter((item) => item.fullyPaid && item.collaborationId)
+        .map((item) => item.collaborationId as string)
+    ),
+  ];
 
-    const totalPaidOnDoc = docAlreadyPaid + montantAlloue;
-    if (totalPaidOnDoc + EPSILON >= docTTC) {
-      await tx.document.update({
-        where: { id: doc.id },
-        data: {
-          statut: "PAYE",
-          datePaiement: transaction.dateTransaction,
-          referencePaiement: transaction.reference || transaction.qontoId,
-        },
-      });
-      if (doc.collaborationId) {
-        await tx.collaboration.update({
-          where: { id: doc.collaborationId },
-          data: { marquePayeeAt: transaction.dateTransaction },
-        });
-      }
-    }
+  if (paidDocIds.length > 0) {
+    await tx.document.updateMany({
+      where: { id: { in: paidDocIds } },
+      data: {
+        statut: "PAYE",
+        datePaiement: transaction.dateTransaction,
+        referencePaiement: transaction.reference || transaction.qontoId,
+      },
+    });
+  }
+  if (paidCollabIds.length > 0) {
+    await tx.collaboration.updateMany({
+      where: { id: { in: paidCollabIds } },
+      data: { marquePayeeAt: transaction.dateTransaction },
+    });
   }
 
   const refreshedMatches = await tx.transactionDocumentMatch.findMany({
