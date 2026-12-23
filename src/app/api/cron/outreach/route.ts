@@ -17,6 +17,7 @@ import {
   PROJET_TRACKING_WINDOW_DAYS,
 } from "@/lib/projet-prospection";
 import { processFwProspectionCron } from "@/lib/fw-prospection";
+import { processScheduledOutboundMails } from "@/lib/scheduled-outbound-mail";
 import { LEYNA_FROM_EMAIL } from "@/lib/casting-auto-send";
 
 /**
@@ -60,9 +61,15 @@ export async function GET(request: NextRequest) {
   // Anti-double relance = claim atomique dans executeOutreachRelance (pas de
   // advisory lock session ici : incompatible pool Prisma).
   const scheduled = await processOutreachScheduledSends(now);
+  const outbound = await processScheduledOutboundMails(now);
 
   if (!isBusinessDay(now)) {
-    return NextResponse.json({ processed: 0, scheduled, skipped: "weekend" });
+    return NextResponse.json({
+      processed: 0,
+      scheduled,
+      outbound,
+      skipped: "weekend",
+    });
   }
 
   // Les relances auto ne partent que dans les heures de bureau (8h30–18h30
@@ -361,6 +368,7 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({
     processed: targets.length,
     scheduled,
+    outbound,
     replies,
     relances,
     relances2,

@@ -20,6 +20,10 @@ import {
 } from "lucide-react";
 import RichEmailEditor from "@/components/email/RichEmailEditor";
 import { agencyNameFromEmailDomain } from "@/lib/agency-domains";
+import {
+  SendSchedulePicker,
+  type SendScheduleMode,
+} from "@/components/outreach/SendSchedulePicker";
 
 export type IndivCrmHit = {
   firstname: string;
@@ -129,6 +133,10 @@ export function IndivWizardWorkspace(props: {
   onSend?: () => void;
   /** Envoi ciblé d’un destinataire (prioritaire si fourni). */
   onSendRecipient?: (email: string) => void;
+  sendScheduleMode?: SendScheduleMode;
+  sendScheduledAt?: string;
+  onSendScheduleModeChange?: (mode: SendScheduleMode) => void;
+  onSendScheduledAtChange?: (value: string) => void;
   sending?: boolean;
   sent?: boolean;
   generating?: boolean;
@@ -711,6 +719,18 @@ export function IndivWizardWorkspace(props: {
               </div>
             ) : (
               <div className="space-y-3">
+                {(props.onSendRecipient || props.onSend) &&
+                props.onSendScheduleModeChange &&
+                props.onSendScheduledAtChange ? (
+                  <SendSchedulePicker
+                    compact
+                    mode={props.sendScheduleMode || "now"}
+                    scheduledAt={props.sendScheduledAt || ""}
+                    onModeChange={props.onSendScheduleModeChange}
+                    onScheduledAtChange={props.onSendScheduledAtChange}
+                    disabled={props.sending}
+                  />
+                ) : null}
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -1435,6 +1455,20 @@ export function IndivWizardWorkspace(props: {
                 </span>
               </li>
             </ul>
+            {(props.onSendRecipient || props.onSend) &&
+            props.onSendScheduleModeChange &&
+            props.onSendScheduledAtChange ? (
+              <div className="mt-3">
+                <SendSchedulePicker
+                  compact
+                  mode={props.sendScheduleMode || "now"}
+                  scheduledAt={props.sendScheduledAt || ""}
+                  onModeChange={props.onSendScheduleModeChange}
+                  onScheduledAtChange={props.onSendScheduledAtChange}
+                  disabled={props.sending}
+                />
+              </div>
+            ) : null}
             {(props.onSendRecipient || props.onSend) &&
             activeEmail &&
             hasSendableDraft ? (

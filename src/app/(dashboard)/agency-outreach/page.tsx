@@ -2101,9 +2101,12 @@ export default function AgencyOutreachPage() {
                     onClick={() => {
                       setSendMode("at");
                       if (!scheduledAt) {
-                        // Défaut : dans 1h, arrondi, en heure de Paris.
+                        // Défaut : prochaine heure pile, au moins 15 min (heure FR).
                         const d = new Date(Date.now() + 60 * 60 * 1000);
                         d.setMinutes(0, 0, 0);
+                        if (d.getTime() < Date.now() + 15 * 60 * 1000) {
+                          d.setHours(d.getHours() + 1);
+                        }
                         setScheduledAt(toParisDatetimeLocal(d));
                       }
                     }}

@@ -28,6 +28,12 @@ import CastingComposer from "@/app/(dashboard)/casting-outreach/CastingComposer"
 import OutreachCastingWizard, {
   type OutreachCastingBrand,
 } from "@/components/outreach/OutreachCastingWizard";
+import { formatSendCountdownLabel } from "@/lib/paris-datetime";
+import {
+  SendSchedulePicker,
+  scheduledAtFromPicker,
+  type SendScheduleMode,
+} from "@/components/outreach/SendSchedulePicker";
 import {
   STATUS_LABEL,
   canEditBrief,
@@ -5300,14 +5306,22 @@ function RedactionTab({
           clientContacts: mapSelectedContacts(),
         });
 
-        setProgress?.({ label: "Planification de l'envoi Leyna…", percent: 45 });
+        const scheduledAt = draft?.scheduledAt || null;
+        setProgress?.({
+          label: scheduledAt
+            ? "Programmation de l'envoi…"
+            : "Planification de l'envoi Leyna…",
+          percent: 45,
+        });
         const scheduleRes = await fetch(
           `/api/strategy/contact-missions/${missionId}/schedule-send`,
           {
             method: "POST",
             credentials: "include",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({}),
+            body: JSON.stringify({
+              ...(scheduledAt ? { scheduledAt } : {}),
+            }),
           }
         );
         const scheduleData = await scheduleRes.json().catch(() => ({}));
@@ -5319,6 +5333,18 @@ function RedactionTab({
         const sendOwner = sendMission
           ? missionOwnerName(sendMission)
           : "portefeuille";
+        if (scheduledAt) {
+          setProgress?.({
+            label: `Envoi programmé via ${sendOwner}`,
+            percent: 100,
+          });
+          setSuccess(
+            `Envoi programmé depuis ${sendOwner} (${selected.length} destinataire${selected.length > 1 ? "s" : ""}).`
+          );
+          setComposerOpen(false);
+          await onChanged();
+          return;
+        }
         setProgress?.({
           label: `Envoi en cours via ${sendOwner} (${selected.length} contact${selected.length > 1 ? "s" : ""})…`,
           percent: 72,
@@ -5440,7 +5466,7 @@ function RedactionTab({
             variant="inline"
             brandColumn="todo"
             useHubspot={false}
-            allowSchedule={false}
+            allowSchedule
             market="BOTH"
             enableTalentResearch
             initialBrandResearch={composerInitialBrandResearch}
@@ -6438,6 +6464,7 @@ function RedactionTab({
         onSendBrand={async (groupKey, draft, opts) => {
           const m = campaign.missions.find((x) => x.id === groupKey);
           if (!m) throw new Error("Mission introuvable — recharge la page.");
+          const scheduledAt = opts?.scheduledAt || null;
           const recipientEmail = String(opts?.recipientEmail || "")
             .trim()
             .toLowerCase();
@@ -6529,6 +6556,7 @@ function RedactionTab({
               body: JSON.stringify({
                 humanSendAck: true,
                 recipientEmail,
+                ...(scheduledAt ? { scheduledAt } : {}),
               }),
             }
           );
@@ -6540,7 +6568,7 @@ function RedactionTab({
                 : "Planification d’envoi impossible."
             );
           }
-          const scheduledAt = data.scheduledSendAt
+          const scheduledAtMs = data.scheduledSendAt
             ? new Date(data.scheduledSendAt).getTime()
             : Date.now() + 30000;
           const label = (() => {
@@ -6559,14 +6587,14 @@ function RedactionTab({
             );
             // schedule-send reset le timer mission → aligne les autres contacts.
             const aligned = withoutThis.map((s) =>
-              s.missionId === groupKey ? { ...s, scheduledAt } : s
+              s.missionId === groupKey ? { ...s, scheduledAt: scheduledAtMs } : s
             );
             return [
               ...aligned,
               {
                 missionId: groupKey,
                 brandLabel: m.marqueNom || m.targetBrand || "Marque",
-                scheduledAt,
+                scheduledAt: scheduledAtMs,
                 fromEmail: missionFromEmail(m),
                 recipientEmail,
                 recipientLabel: label,
@@ -6574,7 +6602,9 @@ function RedactionTab({
             ];
           });
           setSuccess(
-            `Envoi dans 30 s → ${recipientEmail} (tu peux annuler pendant le compte à rebours)`
+            scheduledAt
+              ? `Envoi programmé → ${recipientEmail}`
+              : `Envoi dans 30 s → ${recipientEmail} (tu peux annuler pendant le compte à rebours)`
           );
           void onChanged();
         }}
@@ -6658,7 +6688,7 @@ function RedactionTab({
                 className="rounded-xl border border-blue-200 bg-white p-3 shadow-lg"
               >
                 <p className="text-sm font-semibold text-blue-900">
-                  Envoi auto dans {remaining}s
+                  {formatSendCountdownLabel(remaining, planned.scheduledAt)}
                   {contactBit ? ` · ${contactBit}` : ""}
                 </p>
                 <p className="mt-1 text-xs text-gray-600">
@@ -6715,6 +6745,9 @@ function EnvoisTab({
     forceReason?: string;
     selectedIds: Set<string>;
   } | null>(null);
+  const [sendScheduleMode, setSendScheduleMode] =
+    useState<SendScheduleMode>("now");
+  const [sendScheduledAt, setSendScheduledAt] = useState("");
   const waveBlocks =
     !bypassesWaveCastingGate(role) &&
     (campaign.wave?.status === "COLLECTING" ||
@@ -6784,7 +6817,8 @@ function EnvoisTab({
       email: string;
       role: string;
       market?: "FR" | "BENELUX";
-    }>
+    }>,
+    scheduledAt?: string | null
   ) {
     if (!canSendMails) return;
     if (waveBlocks) {
@@ -6827,6 +6861,7 @@ function EnvoisTab({
           body: JSON.stringify({
             force,
             ...(force && forceReason ? { forceReason } : {}),
+            ...(scheduledAt ? { scheduledAt } : {}),
           }),
         }
       );
@@ -6844,10 +6879,29 @@ function EnvoisTab({
           );
           if (!reason) return;
           setBusyId(null);
-          await scheduleAndSend(missionId, true, reason, selectedContacts);
+          await scheduleAndSend(
+            missionId,
+            true,
+            reason,
+            selectedContacts,
+            scheduledAt
+          );
           return;
         }
         throw new Error(scheduleData.error || "Planification impossible.");
+      }
+
+      if (scheduledAt) {
+        setSendPicker(null);
+        const sendOwner = missionOwnerName(
+          queue.find((m) => m.id === missionId) || {
+            portfolioFromEmail: null,
+            portfolioOwnerName: null,
+          }
+        );
+        setSuccess(`Envoi programmé depuis ${sendOwner}.`);
+        await onChanged();
+        return;
       }
 
       const sendRes = await fetch(`/api/strategy/contact-missions/${missionId}/send-now`, {
@@ -6892,6 +6946,11 @@ function EnvoisTab({
       setError("Coche au moins un client (FR ou Benelux).");
       return;
     }
+    const scheduledAt = scheduledAtFromPicker(sendScheduleMode, sendScheduledAt);
+    if (sendScheduleMode === "at" && !scheduledAt) {
+      setError("Choisis une date et une heure d'envoi.");
+      return;
+    }
     await scheduleAndSend(
       sendPicker.missionId,
       sendPicker.force,
@@ -6902,7 +6961,8 @@ function EnvoisTab({
         email: c.email,
         role: c.role || "",
         market: c.market,
-      }))
+      })),
+      scheduledAt
     );
   }
 
@@ -7107,6 +7167,16 @@ function EnvoisTab({
                   </label>
                 );
               })}
+            </div>
+            <div className="border-t border-gray-100 px-5 py-3">
+              <SendSchedulePicker
+                compact
+                mode={sendScheduleMode}
+                scheduledAt={sendScheduledAt}
+                onModeChange={setSendScheduleMode}
+                onScheduledAtChange={setSendScheduledAt}
+                disabled={busyId === sendPicker.missionId}
+              />
             </div>
             <div className="flex shrink-0 items-center justify-between gap-2 border-t border-gray-100 px-5 py-3">
               <button

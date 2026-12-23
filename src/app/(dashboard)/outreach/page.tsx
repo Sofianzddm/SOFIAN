@@ -4054,7 +4054,7 @@ export default function OutreachPage() {
         onReviewBrand={() => {
           // Reste dans le wizard — plus d’ouverture CastingComposer.
         }}
-        onSendBrand={async (groupKey, draft) => {
+        onSendBrand={async (groupKey, draft, opts) => {
           const group = visibleGroups.find((g) => g.groupKey === groupKey);
           if (!group) {
             throw new Error("Marque introuvable dans la file — recharge la page.");
@@ -4064,6 +4064,7 @@ export default function OutreachPage() {
             subject: draft.subject,
             bodyHtml: draft.bodyHtml,
             language: "fr",
+            scheduledAt: opts?.scheduledAt || null,
           });
         }}
         onDraftsWritten={() => {

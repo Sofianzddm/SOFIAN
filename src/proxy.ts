@@ -530,6 +530,7 @@ export async function proxy(request: NextRequest) {
     !isRhPath &&
     !isMarquesListPath &&
     !isMarqueDetailPath &&
+    !pathname.startsWith("/api/scheduled-outbound") &&
     !(isCollabViewer && (isCollabListPath || isCollabDetailPath))
   ) {
     return withNoIndex(

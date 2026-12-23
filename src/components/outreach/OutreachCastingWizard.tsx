@@ -59,6 +59,12 @@ import {
   IndivWizardWorkspace,
   type IndivWizardStep,
 } from "@/components/outreach/IndivWizardWorkspace";
+import {
+  SendSchedulePicker,
+  scheduledAtFromPicker,
+  type SendScheduleMode,
+} from "@/components/outreach/SendSchedulePicker";
+import { formatParisDatetimeLocalLabel } from "@/lib/paris-datetime";
 
 /** Enrichit talent-research avec l’angle casting (roster-fit) pour la rédaction. */
 function mergeCastingAnglesIntoTalentResearch(
@@ -243,7 +249,7 @@ type Props = {
   onSendBrand?: (
     groupKey: string,
     draft: { subject: string; bodyHtml: string },
-    opts?: { recipientEmail?: string }
+    opts?: { recipientEmail?: string; scheduledAt?: string | null }
   ) => Promise<void>;
   /** Après rédaction batch réussie — parent peut recharger les targets. */
   onDraftsWritten?: () => void;
@@ -606,6 +612,31 @@ export default function OutreachCastingWizard({
   const [writingOneKey, setWritingOneKey] = useState<string | null>(null);
   const writeOneAbortRef = useRef<AbortController | null>(null);
   const [sendingKey, setSendingKey] = useState<string | null>(null);
+  const [sendScheduleMode, setSendScheduleMode] =
+    useState<SendScheduleMode>("now");
+  const [sendScheduledAt, setSendScheduledAt] = useState("");
+  const wizardScheduledAt = scheduledAtFromPicker(
+    sendScheduleMode,
+    sendScheduledAt
+  );
+  const ensureWizardSchedule = () => {
+    if (sendScheduleMode === "at" && !wizardScheduledAt) {
+      onFlash?.("error", "Choisis une date et une heure d'envoi.");
+      return false;
+    }
+    return true;
+  };
+  const wizardSendOpts = (recipientEmail?: string) => ({
+    ...(recipientEmail ? { recipientEmail } : {}),
+    ...(wizardScheduledAt ? { scheduledAt: wizardScheduledAt } : {}),
+  });
+  const wizardSendSuccess = (fallback: string) => {
+    if (!wizardScheduledAt) return fallback;
+    const label = formatParisDatetimeLocalLabel(wizardScheduledAt);
+    return label
+      ? `Envoi programmé le ${label} (heure FR)`
+      : fallback;
+  };
   const [editingDraftKey, setEditingDraftKey] = useState<string | null>(null);
   const [editSubject, setEditSubject] = useState("");
   const [editBodyHtml, setEditBodyHtml] = useState("");
@@ -6004,9 +6035,12 @@ export default function OutreachCastingWizard({
                         }
                         setSendingKey(current.groupKey);
                         try {
-                          await onSendBrand(current.groupKey, draft, {
-                            recipientEmail: emailNorm,
-                          });
+                          if (!ensureWizardSchedule()) return;
+                          await onSendBrand(
+                            current.groupKey,
+                            draft,
+                            wizardSendOpts(emailNorm)
+                          );
                           setSentEmailsByBrand((prev) => {
                             const cur = new Set(
                               (prev[current.groupKey] || []).map((e) =>
@@ -6021,7 +6055,9 @@ export default function OutreachCastingWizard({
                           });
                           onFlash?.(
                             "success",
-                            `Envoi dans 30 s → ${emailNorm} (tu peux annuler pendant le compte à rebours)`
+                            wizardSendSuccess(
+                              `Envoi dans 30 s → ${emailNorm} (tu peux annuler pendant le compte à rebours)`
+                            )
                           );
                         } catch (e) {
                           onFlash?.(
@@ -6064,9 +6100,12 @@ export default function OutreachCastingWizard({
                         }
                         setSendingKey(current.groupKey);
                         try {
-                          await onSendBrand(current.groupKey, draft, {
-                            recipientEmail: emailNorm,
-                          });
+                          if (!ensureWizardSchedule()) return;
+                          await onSendBrand(
+                            current.groupKey,
+                            draft,
+                            wizardSendOpts(emailNorm)
+                          );
                           setSentEmailsByBrand((prev) => {
                             const cur = new Set(
                               (prev[current.groupKey] || []).map((e) =>
@@ -6081,7 +6120,9 @@ export default function OutreachCastingWizard({
                           });
                           onFlash?.(
                             "success",
-                            `Envoi dans 30 s → ${email} (tu peux annuler pendant le compte à rebours)`
+                            wizardSendSuccess(
+                              `Envoi dans 30 s → ${email} (tu peux annuler pendant le compte à rebours)`
+                            )
                           );
                         } catch (e) {
                           onFlash?.(
@@ -6099,6 +6140,10 @@ export default function OutreachCastingWizard({
               }
               sending={sendingKey === current.groupKey}
               sent={sentKeys.includes(current.groupKey)}
+              sendScheduleMode={sendScheduleMode}
+              sendScheduledAt={sendScheduledAt}
+              onSendScheduleModeChange={setSendScheduleMode}
+              onSendScheduledAtChange={setSendScheduledAt}
               generating={
                 writingOneKey === current.groupKey ||
                 (serverDraftRunning &&
@@ -7301,6 +7346,7 @@ export default function OutreachCastingWizard({
                                   );
                                   return;
                                 }
+                                if (!ensureWizardSchedule()) return;
                                 setSendingKey(current.groupKey);
                                 try {
                                   for (const item of queue) {
@@ -7310,9 +7356,11 @@ export default function OutreachCastingWizard({
                                         subject: item.subject,
                                         bodyHtml: item.bodyHtml,
                                       },
-                                      item.email.includes("@")
-                                        ? { recipientEmail: item.email }
-                                        : undefined
+                                      wizardSendOpts(
+                                        item.email.includes("@")
+                                          ? item.email
+                                          : undefined
+                                      )
                                     );
                                   }
                                   setSentKeys((prev) =>
@@ -7989,6 +8037,7 @@ export default function OutreachCastingWizard({
                                     );
                                     return;
                                   }
+                                  if (!ensureWizardSchedule()) return;
                                   setSendingKey(b.groupKey);
                                   try {
                                     if (queue.length > 0) {
@@ -7999,11 +8048,15 @@ export default function OutreachCastingWizard({
                                             subject: item.subject,
                                             bodyHtml: item.bodyHtml,
                                           },
-                                          { recipientEmail: item.email }
+                                          wizardSendOpts(item.email)
                                         );
                                       }
                                     } else {
-                                      await onSendBrand(b.groupKey, d);
+                                      await onSendBrand(
+                                        b.groupKey,
+                                        d,
+                                        wizardSendOpts()
+                                      );
                                     }
                                     setSentKeys((prev) =>
                                       prev.includes(b.groupKey)
@@ -8288,6 +8341,7 @@ export default function OutreachCastingWizard({
                         );
                         return;
                       }
+                      if (!ensureWizardSchedule()) return;
                       void (async () => {
                         setSendingKey(brand.groupKey);
                         const okEmails: string[] = [];
@@ -8299,7 +8353,7 @@ export default function OutreachCastingWizard({
                                 subject: item.subject,
                                 bodyHtml: item.bodyHtml,
                               },
-                              { recipientEmail: item.email }
+                              wizardSendOpts(item.email)
                             );
                             okEmails.push(item.email);
                           }
@@ -8634,6 +8688,18 @@ export default function OutreachCastingWizard({
                     )}
                   </button>
                 ) : null}
+                {onSendBrand && !isProjectMode && !isIndivMode ? (
+                  <div className="w-full basis-full">
+                    <SendSchedulePicker
+                      compact
+                      mode={sendScheduleMode}
+                      scheduledAt={sendScheduledAt}
+                      onModeChange={setSendScheduleMode}
+                      onScheduledAtChange={setSendScheduledAt}
+                      disabled={Boolean(sendingKey)}
+                    />
+                  </div>
+                ) : null}
                 {onSendBrand &&
                 current &&
                 currentDraft &&
@@ -8704,6 +8770,7 @@ export default function OutreachCastingWizard({
                           );
                           return;
                         }
+                        if (!ensureWizardSchedule()) return;
                         setSendingKey(brand.groupKey);
                         try {
                           if (queue.length > 0) {
@@ -8714,14 +8781,18 @@ export default function OutreachCastingWizard({
                                   subject: item.subject,
                                   bodyHtml: item.bodyHtml,
                                 },
-                                { recipientEmail: item.email }
+                                wizardSendOpts(item.email)
                               );
                             }
                           } else {
-                            await onSendBrand(brand.groupKey, {
-                              subject: draft.subject,
-                              bodyHtml: draft.bodyHtml,
-                            });
+                            await onSendBrand(
+                              brand.groupKey,
+                              {
+                                subject: draft.subject,
+                                bodyHtml: draft.bodyHtml,
+                              },
+                              wizardSendOpts()
+                            );
                           }
                           setSentKeys((prev) =>
                             prev.includes(brand.groupKey)

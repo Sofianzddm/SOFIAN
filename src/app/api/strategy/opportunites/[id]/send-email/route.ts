@@ -1,24 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { getAppSession } from "@/lib/getAppSession";
-import { sendGmail } from "@/lib/gmail";
-import { LEYNA_FROM_EMAIL } from "@/lib/casting-auto-send";
-import { normalizeEditorHtmlForEmail, plainTextToEmailHtml } from "@/lib/email-body-html";
+import { executeProjetOpportuniteSend } from "@/lib/projet-opportunite-send";
 import {
-  applyProjetVars,
-  injectProjetTracking,
-  projetOppMailContacts,
-  type ProjetEmailThread,
-} from "@/lib/projet-prospection";
+  enqueueScheduledOutboundMail,
+  parseDeferredSchedule,
+} from "@/lib/scheduled-outbound-mail";
+import { formatParisInstantLabel } from "@/lib/paris-datetime";
 
 /**
  * Envoi du mail de prospection d'une opportunité marque, depuis la boîte
- * d'envoi du PROJET (ProjetEvenement.senderEmail, ex : Ski Trip → Ines),
- * défaut leyna@glowupagence.fr. ADMIN + STRATEGY_PLANNER (la strategy planner
- * pilote la prospection de ses projets). Après envoi : statut IDENTIFIEE → CONTACTEE.
- *
- * Tracking pixel/liens désactivé (anti-spam). Le cron quotidien gère la
- * relance auto J+3 ouvrés + la détection de réponse.
+ * d'envoi du PROJET. `scheduledAt` programme l'envoi (heure FR).
  */
 
 export async function POST(
@@ -40,115 +31,55 @@ export async function POST(
       subject?: string;
       bodyHtml?: string;
       bodyText?: string;
+      scheduledAt?: string | null;
     };
-    const subject = (body.subject || "").trim();
-    // bodyHtml = HTML de l'éditeur riche (normalisé pour Gmail) ;
-    // bodyText accepté en fallback (texte brut).
-    const htmlBody = body.bodyHtml
-      ? normalizeEditorHtmlForEmail(body.bodyHtml)
-      : plainTextToEmailHtml(body.bodyText || "");
-    const hasText = htmlBody.replace(/<[^>]*>/g, "").trim().length > 0;
-    if (!subject || !hasText) {
-      return NextResponse.json({ error: "Sujet et corps du mail requis." }, { status: 400 });
-    }
 
-    const opportunite = await prisma.opportuniteMarque.findUnique({
-      where: { id },
-      include: { projet: { select: { senderEmail: true, slug: true } } },
-    });
-    if (!opportunite) {
-      return NextResponse.json({ error: "Opportunité introuvable." }, { status: 404 });
+    const schedule = parseDeferredSchedule(body.scheduledAt);
+    if (!schedule.ok) {
+      return NextResponse.json({ error: schedule.error }, { status: 400 });
     }
-
-    const mailContacts = projetOppMailContacts(opportunite.contacts);
-    if (mailContacts.length === 0) {
-      return NextResponse.json(
-        { error: "Aucun contact avec email valide sur cette marque. Qualifie d'abord les contacts." },
-        { status: 400 }
-      );
-    }
-
-    const fromEmail = (opportunite.projet?.senderEmail || "").trim().toLowerCase() || LEYNA_FROM_EMAIL;
-    const token = await prisma.gmailToken.findUnique({
-      where: { email: fromEmail },
-      select: { id: true },
-    });
-    if (!token) {
-      return NextResponse.json(
-        {
-          error: `La boîte d'envoi du projet (${fromEmail}) n'est pas connectée. Connecte-la dans Réglages → Gmail.`,
-        },
-        { status: 400 }
-      );
-    }
-
-    // Envoi individualisé : 1 mail (et 1 thread Gmail) par contact, avec les
-    // variables {{prenom}} / {{nom}} / {{marque}} remplacées pour chacun.
-    const threads: ProjetEmailThread[] = [];
-    const errors: string[] = [];
-    for (const contact of mailContacts) {
-      const vars = {
-        prenom: contact.firstName,
-        nom: contact.lastName,
-        marque: opportunite.nomMarque,
-      };
-      try {
-        const messageId = await sendGmail({
-          fromEmail,
-          to: contact.email,
-          subject: applyProjetVars(subject, vars),
-          htmlBody: injectProjetTracking(applyProjetVars(htmlBody, vars), opportunite.id),
-        });
-        threads.push({
-          email: contact.email,
-          firstName: contact.firstName,
-          lastName: contact.lastName,
-          threadId: messageId,
-          repliedAt: null,
-        });
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : "Erreur Gmail inconnue";
-        errors.push(`${contact.email} : ${msg}`);
+    if (schedule.at) {
+      const subject = (body.subject || "").trim();
+      const bodyHtml = body.bodyHtml || body.bodyText || "";
+      if (!subject || !bodyHtml.replace(/<[^>]*>/g, "").trim()) {
+        return NextResponse.json(
+          { error: "Sujet et corps du mail requis." },
+          { status: 400 }
+        );
       }
+      const job = await enqueueScheduledOutboundMail({
+        kind: "projet_opp",
+        targetId: id,
+        scheduledAt: schedule.at,
+        subject,
+        bodyHtml,
+        createdById: session.user.id,
+      });
+      return NextResponse.json({
+        ok: true,
+        scheduled: true,
+        scheduledAt: job.scheduledAt.toISOString(),
+        scheduledLabel: formatParisInstantLabel(job.scheduledAt),
+        jobId: job.id,
+      });
     }
 
-    if (threads.length === 0) {
-      return NextResponse.json(
-        { error: `Échec Gmail : ${errors.join(" / ")}` },
-        { status: 502 }
-      );
-    }
-
-    const updated = await prisma.opportuniteMarque.update({
-      where: { id },
-      data: {
-        lastEmailSentAt: new Date(),
-        lastEmailFrom: fromEmail,
-        lastEmailThreadId: threads[0].threadId,
-        emailThreads: threads,
-        emailSubject: subject,
-        // Nouveau mail = nouveau suivi (ouvertures, réponse, relance)
-        emailOpenedAt: null,
-        emailOpenCount: 0,
-        emailRepliedAt: null,
-        relanceSentAt: null,
-        relanceError: errors.length > 0 ? errors.join(" / ") : null,
-        // On ne rétrograde pas une négo déjà avancée
-        ...(opportunite.statut === "IDENTIFIEE" ? { statut: "CONTACTEE" } : {}),
-      },
+    const result = await executeProjetOpportuniteSend({
+      opportuniteId: id,
+      subject: body.subject || "",
+      bodyHtml: body.bodyHtml,
+      bodyText: body.bodyText,
     });
-
-    console.info(
-      `[strategy/send-email] ${opportunite.nomMarque} (${opportunite.projet?.slug}) → ${threads.length}/${mailContacts.length} contacts depuis ${fromEmail}`
-    );
-
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: result.status });
+    }
     return NextResponse.json({
       ok: true,
-      fromEmail,
-      recipients: threads.map((t) => t.email),
-      failed: errors,
-      statut: updated.statut,
-      sentAt: updated.lastEmailSentAt,
+      fromEmail: result.fromEmail,
+      recipients: result.recipients,
+      failed: result.failed,
+      statut: result.statut,
+      sentAt: result.sentAt,
     });
   } catch (error) {
     console.error("POST /api/strategy/opportunites/[id]/send-email:", error);

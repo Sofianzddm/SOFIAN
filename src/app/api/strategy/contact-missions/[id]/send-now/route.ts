@@ -49,6 +49,16 @@ export async function POST(
         { status: 409 }
       );
     }
+    // Un envoi programmé loin dans le futur attend le cron / le timer client.
+    if (mission.scheduledSendAt.getTime() > Date.now() + 60_000) {
+      return NextResponse.json(
+        {
+          error: "Envoi programmé pour plus tard.",
+          scheduledSendAt: mission.scheduledSendAt.toISOString(),
+        },
+        { status: 409 }
+      );
+    }
     // NB : on n'interdit plus le cas `mission.sentAt` defini : c'est le
     // scenario "j'ajoute un contact apres l'envoi initial" et seules les
     // adresses non encore contactees recevront le mail (cf. executeCastingSend).

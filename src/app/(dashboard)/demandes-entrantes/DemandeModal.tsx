@@ -24,6 +24,11 @@ import {
 } from "lucide-react";
 import EmailComposer, { type BrandResearch, type Talent } from "../casting-outreach/EmailComposer";
 import { resolveTalentPlaceholders, talentToTiptapNode } from "@/lib/talent-email-links";
+import {
+  SendSchedulePicker,
+  scheduledAtFromPicker,
+  type SendScheduleMode,
+} from "@/components/outreach/SendSchedulePicker";
 
 const LICORICE = "#1A1110";
 const OLD_ROSE = "#C08B8B";
@@ -265,6 +270,9 @@ export default function DemandeModal({
   const [subject, setSubject] = useState("");
   const [emailLanguage, setEmailLanguage] = useState<"fr" | "en">("fr");
   const [saving, setSaving] = useState(false);
+  const [sendScheduleMode, setSendScheduleMode] =
+    useState<SendScheduleMode>("now");
+  const [sendScheduledAt, setSendScheduledAt] = useState("");
   const [isResearching, setIsResearching] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [briefAnalysis, setBriefAnalysis] = useState<BriefAnalysis | null>(null);
@@ -677,7 +685,19 @@ export default function DemandeModal({
       );
       return;
     }
-    if (!confirm("Envoyer ce mail maintenant depuis leyna@glowupagence.fr ?")) return;
+    const scheduledAt = scheduledAtFromPicker(sendScheduleMode, sendScheduledAt);
+    if (sendScheduleMode === "at" && !scheduledAt) {
+      onError("Choisis une date et une heure d'envoi.");
+      return;
+    }
+    if (
+      !confirm(
+        scheduledAt
+          ? "Programmer ce mail depuis leyna@glowupagence.fr ?"
+          : "Envoyer ce mail maintenant depuis leyna@glowupagence.fr ?"
+      )
+    )
+      return;
 
     setSaving(true);
     try {
@@ -700,7 +720,16 @@ export default function DemandeModal({
 
       const sendRes = await fetch(
         `/api/demandes-entrantes/${encodeURIComponent(demande.id)}/send`,
-        { method: "POST", credentials: "include" }
+        {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            scheduledAt,
+            subject: subject.trim(),
+            htmlBody: html,
+          }),
+        }
       );
       const sendData = await sendRes.json().catch(() => ({}));
       if (!sendRes.ok) {
@@ -715,7 +744,11 @@ export default function DemandeModal({
       }
 
       onSaved();
-      onSuccess("Mail envoyé depuis leyna@glowupagence.fr ✉️");
+      onSuccess(
+        sendData?.scheduled
+          ? `Mail programmé · ${sendData.scheduledLabel || ""} (heure FR)`
+          : "Mail envoyé depuis leyna@glowupagence.fr ✉️"
+      );
       onClose();
     } catch (e: unknown) {
       onError(e instanceof Error ? e.message : "Erreur inattendue.");
@@ -973,6 +1006,16 @@ export default function DemandeModal({
           </div>
         </div>
 
+        <div className="border-t px-5 py-3" style={{ borderColor: `color-mix(in srgb, ${OLD_ROSE} 35%, transparent)` }}>
+          <SendSchedulePicker
+            compact
+            mode={sendScheduleMode}
+            scheduledAt={sendScheduledAt}
+            onModeChange={setSendScheduleMode}
+            onScheduledAtChange={setSendScheduledAt}
+            disabled={saving}
+          />
+        </div>
         <div
           className="px-5 py-3 border-t flex items-center justify-end gap-2 sticky bottom-0 bg-white/95"
           style={{ borderColor: `color-mix(in srgb, ${OLD_ROSE} 35%, transparent)` }}
@@ -1023,7 +1066,7 @@ export default function DemandeModal({
             title={demande?.sentAt ? "Déjà envoyé" : "Envoyer directement depuis leyna@glowupagence.fr"}
           >
             {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-            🚀 Envoyer maintenant
+            {sendScheduleMode === "at" ? "Programmer l'envoi" : "🚀 Envoyer maintenant"}
           </button>
         </div>
       </div>

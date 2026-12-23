@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { executeCastingSend } from "@/lib/casting-auto-send";
+import { processScheduledOutboundMails } from "@/lib/scheduled-outbound-mail";
 
 /**
  * Filet de securite : si le client a ferme l'onglet pendant les 30s d'attente,
@@ -56,5 +57,11 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  return NextResponse.json({ processed: due.length, results });
+  const outbound = await processScheduledOutboundMails(now);
+
+  return NextResponse.json({
+    processed: due.length,
+    results,
+    outbound,
+  });
 }

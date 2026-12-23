@@ -8,6 +8,7 @@ import CastingComposer from "@/app/(dashboard)/casting-outreach/CastingComposer"
 import OutreachCastingWizard, {
   type OutreachCastingBrand,
 } from "@/components/outreach/OutreachCastingWizard";
+import { formatSendCountdownLabel } from "@/lib/paris-datetime";
 import {
   CommercialIntelPanel,
   type CommercialIntelSnap,
@@ -129,6 +130,14 @@ type Mission = {
     activeRecipientEmail?: string;
     pendingSendEmails?: string[];
     pendingSendDrafts?: Record<string, unknown>;
+    /** Hold CI soft : validation humaine avant envoi. */
+    commercialSendHold?: {
+      reason?: string;
+      blockingReasons?: string[];
+      cooldownUntil?: string | null;
+      requiresHumanApproval?: boolean;
+      at?: string;
+    } | null;
     /** Motif si la rédaction auto a échoué / été bloquée (ex. REVUE NÉGO). */
     draftFailure?: { reason?: string; at?: string } | null;
   } | null;
@@ -318,6 +327,89 @@ function brandDisplayName(m: Pick<Mission, "targetBrand" | "marqueNom">): string
   const canonical = String(m.marqueNom || "").trim();
   if (canonical) return canonical;
   return String(m.targetBrand || "").trim();
+}
+
+/**
+ * Raison visible si l’envoi CI est refusé (cooldown, MANUAL_REVIEW, pas de destinataire…).
+ * Lit `sendGates` en priorité — les raisons ne sont plus au root du snapshot.
+ */
+function resolveMissionCiSendBlock(
+  m: Pick<Mission, "castingResearchSnapshot">
+): { blocked: boolean; reason: string; reasons: string[] } | null {
+  const snap =
+    m.castingResearchSnapshot &&
+    typeof m.castingResearchSnapshot === "object"
+      ? m.castingResearchSnapshot
+      : null;
+  if (!snap) return null;
+
+  const ci =
+    snap.commercialIntelligence &&
+    typeof snap.commercialIntelligence === "object" &&
+    !Array.isArray(snap.commercialIntelligence)
+      ? (snap.commercialIntelligence as {
+          canSend?: boolean;
+          blockingReasons?: unknown;
+          cooldownUntil?: string | null;
+          sendGates?: {
+            canSend?: boolean;
+            blockingReasons?: unknown;
+            cooldownUntil?: string | null;
+          };
+        })
+      : null;
+  if (!ci) return null;
+
+  const gates = ci.sendGates;
+  const canSend = gates?.canSend ?? ci.canSend;
+  if (canSend !== false) return null;
+
+  const rawReasons = [
+    ...(Array.isArray(gates?.blockingReasons) ? gates.blockingReasons : []),
+    ...(Array.isArray(ci.blockingReasons) ? ci.blockingReasons : []),
+  ]
+    .map((r) => String(r || "").trim())
+    .filter(Boolean);
+  // Déduplique en gardant l’ordre (sendGates d’abord).
+  const reasons = [...new Set(rawReasons)];
+
+  const cooldownUntil = gates?.cooldownUntil ?? ci.cooldownUntil ?? null;
+  if (reasons.length === 0 && cooldownUntil) {
+    const d = new Date(cooldownUntil);
+    if (!Number.isNaN(d.getTime())) {
+      reasons.push(`Cooldown jusqu’au ${d.toLocaleDateString("fr-FR")}`);
+    }
+  }
+
+  const hold =
+    snap.commercialSendHold &&
+    typeof snap.commercialSendHold === "object" &&
+    !Array.isArray(snap.commercialSendHold)
+      ? (snap.commercialSendHold as {
+          reason?: string;
+          blockingReasons?: unknown;
+        })
+      : null;
+  if (hold) {
+    const holdReasons = [
+      ...(typeof hold.reason === "string" && hold.reason.trim()
+        ? [hold.reason.trim()]
+        : []),
+      ...(Array.isArray(hold.blockingReasons)
+        ? hold.blockingReasons.map((r) => String(r || "").trim()).filter(Boolean)
+        : []),
+    ];
+    for (const r of holdReasons) {
+      if (!reasons.includes(r)) reasons.push(r);
+    }
+  }
+
+  return {
+    blocked: true,
+    reason: reasons[0] || "Envoi non autorisé (gates CI)",
+    reasons:
+      reasons.length > 0 ? reasons : ["Envoi non autorisé (gates CI)"],
+  };
 }
 
 function daysLeftUntil(lastSentAt: Date, now: Date = new Date()): number {
@@ -4225,7 +4317,7 @@ export function ProspectingPipelineClient() {
                               key={`${planned.missionId}::${planned.recipientEmail || ""}`}
                               className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700"
                             >
-                              Envoi auto dans {remaining}s
+                              {formatSendCountdownLabel(remaining, planned.scheduledAt)}
                               {who ? ` · ${who}` : ""}
                             </p>
                           );
@@ -4307,6 +4399,29 @@ export function ProspectingPipelineClient() {
                       </button>
                     </div>
                   )}
+                  {(() => {
+                    const ciBlock = resolveMissionCiSendBlock(m);
+                    if (!ciBlock) return null;
+                    return (
+                      <p
+                        className="mt-1 inline-flex max-w-full items-start gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-900"
+                        title={ciBlock.reasons.join(" · ")}
+                      >
+                        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                        <span className="min-w-0">
+                          <span className="font-semibold">Envoi bloqué — </span>
+                          {ciBlock.reason}
+                          {ciBlock.reasons.length > 1 ? (
+                            <span className="font-normal text-amber-800/80">
+                              {" "}
+                              (+{ciBlock.reasons.length - 1} autre
+                              {ciBlock.reasons.length > 2 ? "s" : ""})
+                            </span>
+                          ) : null}
+                        </span>
+                      </p>
+                    );
+                  })()}
                   {m.status === "RELANCED" && !m.relanceSentAt && (
                     <p className="mt-1 inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
                       Relancé
@@ -4515,28 +4630,10 @@ export function ProspectingPipelineClient() {
                           {updatingId === m.id ? "Ouverture..." : "Afficher mail"}
                         </button>
                         {(() => {
-                          const ciSnap = m.castingResearchSnapshot
-                            ?.commercialIntelligence as
-                            | {
-                                canSend?: boolean;
-                                sendGates?: { canSend?: boolean };
-                                cooldownUntil?: string | null;
-                                blockingReasons?: string[];
-                              }
-                            | undefined;
-                          const canSendCi =
-                            ciSnap?.sendGates?.canSend ?? ciSnap?.canSend;
-                          const sendBlocked = canSendCi === false;
-                          const blockHint = sendBlocked
-                            ? (
-                                ciSnap?.blockingReasons ||
-                                []
-                              ).filter(Boolean)[0] ||
-                              (ciSnap?.cooldownUntil
-                                ? `Cooldown jusqu’au ${new Date(
-                                    ciSnap.cooldownUntil
-                                  ).toLocaleDateString("fr-FR")}`
-                                : "Envoi non autorisé (gates CI)")
+                          const ciBlock = resolveMissionCiSendBlock(m);
+                          const sendBlocked = Boolean(ciBlock?.blocked);
+                          const blockHint = ciBlock
+                            ? ciBlock.reasons.join(" · ")
                             : null;
                           return (
                             <button
@@ -5172,7 +5269,7 @@ export function ProspectingPipelineClient() {
                 className="rounded-xl border border-blue-200 bg-white p-3 shadow-lg"
               >
                 <p className="text-sm font-semibold text-blue-900">
-                  Envoi auto dans {remaining}s
+                  {formatSendCountdownLabel(remaining, planned.scheduledAt)}
                   {contactBit ? ` · ${contactBit}` : ""}
                 </p>
                 <p className="mt-1 text-xs text-gray-600">
@@ -5409,6 +5506,7 @@ export function ProspectingPipelineClient() {
           if (!m) {
             throw new Error("Mission introuvable — recharge la page.");
           }
+          const scheduledAt = opts?.scheduledAt || null;
           const recipientEmail = String(opts?.recipientEmail || "")
             .trim()
             .toLowerCase();
@@ -5552,6 +5650,7 @@ export function ProspectingPipelineClient() {
                 ...(recipientEmail.includes("@")
                   ? { recipientEmail }
                   : {}),
+                ...(scheduledAt ? { scheduledAt } : {}),
               }),
             }
           );
@@ -5586,6 +5685,7 @@ export function ProspectingPipelineClient() {
                     ...(recipientEmail.includes("@")
                       ? { recipientEmail }
                       : {}),
+                    ...(scheduledAt ? { scheduledAt } : {}),
                   }),
                 }
               );
@@ -5654,7 +5754,7 @@ export function ProspectingPipelineClient() {
                 : "Planification impossible."
             );
           }
-          const scheduledAt = data.scheduledSendAt
+          const scheduledAtMs = data.scheduledSendAt
             ? new Date(data.scheduledSendAt).getTime()
             : Date.now() + 30000;
           const label = recipientEmail.includes("@")
@@ -5681,14 +5781,14 @@ export function ProspectingPipelineClient() {
                 )
             );
             const aligned = withoutThis.map((s) =>
-              s.missionId === groupKey ? { ...s, scheduledAt } : s
+              s.missionId === groupKey ? { ...s, scheduledAt: scheduledAtMs } : s
             );
             return [
               ...aligned,
               {
                 missionId: groupKey,
                 brandLabel: `${m.creatorName} → ${brandDisplayName(m)}`,
-                scheduledAt,
+                scheduledAt: scheduledAtMs,
                 fromEmail: missionFromEmail(m),
                 ...(recipientEmail.includes("@")
                   ? {

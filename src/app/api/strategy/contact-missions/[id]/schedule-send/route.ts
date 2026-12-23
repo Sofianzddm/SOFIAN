@@ -6,6 +6,11 @@ import {
   preflightCastingSend,
 } from "@/lib/casting-auto-send";
 import { isValidForceReason } from "@/lib/contact-cooldown";
+import {
+  isDeferredSchedule,
+  parseScheduledAtInput,
+  scheduledAtInPastError,
+} from "@/lib/paris-datetime";
 
 const ALLOWED_ROLES = ["HEAD_OF_SALES", "BUSINESS_DEVELOPER", "ADMIN", "HEAD_OF", "CASTING_MANAGER"] as const;
 const FORCE_ROLES = ["CASTING_MANAGER", "ADMIN", "HEAD_OF", "HEAD_OF_SALES", "BUSINESS_DEVELOPER"] as const;
@@ -55,6 +60,19 @@ export async function POST(
       recipientEmail.includes("@") ? recipientEmail : null;
     // Clic explicite « Envoyer » Rédiger (body.humanSendAck) = revue humaine soft.
     const humanSendAck = body?.humanSendAck === true;
+    const requestedAt = parseScheduledAtInput(body?.scheduledAt);
+    if (body?.scheduledAt && !requestedAt) {
+      return NextResponse.json(
+        { error: "Date / heure d'envoi invalide." },
+        { status: 400 }
+      );
+    }
+    if (requestedAt) {
+      const past = scheduledAtInPastError(requestedAt);
+      if (past) {
+        return NextResponse.json({ error: past }, { status: 400 });
+      }
+    }
 
     if (force) {
       if (!FORCE_ROLES.includes(role as (typeof FORCE_ROLES)[number])) {
@@ -268,7 +286,10 @@ export async function POST(
     // Ne PAS basculer en TO_SEND : le CASTING_MANAGER ne voit que
     // TO_DRAFT / DRAFTED — un stage TO_SEND faisait disparaître la carte
     // pendant le timer 30s. On pose scheduledSendAt ; send-now → SENT.
-    const scheduledSendAt = new Date(Date.now() + CASTING_SEND_DELAY_MS);
+    const scheduledSendAt =
+      requestedAt && isDeferredSchedule(requestedAt)
+        ? requestedAt
+        : new Date(Date.now() + CASTING_SEND_DELAY_MS);
     const prevSnap =
       mission.castingResearchSnapshot &&
       typeof mission.castingResearchSnapshot === "object"
@@ -427,7 +448,7 @@ export async function POST(
     return NextResponse.json({
       mission: updated,
       scheduledSendAt: scheduledSendAt.toISOString(),
-      delayMs: CASTING_SEND_DELAY_MS,
+      delayMs: Math.max(0, scheduledSendAt.getTime() - Date.now()),
       reachableContacts: preflight.contacts.length,
       blockedContacts: preflight.blockedContacts || [],
       canForceMore: (preflight.blockedContacts || []).length > 0 && !force,

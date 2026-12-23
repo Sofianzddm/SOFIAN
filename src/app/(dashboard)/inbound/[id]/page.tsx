@@ -18,6 +18,11 @@ import { getInstagramProfileUrl } from "@/lib/social-links";
 import { inboundCategoryLabel } from "@/lib/inbound-categories";
 import { resolveTalentPlaceholders, talentToTiptapNode } from "@/lib/talent-email-links";
 import QuickMarqueModal from "@/components/QuickMarqueModal";
+import {
+  SendSchedulePicker,
+  scheduledAtFromPicker,
+  type SendScheduleMode,
+} from "@/components/outreach/SendSchedulePicker";
 
 type InboundStatus = "NEW" | "READY" | "IN_REVIEW" | "CONVERTED" | "ARCHIVED";
 
@@ -103,6 +108,9 @@ export default function InboundDetailPage() {
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerSubject, setComposerSubject] = useState("");
   const [sendingFromLeyna, setSendingFromLeyna] = useState(false);
+  const [sendScheduleMode, setSendScheduleMode] =
+    useState<SendScheduleMode>("now");
+  const [sendScheduledAt, setSendScheduledAt] = useState("");
   const [sendingTest, setSendingTest] = useState(false);
   const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [talents, setTalents] = useState<PresskitTalent[]>([]);
@@ -901,11 +909,16 @@ export default function InboundDetailPage() {
       }
       await saveDraft({ subject, bodyHtml });
 
+      const scheduledAt = scheduledAtFromPicker(sendScheduleMode, sendScheduledAt);
+      if (sendScheduleMode === "at" && !scheduledAt) {
+        showToast("Choisis une date et une heure d'envoi.", "error");
+        return;
+      }
       const sendRes = await fetch(`/api/inbound/opportunities/${opportunity.id}/send`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subject, htmlBody: bodyHtml }),
+        body: JSON.stringify({ subject, htmlBody: bodyHtml, scheduledAt }),
       });
       const sendJson = await sendRes.json().catch(() => ({}));
       if (!sendRes.ok) {
@@ -931,9 +944,16 @@ export default function InboundDetailPage() {
         throw new Error(typeof sendJson.error === "string" ? sendJson.error : "Envoi Gmail impossible.");
       }
 
-      showToast("✅ Envoyé depuis leyna@glowupagence.fr", "success");
+      showToast(
+        sendJson?.scheduled
+          ? `✅ Envoi programmé · ${sendJson.scheduledLabel || ""} (heure FR)`
+          : "✅ Envoyé depuis leyna@glowupagence.fr",
+        "success"
+      );
       setComposerOpen(false);
-      setOpportunity((prev) => (prev ? { ...prev, status: "READY" } : prev));
+      if (!sendJson?.scheduled) {
+        setOpportunity((prev) => (prev ? { ...prev, status: "READY" } : prev));
+      }
       window.setTimeout(() => {
         router.push("/inbound");
       }, 700);
@@ -1532,6 +1552,16 @@ export default function InboundDetailPage() {
               </div>
             </div>
 
+            <div className="mt-4">
+              <SendSchedulePicker
+                compact
+                mode={sendScheduleMode}
+                scheduledAt={sendScheduledAt}
+                onModeChange={setSendScheduleMode}
+                onScheduledAtChange={setSendScheduledAt}
+                disabled={sendingFromLeyna || sendingTest}
+              />
+            </div>
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
@@ -1569,7 +1599,9 @@ export default function InboundDetailPage() {
                   ? "⛔ Envoi bloqué (déjà contacté)"
                   : sendingFromLeyna
                     ? "Envoi en cours..."
-                    : "🚀 Envoyer depuis Leyna"}
+                    : sendScheduleMode === "at"
+                      ? "Programmer depuis Leyna"
+                      : "🚀 Envoyer depuis Leyna"}
               </button>
             </div>
           </div>

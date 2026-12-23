@@ -1,27 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAppSession } from "@/lib/getAppSession";
-import { prisma } from "@/lib/prisma";
-import { sendGmail } from "@/lib/gmail";
-import { bridgeDemandeEntranteAfterSend } from "@/lib/outreach-bridge";
+import { executeDemandeEntranteSend } from "@/lib/demande-entrante-send";
+import {
+  enqueueScheduledOutboundMail,
+  parseDeferredSchedule,
+} from "@/lib/scheduled-outbound-mail";
+import { formatParisInstantLabel } from "@/lib/paris-datetime";
 
 const ALLOWED_ROLES = ["CASTING_MANAGER", "ADMIN"] as const;
 
-type DemandeRow = {
-  id: string;
-  from: string;
-  sujetPret: string | null;
-  emailPret: string | null;
-};
-
 function isAllowed(role: string | undefined): boolean {
   return role !== undefined && (ALLOWED_ROLES as readonly string[]).includes(role);
-}
-
-function extractEmail(fromValue: string): string {
-  const trimmed = fromValue.trim();
-  const bracketMatch = trimmed.match(/<([^>]+)>/);
-  if (bracketMatch?.[1]) return bracketMatch[1].trim();
-  return trimmed;
 }
 
 export async function POST(
@@ -41,63 +30,44 @@ export async function POST(
     }
 
     const { id } = await params;
-    const rows = (await prisma.$queryRaw`
-      SELECT "id", "from", "sujetPret", "emailPret"
-      FROM "DemandeEntrante"
-      WHERE "id" = ${id}
-      LIMIT 1
-    `) as DemandeRow[];
-    const demande = rows[0];
+    const body = (await request.json().catch(() => ({}))) as {
+      scheduledAt?: string | null;
+      subject?: string;
+      htmlBody?: string;
+    };
 
-    if (!demande) {
-      return NextResponse.json({ error: "Demande introuvable." }, { status: 404 });
+    const schedule = parseDeferredSchedule(body.scheduledAt);
+    if (!schedule.ok) {
+      return NextResponse.json({ error: schedule.error }, { status: 400 });
     }
-    if (!demande.sujetPret || !demande.emailPret) {
-      return NextResponse.json({ error: "Sujet et email requis." }, { status: 400 });
-    }
-
-    const destinationEmail = extractEmail(demande.from);
-    if (!destinationEmail || !destinationEmail.includes("@")) {
-      return NextResponse.json({ error: "Email destinataire invalide." }, { status: 400 });
-    }
-
-    let messageId: string;
-    try {
-      messageId = await sendGmail({
+    if (schedule.at) {
+      const job = await enqueueScheduledOutboundMail({
+        kind: "demande",
+        targetId: id,
+        scheduledAt: schedule.at,
+        subject: (body.subject || "").trim() || "Réponse demande entrante",
+        bodyHtml: body.htmlBody || "",
         fromEmail: "leyna@glowupagence.fr",
-        to: destinationEmail,
-        subject: demande.sujetPret,
-        htmlBody: demande.emailPret,
+        createdById: session.user.id,
       });
-    } catch (error) {
-      if (error instanceof Error && error.message === "Gmail non connecté") {
-        return NextResponse.json({ error: "gmail_not_connected" }, { status: 400 });
-      }
-      throw error;
+      return NextResponse.json({
+        success: true,
+        scheduled: true,
+        scheduledAt: job.scheduledAt.toISOString(),
+        scheduledLabel: formatParisInstantLabel(job.scheduledAt),
+        jobId: job.id,
+      });
     }
 
-    await prisma.$executeRaw`
-      UPDATE "DemandeEntrante"
-      SET
-        "status" = 'envoye',
-        "gmailSentMessageId" = ${messageId},
-        "sentAt" = NOW(),
-        "updatedAt" = NOW()
-      WHERE "id" = ${id}
-    `;
-
-    try {
-      await bridgeDemandeEntranteAfterSend(id, session.user.id, {
-        label: "Réponse demande entrante envoyée",
-      });
-    } catch (error) {
-      console.warn(
-        `[demandes-entrantes/send] bridge outreach ${id} (${destinationEmail}):`,
-        error
-      );
+    const result = await executeDemandeEntranteSend({
+      demandeId: id,
+      userId: session.user.id,
+    });
+    if (!result.ok) {
+      return NextResponse.json({ error: result.error }, { status: result.status });
     }
 
-    return NextResponse.json({ success: true, messageId });
+    return NextResponse.json({ success: true, messageId: result.messageId });
   } catch (e) {
     console.error("POST /api/demandes-entrantes/[id]/send:", e);
     return NextResponse.json(

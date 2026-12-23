@@ -4306,6 +4306,9 @@ export default function CastingComposer({
                       if (!scheduledAt) {
                         const d = new Date(Date.now() + 60 * 60 * 1000);
                         d.setMinutes(0, 0, 0);
+                        if (d.getTime() < Date.now() + 15 * 60 * 1000) {
+                          d.setHours(d.getHours() + 1);
+                        }
                         setScheduledAt(toParisDatetimeLocal(d));
                       }
                     }}
@@ -5125,7 +5128,9 @@ export default function CastingComposer({
                       style={{ backgroundColor: TEA_GREEN, color: LICORICE }}
                     >
                       {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-                      Envoyer ({selectedRecipientIds.size})
+                      {allowSchedule && sendMode === "at"
+                        ? `Programmer (${selectedRecipientIds.size})`
+                        : `Envoyer (${selectedRecipientIds.size})`}
                     </button>
                   </div>
                 </div>

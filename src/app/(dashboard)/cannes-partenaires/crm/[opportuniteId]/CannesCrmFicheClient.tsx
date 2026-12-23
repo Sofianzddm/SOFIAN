@@ -779,6 +779,7 @@ export function CannesCrmFicheClient({
         market="FR"
         readyMode="send"
         readyLabel="Envoyer"
+        allowSchedule
         enableTalentResearch={false}
         fromEmail={projetSender}
         onClose={() => {
@@ -799,6 +800,7 @@ export function CannesCrmFicheClient({
                 bodyHtml: draft.bodyHtml,
                 recipients: draft.selectedContacts || [],
                 fromEmail: projetSender,
+                scheduledAt: draft.scheduledAt || null,
               }),
             }
           );

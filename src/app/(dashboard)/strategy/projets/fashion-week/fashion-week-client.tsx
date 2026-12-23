@@ -22,6 +22,11 @@ import {
   Briefcase,
 } from "lucide-react";
 import RichEmailEditor from "@/components/email/RichEmailEditor";
+import {
+  SendSchedulePicker,
+  scheduledAtFromPicker,
+  type SendScheduleMode,
+} from "@/components/outreach/SendSchedulePicker";
 import { FwImportCartoModal } from "@/components/fw/FwImportCartoModal";
 import { FwLanguageToggle } from "@/components/fw/FwLanguageToggle";
 import { businessDaysAfter } from "@/lib/business-days";
@@ -208,6 +213,8 @@ export function FashionWeekClient() {
   const [emailTarget, setEmailTarget] = useState<FwClient | null>(null);
   const [emailForm, setEmailForm] = useState({ subject: "", bodyHtml: "" });
   const [emailSending, setEmailSending] = useState(false);
+  const [emailSendMode, setEmailSendMode] = useState<SendScheduleMode>("now");
+  const [emailScheduledAt, setEmailScheduledAt] = useState("");
   const [emailError, setEmailError] = useState<string | null>(null);
 
   const [contactsTarget, setContactsTarget] = useState<FwClient | null>(null);
@@ -430,6 +437,8 @@ export function FashionWeekClient() {
 
   async function openEmailModal(client: FwClient) {
     setEmailError(null);
+    setEmailSendMode("now");
+    setEmailScheduledAt("");
     const lang = fwLanguage(client.language);
     const ville = fwVilleLabel(client.ville, lang);
     setEmailForm({
@@ -455,6 +464,11 @@ export function FashionWeekClient() {
       setEmailError("Sujet et corps du mail requis.");
       return;
     }
+    const scheduledAt = scheduledAtFromPicker(emailSendMode, emailScheduledAt);
+    if (emailSendMode === "at" && !scheduledAt) {
+      setEmailError("Choisis une date et une heure d'envoi.");
+      return;
+    }
     setEmailSending(true);
     setEmailError(null);
     try {
@@ -464,6 +478,7 @@ export function FashionWeekClient() {
         body: JSON.stringify({
           subject: emailForm.subject.trim(),
           bodyHtml: emailForm.bodyHtml,
+          scheduledAt,
         }),
       });
       const json = (await res.json().catch(() => ({}))) as { error?: string };
@@ -1251,6 +1266,14 @@ export function FashionWeekClient() {
                 />
               </div>
             </div>
+            <SendSchedulePicker
+              compact
+              mode={emailSendMode}
+              scheduledAt={emailScheduledAt}
+              onModeChange={setEmailSendMode}
+              onScheduledAtChange={setEmailScheduledAt}
+              disabled={emailSending}
+            />
             {emailError ? <p className="text-sm text-red-600">{emailError}</p> : null}
             <div className="flex justify-end gap-2">
               <button
@@ -1268,7 +1291,11 @@ export function FashionWeekClient() {
                 disabled={emailSending}
               >
                 {emailSending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                {emailSending ? "Envoi..." : "Envoyer"}
+                {emailSending
+                  ? "Envoi..."
+                  : emailSendMode === "at"
+                    ? "Programmer"
+                    : "Envoyer"}
               </button>
             </div>
           </div>

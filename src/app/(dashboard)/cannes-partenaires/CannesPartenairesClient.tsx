@@ -781,6 +781,7 @@ export function CannesPartenairesClient() {
         market="FR"
         readyMode="send"
         readyLabel="Envoyer"
+        allowSchedule
         enableTalentResearch={false}
         fromEmail={projetSender}
         onClose={() => {
@@ -805,6 +806,7 @@ export function CannesPartenairesClient() {
                 bodyHtml: draft.bodyHtml,
                 recipients: draft.selectedContacts || [],
                 fromEmail: projetSender,
+                scheduledAt: draft.scheduledAt || null,
               }),
             }
           );
@@ -814,19 +816,22 @@ export function CannesPartenairesClient() {
               (data as { error?: string }).error || "Envoi impossible"
             );
           }
+          const scheduled = Boolean((data as { scheduled?: boolean }).scheduled);
           const n = Array.isArray((data as { recipients?: unknown[] }).recipients)
             ? (data as { recipients: unknown[] }).recipients.length
             : 0;
           setFlash(
-            `Mail envoyé à ${n} contact(s) · statut ${
-              (data as { statut?: string }).statut || "CONTACTEE"
-            }`
+            scheduled
+              ? `Envoi programmé · ${(data as { scheduledLabel?: string }).scheduledLabel || ""} (heure FR)`
+              : `Mail envoyé à ${n} contact(s) · statut ${
+                  (data as { statut?: string }).statut || "CONTACTEE"
+                }`
           );
           setTimeout(() => setFlash(null), 6000);
           setComposerOpen(false);
           setComposerContact(null);
           setComposerOppId(null);
-          selectTab("contactes");
+          if (!scheduled) selectTab("contactes");
           await load();
         }}
       />
