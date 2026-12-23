@@ -30,7 +30,10 @@ import {
   normalizeEditorHtmlForEmail,
   buildQuotedOriginal,
 } from "@/lib/email-body-html";
-import { businessDeadlineWithJitter } from "@/lib/business-days";
+import {
+  businessDeadlineWithJitter,
+  isAgencyClosedDay,
+} from "@/lib/business-days";
 import {
   injectMailerOpenTracking,
   injectFollowupOpenTracking,
@@ -348,6 +351,10 @@ export async function processScheduledMails(limit = 50) {
  */
 export async function processMailFollowups(limit = 50) {
   const now = new Date();
+  // Fermeture agence (24/12 → 03/01) : les relances reprennent le 04/01.
+  if (isAgencyClosedDay(now)) {
+    return { processed: 0, results: [], skipped: "fermeture" as const };
+  }
   const mails = await prisma.adminMail.findMany({
     where: {
       status: "SENT",

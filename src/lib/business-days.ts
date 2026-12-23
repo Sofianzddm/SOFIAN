@@ -5,12 +5,40 @@
  *
  * NB : on ne gère pas (encore) les jours fériés français. Si besoin, ajouter
  * ici une liste de jours fériés et exclure dans `isBusinessDay`.
+ *
+ * Fermeture de fin d'année 2026 : l'agence est fermée du 24/12/2026 au
+ * 03/01/2027 inclus. Aucune relance auto ne part pendant cette période ;
+ * la reprise se fait le lundi 04/01/2027.
  */
 
 const PARIS_TZ = "Europe/Paris";
 
-/** True si la date tombe un Lun-Ven en heure Paris. */
+/** Premier jour de fermeture (inclus), calendrier Paris. */
+export const AGENCY_CLOSURE_START_YMD = "2026-12-24";
+/** Dernier jour de fermeture (inclus), calendrier Paris. Reprise le 04/01/2027. */
+export const AGENCY_CLOSURE_END_YMD = "2027-01-03";
+
+function parisYmd(date: Date, timeZone: string = PARIS_TZ): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+/** True si `date` tombe pendant la fermeture de fin d'année (heure Paris). */
+export function isAgencyClosedDay(
+  date: Date,
+  timeZone: string = PARIS_TZ
+): boolean {
+  const ymd = parisYmd(date, timeZone);
+  return ymd >= AGENCY_CLOSURE_START_YMD && ymd <= AGENCY_CLOSURE_END_YMD;
+}
+
+/** True si la date tombe un Lun-Ven en heure Paris, hors fermeture agence. */
 export function isBusinessDay(date: Date, timeZone: string = PARIS_TZ): boolean {
+  if (isAgencyClosedDay(date, timeZone)) return false;
   const weekday = new Intl.DateTimeFormat("en-US", {
     timeZone,
     weekday: "short",
